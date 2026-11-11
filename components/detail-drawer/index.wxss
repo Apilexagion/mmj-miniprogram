@@ -24,3 +24,4 @@
 .drawer-action-icon{display:block;flex:none;width:30rpx;text-align:center;font-size:29rpx;line-height:1;}
 .drawer-action-label{display:block;line-height:1.25;text-align:center;white-space:nowrap;}
 .drawer-sheet .related-card::after,.drawer-sheet .drawer-save::after,.drawer-sheet .drawer-done::after{border:0;}
+.plan-access-card{margin:24rpx 0;padding:24rpx;background:#faf6f2;border-radius:16rpx}.plan-access-card text{display:block;margin:10rpx 0}.plan-access-title{font-size:28rpx;font-weight:600}.plan-access-copy{font-size:24rpx;color:#655e58;line-height:1.6}.plan-access-card button{margin:16rpx 0 0;font-size:26rpx}.plan-access-card button::after{border:0}

@@ -13,9 +13,11 @@ async function catalog(type) {
 }
 function content(row, type, detail = false) {
   if (!row || !validId(row.id) || row.type !== type || row.state !== 'normal' || typeof row.title !== 'string' || !Array.isArray(row.tags)) throw invalid();
-  const value = { id: row.id, type, title: row.title, description: typeof row.description === 'string' ? row.description : '', tags: row.tags.map(row => tag(row)), media: row.media, cover: row.cover, version: row.version };
+  // 旧服务器未明确区分公开/完整资料时安全收敛，不把历史全量媒体当成获准公开预览。
+  const recognized=type!=='plans'||['public','full'].includes(row.accessMode);
+  const value = { id: row.id, type, title: row.title, description: recognized&&typeof row.description === 'string' ? row.description : '', tags: row.tags.map(row => tag(row)), media:recognized?row.media:[], cover:recognized?row.cover:null, version: row.version };
   const display = gallery(value, type);
-  const result = { id: value.id, type, title: value.title, description: value.description, tags: value.tags, version: value.version, ...display, coverUrl: display.images[0]?.url || '' };
+  const result = { id: value.id, type, title: value.title, description: value.description, tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.url || '' };
   if (detail && type === 'plans') {
     if (!Array.isArray(row.materials)) throw invalid();
     const seen = new Set();
@@ -43,4 +45,6 @@ async function list(type, input = {}) {
   return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
 async function detail(type, id) { return content((await request('/contents/' + typeName(type) + '/' + checkId(id))).data, type, true); }
-module.exports = { catalog, list, detail, checkId, PAGE_SIZE };
+async function full(id){return content((await request('/contents/plans/'+checkId(id)+'/full',{auth:true})).data,'plans',true);}
+async function access(id){return (await request('/me/plans/'+checkId(id)+'/access',{auth:true})).data;}
+module.exports = { catalog, list, detail, full, access, checkId, PAGE_SIZE };

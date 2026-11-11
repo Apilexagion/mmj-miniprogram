@@ -40,7 +40,7 @@ const definition = {
   },
   async onLogout() {
     if (this.authWorking) return; this.authWorking = true; this.sequence++; this.setData({ authBusy: true, error: '', message: '' });
-    try { await auth.logout(); if (this.visible && !token()) {this.setData({ ...guest, message: '已退出登录' });wx.showModal({title:'已退出登录',content:'登录后可浏览内容和管理收藏。',confirmText:'微信登录',cancelText:'暂不登录',success:r=>{if(r.confirm&&this.visible)this.onLogin();}});} }
+    try { await auth.logout(); if (this.visible && !token()) {this.setData({ ...guest, message: '已退出登录' });} }
     catch (e) { if (this.visible && !token()) this.setData({ ...guest, error: e.message, requestId: e.requestId || '' }); }
     finally { this.authWorking = false; if (this.visible) this.setData({ authBusy: false }); }
   },

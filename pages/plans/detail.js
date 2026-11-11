@@ -1,2 +1,2 @@
-const { detailPage } = require('../../utils/design-pages');
-Page(detailPage('plans'));
+const {openMain}=require('../../utils/main-link');
+Page({onLoad(options={}){openMain('plans',{detailType:'plans',detailId:options.id},true);}});

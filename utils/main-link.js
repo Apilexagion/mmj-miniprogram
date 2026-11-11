@@ -6,12 +6,14 @@ function openMain(section, options = {}, replace = false) {
   const pages = getCurrentPages(), index = pages.findIndex(page => page.route === 'pages/main/index');
   if (index >= 0) {
     pages[index].selectSection(section, options);
+    if(options.detailType==='plans'&&require('./session').validId(options.detailId))pages[index].openDetail({type:'plans',id:options.detailId});
     const delta = pages.length - index - 1;
     if (delta) wx.navigateBack({ delta });
     return;
   }
   let url = '/pages/main/index?section=' + section;
   if (typeof options.categoryId === 'string' && /^[1-9]\d{0,19}$/.test(options.categoryId)) url += '&categoryId=' + encodeURIComponent(options.categoryId);
+  if(options.detailType==='plans'&&require('./session').validId(options.detailId))url+='&detailType=plans&detailId='+encodeURIComponent(options.detailId);
   wx[replace ? 'redirectTo' : 'navigateTo']({ url });
 }
 function legacy(section) { return { onLoad(options) { openMain(section, options, true); } }; }
