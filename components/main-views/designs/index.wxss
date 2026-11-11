@@ -1,0 +1,32 @@
+
+@import "../../../styles/main.wxss";
+.featured-swiper { height: 390rpx; border-radius: 34rpx; overflow: hidden; }
+.featured-card { position: relative; width: 100%; height: 100%; background: #BEB0A2; }
+.featured-card image,.featured-shade { position: absolute; width: 100%; height: 100%; }
+.featured-shade { background: linear-gradient(180deg,transparent,rgba(25,18,13,.8)); }
+.featured-title { position: absolute; left: 32rpx; right: 32rpx; bottom: 70rpx; color: #FFFFFF; font-size: 37rpx; font-weight: 700; }
+.featured-note { position: absolute; right: 25rpx; top: 25rpx; color: #FFFFFF; font-size: 20rpx; }
+.featured-empty { position: relative; height: 290rpx; border-radius: 34rpx; overflow: hidden; background: #EEE6DB; }
+.featured-empty image,.featured-empty>view { position: absolute; width: 100%; height: 100%; top: 0; left: 0; }
+.featured-empty image { opacity: .5; }
+.featured-empty>view { background: linear-gradient(90deg,#F0EAE1 10%,rgba(240,234,225,.5)); }
+.featured-empty>text { position: relative; display: block; padding: 70rpx 30rpx 0; font-size: 33rpx; font-weight: 600; line-height: 1.4; }
+.featured-empty .featured-empty-sub { padding: 18rpx 30rpx 0; font-size: 21rpx; font-weight: 400; color: #8F8983; }
+.main-page .scene-label { margin-top: 17rpx; }
+.plan-tools { display: flex; align-items: center; justify-content: space-between; margin: 12rpx 0 25rpx; color: #8F8983; font-size: 22rpx; }
+.tag-picker { padding: 12rpx 0; }
+.main-page .reset-design { color: #C4181F; font-size: 21rpx; }
+.design-list { display: flex; flex-direction: column; gap: 30rpx; }
+.design-card { background: #FFFFFF; border: 1rpx solid #EEEAE5; border-radius: 34rpx; overflow: hidden; }
+.design-photo { height: 350rpx; background: #E9E2D9; }
+.design-photo image { width: 100%; height: 100%; }
+.design-info { position: relative; display: flex; align-items: center; gap: 20rpx; padding: 24rpx 25rpx 30rpx; }
+.design-copy { flex: 1; min-width: 0; }
+.main-page .design-info .favorite-toggle { position: relative; top: auto; right: auto; flex: none; border: 1rpx solid #EEEAE5; background: #FBFAF8; box-shadow: none; }
+.main-page .case-entry { font-size: 21rpx; }
+
+:host { display:block;height:100%;overflow:hidden;background:#FBFAF8; }
+.view-scroll { width:100%; }
+.home-page,.main-page { min-height:100%;padding-bottom:32rpx!important; }
+.plan-tags{display:flex;gap:12rpx;flex-wrap:wrap;margin-top:8rpx}.plan-tags text{font-size:20rpx;color:#8F8983}
+.favorite-toggle image{width:30rpx!important;height:30rpx!important}

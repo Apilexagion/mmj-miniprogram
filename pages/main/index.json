@@ -1,0 +1,8 @@
+{
+  "navigationStyle":"custom", "backgroundColor":"#FBFAF8", "disableScroll":true,
+  "usingComponents":{
+    "home-view":"/components/main-views/home/index", "materials-view":"/components/main-views/materials/index",
+    "designs-view":"/components/main-views/designs/index", "profile-view":"/components/main-views/profile/index",
+    "main-nav":"/components/main-nav/index", "detail-drawer":"/components/detail-drawer/index"
+  }
+}

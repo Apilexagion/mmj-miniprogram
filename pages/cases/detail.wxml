@@ -1,0 +1,22 @@
+<view class="detail-page">
+  <view wx:if="{{loading}}" class="status">正在加载详情…</view>
+  <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><button wx:if="{{!unavailable}}" bindtap="onRetry">重试</button></view>
+  <block wx:elif="{{content}}">
+    <swiper wx:if="{{images.length}}" class="gallery" indicator-dots="{{true}}"><swiper-item wx:for="{{images}}" wx:key="id"><image wx:if="{{!item.failed}}" src="{{item.url}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/><view wx:else class="placeholder">图片暂不可用</view></swiper-item></swiper>
+    <view wx:else class="placeholder empty-image">暂无图片</view>
+    <view class="panel"><view class="title">{{content.title}}</view>
+      <view wx:if="{{scenes.length}}" class="tags"><text class="tag-label">场景</text><text wx:for="{{scenes}}" wx:key="id" class="tag">{{item.name}}</text></view>
+      <view wx:if="{{styles.length}}" class="tags"><text class="tag-label">风格</text><text wx:for="{{styles}}" wx:key="id" class="tag">{{item.name}}</text></view>
+      <view wx:if="{{labels.length}}" class="tags"><text class="tag-label">标签</text><text wx:for="{{labels}}" wx:key="id" class="tag">{{item.name}}</text></view>
+    </view>
+    <view class="favorite-panel"><button class="primary" bindtap="onFavorite" loading="{{favoriteBusy}}" disabled="{{favoriteBusy}}">{{favoriteLabel}}</button><text wx:if="{{favoriteMessage}}">{{favoriteMessage}}</text><text wx:if="{{favoriteError}}" class="favorite-error">{{favoriteError}}</text><text wx:if="{{favoriteRequestId}}" class="favorite-trace">请求编号：{{favoriteRequestId}}</text></view>
+    <view class="panel"><view class="section-title">装修案例介绍</view><text class="description">{{content.description || '暂无描述'}}</text></view>
+    <view wx:if="{{videos.length}}" class="panel"><view class="section-title">视频展示</view>
+      <view wx:for="{{videos}}" wx:key="id" class="video-item">
+        <video wx:if="{{!item.failed}}" id="video-{{item.id}}" src="{{item.url}}" poster="{{item.poster}}" controls="{{true}}" autoplay="{{false}}" object-fit="contain" data-id="{{item.id}}" bindplay="onVideoPlay" binderror="onVideoError"/>
+        <text wx:if="{{item.compatibility}}" class="notice">{{item.compatibility}}</text><text wx:if="{{item.failed}}" class="error">{{item.error}}</text>
+      </view>
+    </view>
+
+  </block>
+</view>

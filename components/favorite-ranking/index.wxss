@@ -1,0 +1,19 @@
+.rank-heading { margin: 0 0 20rpx; font-size: 30rpx; font-weight: 700; color: #242220; }
+.rank-empty { display: flex; align-items: center; gap: 22rpx; padding: 32rpx 27rpx; margin-bottom: 32rpx; border-radius: 34rpx; border: 1rpx solid #EEEAE5; background: linear-gradient(130deg,#E9E2D9,#F4EFE9); }
+.rank-symbol { width: 80rpx; height: 80rpx; border-radius: 26rpx; background: rgba(255,255,255,.65); color: #C4181F; display: flex; align-items: center; justify-content: center; font-size: 46rpx; flex: none; }
+.empty-title { display: block; font-size: 26rpx; color: #242220; font-weight: 600; }
+.empty-sub { display: block; font-size: 21rpx; color: #8F8983; line-height: 1.7; margin-top: 9rpx; }
+.ranking { height: 390rpx; margin-bottom: 34rpx; position: relative; overflow: hidden; border-radius: 34rpx; background: #A69A90; }
+.ranking swiper,.rank-slide,.rank-slide>image,.shade { width: 100%; height: 100%; }
+.rank-slide { position: relative; }
+.rank-slide>image,.shade { position: absolute; left: 0; top: 0; }
+.shade { background: linear-gradient(180deg,rgba(0,0,0,.05),rgba(30,20,15,.85)); }
+.rank-stamp { position: absolute; left: 28rpx; top: 27rpx; background: #FFFFFF; color: #9D2530; padding: 10rpx 18rpx; border-radius: 99rpx; font-size: 20rpx; }
+.caption { position: absolute; left: 30rpx; right: 30rpx; bottom: 65rpx; color: #FFFFFF; font-size: 21rpx; }
+.caption text { display: block; }
+.rank-title { font-size: 36rpx; margin-top: 8rpx; }
+.caption button { width: auto; display: inline-block; min-height: 0; padding: 9rpx 20rpx; margin: 14rpx 0 0; line-height: 1.5; font-size: 20rpx; border-radius: 99rpx; background: rgba(255,255,255,.15); color: #FFFFFF; }
+.caption button::after,.controls button::after { border: 0; }
+.controls { position: absolute; bottom: 16rpx; left: 26rpx; right: 26rpx; display: flex; align-items: center; justify-content: space-between; color: #FFFFFF; font-size: 20rpx; }
+.controls button { width: 44rpx; height: 44rpx; min-height: 0; line-height: 44rpx; margin: 0; padding: 0; border-radius: 50%; background: rgba(255,255,255,.15); color: #FFFFFF; font-size: 22rpx; }
+.rank-heading{display:flex;justify-content:space-between;align-items:center}.rank-heading .rank-note{font-size:18rpx;color:#8F8983;font-weight:400}.rank-placeholder{background:#8F8983;height:100%;display:flex;align-items:center;justify-content:center;color:#fff}.rank-slide{position:relative}.controls button{line-height:1.6}

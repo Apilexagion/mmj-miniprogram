@@ -1,0 +1,22 @@
+{
+  "pages": [
+    "pages/main/index",
+    "pages/index/index",
+    "pages/materials/list",
+    "pages/materials/detail",
+    "pages/plans/list",
+    "pages/plans/detail",
+    "pages/cases/list",
+    "pages/cases/detail",
+    "pages/profile/index",
+    "pages/favorites/index"
+  ],
+  "window": {
+    "navigationBarTitleText": "美美佳电竞空间",
+    "navigationBarBackgroundColor": "#C4181F",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#F5F5F5"
+  },
+  "style": "v2",
+  "sitemapLocation": "sitemap.json"
+}

@@ -1,0 +1,6 @@
+{
+  "component": true,
+  "usingComponents": {
+    "main-header": "/components/main-header/index"
+  }
+}

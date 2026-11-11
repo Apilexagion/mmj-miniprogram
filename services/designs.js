@@ -1,0 +1,46 @@
+const { request } = require('../utils/request');
+const { validId } = require('../utils/session');
+const { gallery } = require('../utils/content-media');
+const PAGE_SIZE = 20;
+const invalid = () => new Error('内容数据或查询参数无效');
+function typeName(type) { if (!['plans', 'cases'].includes(type)) throw invalid(); return type; }
+function checkId(id) { if (!validId(id)) throw invalid(); return id; }
+function tag(row, kind) { if (!row || !validId(row.id) || !['label', 'scene', 'style'].includes(row.kind) || (kind && row.kind !== kind) || typeof row.name !== 'string') throw invalid(); return { id: row.id, kind: row.kind, name: row.name }; }
+async function catalog(type) {
+  const data = (await request('/catalog', { query: { scope: typeName(type) } })).data;
+  if (!data || !['tags', 'scenes', 'styles'].every(key => Array.isArray(data[key]))) throw invalid();
+  return { tags: data.tags.map(row => tag(row, 'label')), scenes: data.scenes.map(row => tag(row, 'scene')), styles: data.styles.map(row => tag(row, 'style')) };
+}
+function content(row, type, detail = false) {
+  if (!row || !validId(row.id) || row.type !== type || row.state !== 'normal' || typeof row.title !== 'string' || !Array.isArray(row.tags)) throw invalid();
+  const value = { id: row.id, type, title: row.title, description: typeof row.description === 'string' ? row.description : '', tags: row.tags.map(row => tag(row)), media: row.media, cover: row.cover, version: row.version };
+  const display = gallery(value, type);
+  const result = { id: value.id, type, title: value.title, description: value.description, tags: value.tags, version: value.version, ...display, coverUrl: display.images[0]?.url || '' };
+  if (detail && type === 'plans') {
+    if (!Array.isArray(row.materials)) throw invalid();
+    const seen = new Set();
+    result.materials = row.materials.map(link => {
+      checkId(link.materialId);
+      if (seen.has(link.materialId) || !Number.isSafeInteger(link.sortOrder) || !link.material || link.material.id !== link.materialId || link.material.type !== 'materials' || link.material.state !== 'normal') throw invalid();
+      seen.add(link.materialId);
+      // 不猜测或补查失效材料；只使用方案详情已经公开的完整材料DTO。
+      const m = link.material; if (typeof m.title !== 'string') throw invalid(); const media = gallery(m, 'materials');
+      return { id: link.materialId, materialId: link.materialId, sortOrder: link.sortOrder, title: m.title, description: typeof m.description === 'string' ? m.description.slice(0, 120) : '', categoryName: m.category?.name || '', brandName: m.brand?.name || '', coverUrl: media.images[0]?.url || '', coverFailed: false };
+    });
+  }
+  return result;
+}
+async function list(type, input = {}) {
+  typeName(type);
+  if (Object.keys(input).some(key => !['page', 'q', 'sceneId', 'styleId', 'tagIds'].includes(key))) throw invalid();
+  const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
+  if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1000000) throw invalid();
+  if (input.q) { if (typeof input.q !== 'string' || [...input.q].length > 100) throw invalid(); query.q = input.q; }
+  for (const key of ['sceneId', 'styleId']) if (input[key]) query[key] = checkId(input[key]);
+  if (input.tagIds) { if (!Array.isArray(input.tagIds) || input.tagIds.length > 100 || new Set(input.tagIds).size !== input.tagIds.length) throw invalid(); if (input.tagIds.length) query.tagIds = input.tagIds.map(checkId); }
+  const response = await request('/contents/' + type, { query }), data = response.data;
+  if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
+  return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
+}
+async function detail(type, id) { return content((await request('/contents/' + typeName(type) + '/' + checkId(id))).data, type, true); }
+module.exports = { catalog, list, detail, checkId, PAGE_SIZE };

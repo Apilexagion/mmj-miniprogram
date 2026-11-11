@@ -1,0 +1,19 @@
+<view class="main-shell">
+  <swiper id="main-swiper" class="main-swiper" style="height:{{contentHeight}}px" current="{{current}}" duration="400" circular="{{false}}" indicator-dots="{{false}}" autoplay="{{false}}" bindchange="onSwiperChange" bindanimationfinish="onAnimationFinish">
+    <swiper-item catchtouchmove="onBlockMainGesture"><home-view wx:if="{{visited[0]}}" id="view-home" active="{{current === 0 && !detailOpen}}" host-visible="{{hostVisible}}" viewport-height="{{contentHeight}}" bindsection="onSection" binddetail="onDetail" bindviewinit="onViewInit" bindviewready="onViewReady"/><view wx:else class="view-placeholder">美美佳 · 首页</view></swiper-item>
+    <swiper-item catchtouchmove="onBlockMainGesture"><materials-view wx:if="{{visited[1]}}" id="view-materials" active="{{current === 1 && !detailOpen}}" host-visible="{{hostVisible}}" viewport-height="{{contentHeight}}" entry-options="{{materialOptions}}" bindsection="onSection" binddetail="onDetail" bindviewinit="onViewInit" bindviewready="onViewReady"/><view wx:else class="view-placeholder">美美佳 · 电竞空间选材</view></swiper-item>
+    <swiper-item catchtouchmove="onBlockMainGesture"><designs-view wx:if="{{visited[2]}}" id="view-plans" active="{{current === 2 && !detailOpen}}" host-visible="{{hostVisible}}" viewport-height="{{contentHeight}}" bindsection="onSection" binddetail="onDetail" bindviewinit="onViewInit" bindviewready="onViewReady"/><view wx:else class="view-placeholder">美美佳 · 电竞空间灵感</view></swiper-item>
+    <swiper-item catchtouchmove="onBlockMainGesture"><profile-view wx:if="{{visited[3]}}" id="view-profile" entry-options="{{profileOptions}}" active="{{current === 3 && !detailOpen}}" host-visible="{{hostVisible}}" viewport-height="{{contentHeight}}" bindsection="onSection" binddetail="onDetail" bindprofilesaved="onProfileSaved" bindprofileediting="hideProfileGuide" bindviewinit="onViewInit" bindviewready="onViewReady"/><view wx:else class="view-placeholder">美美佳 · 我的</view></swiper-item>
+  </swiper>
+  <view wx:if="{{profileGuide && selected === 'profile' && !detailOpen}}" class="profile-guide" aria-label="联系信息完善提示">
+    <view class="guide-heading"><image class="guide-logo" src="/assets/首页/美美佳透明标志.png" mode="aspectFit"/><view><text class="guide-title">完善联系信息</text></view></view>
+    
+    <text class="guide-copy">请填写联系电话和所在地区，方便我们为您提供更合适的装修服务。</text>
+    <view class="guide-actions"><button class="guide-primary" bindtap="editFromGuide">完善联系信息</button><button class="guide-skip" bindtap="dismissProfileGuide">稍后完善</button></view>
+    <text class="guide-note">不影响公开浏览和微信客服。</text>
+  </view>
+  <main-nav id="main-navigation" active="{{selected}}" bindselect="onSection"/>
+  <page-container show="{{detailOpen}}" position="bottom" duration="260" round="{{true}}" overlay="{{true}}" overlay-style="background:rgba(20,18,16,.58)" custom-style="background:transparent" bindclickoverlay="closeDetail" bindbeforeleave="onDrawerLeave" bindafterleave="onDrawerAfterLeave">
+    <detail-drawer id="detail-drawer" host-visible="{{hostVisible}}" bindclose="closeDetail" bindlogin="onDrawerLogin"/>
+  </page-container>
+</view>

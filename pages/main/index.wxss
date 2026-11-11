@@ -1,0 +1,18 @@
+page { background:#FBFAF8;overflow:hidden; }
+.main-shell { width:100%;height:100vh;overflow:hidden;background:#FBFAF8; }
+.main-swiper { width:100%; }
+.view-placeholder { height:100%;padding:160rpx 40rpx;background:#FBFAF8;color:#8F8983;font-size:28rpx; }
+/* 应用内欢迎卡片，不遮罩页面，不模仿微信官方授权窗口。 */
+.profile-guide { position:fixed;left:28rpx;right:28rpx;bottom:calc(126rpx + env(safe-area-inset-bottom));z-index:80;padding:30rpx;background:#FFFFFF;border:1rpx solid #EEEAE5;border-radius:36rpx;box-shadow:0 12rpx 48rpx rgba(36,34,32,.12);box-sizing:border-box; }
+.guide-heading { display:flex;gap:20rpx;align-items:center; }
+.guide-logo { width:76rpx;height:76rpx;flex:none;border-radius:22rpx;background:#FBFAF8; }
+.guide-eyebrow { display:block;color:#8F8983;font-size:19rpx;line-height:1.6;letter-spacing:1rpx; }
+.guide-title { display:block;color:#242220;font-size:34rpx;font-weight:700;line-height:1.5; }
+.guide-subtitle { display:block;margin-top:22rpx;font-size:25rpx;color:#242220;line-height:1.6; }
+.guide-copy { display:block;margin-top:10rpx;color:#8F8983;font-size:23rpx;line-height:1.8; }
+.guide-actions { display:flex;gap:18rpx;margin-top:24rpx; }
+.guide-actions button { box-sizing:border-box;flex:1;min-width:0;margin:0;padding:20rpx 12rpx;border-radius:99rpx;font-size:25rpx;line-height:1.5; }
+.guide-actions .guide-primary { background:#C4181F;color:#FFFFFF; }
+.guide-actions .guide-skip { background:#F5F2EE;color:#8F8983; }
+.guide-actions button::after { border:0; }
+.guide-note { display:block;margin-top:18rpx;font-size:20rpx;color:#8F8983;line-height:1.7;text-align:center; }

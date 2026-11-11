@@ -1,0 +1,63 @@
+<scroll-view class="view-scroll" style="height:{{viewportHeight}}px" scroll-y="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}" scroll-top="{{retainedScrollTop}}" bindscroll="onViewScroll" bindscrolltolower="onViewReachBottom" lower-threshold="120" refresher-enabled="{{active && hostVisible}}" refresher-triggered="{{refreshing}}" bindrefresherrefresh="onViewRefresh">
+<view class="home-page" style="padding-bottom:calc(150rpx + {{safeBottom}}px)">
+  <view class="brand-nav {{navSolid ? 'is-solid' : ''}}" style="padding-top:{{statusBarHeight}}px">
+    <view class="brand-nav-row" style="height:{{navHeight}}px"><image class="brand-logo" src="/assets/首页/美美佳透明标志.png" mode="aspectFit"/><text class="brand-name">美 美 佳</text></view>
+  </view>
+  <view class="hero" style="height:{{heroHeight}}px">
+    <swiper wx:if="{{heroSlides.length}}" class="hero-swiper" current="{{heroIndex}}" circular="{{heroSlides.length > 1}}" bindchange="onHeroChange" duration="500" autoplay="{{active && hostVisible && !heroVideoPlaying && heroSlides.length > 1}}" interval="5500">
+      <swiper-item wx:for="{{heroSlides}}" wx:key="id" class="hero-slide" data-index="{{index}}" bindtap="onHeroOpen">
+        <image wx:if="{{item.mediaKind === 'image' && !item.imageFailed}}" class="hero-image" src="{{item.image}}" mode="aspectFill" data-list="heroSlides" data-index="{{index}}" binderror="onImageError"/>
+        <video wx:elif="{{item.mediaKind === 'video' && !item.mediaFailed && index === heroIndex && active && hostVisible}}" id="hero-video-{{item.id}}" class="hero-video" catchtap="onHeroVideoSurfaceTap" src="{{item.mediaUrl}}" muted="{{true}}" autoplay="{{false}}" controls="{{true}}" object-fit="cover" enable-play-gesture="{{false}}" data-index="{{index}}" bindplay="onHeroVideoPlay" bindpause="onHeroVideoPause" bindended="onHeroVideoPause" binderror="onHeroVideoError"/>
+        <view wx:if="{{item.imageFailed || item.mediaFailed}}" class="hero-unavailable">媒体暂不可读取，请稍后重试</view>
+        <view wx:if="{{item.mediaKind !== 'video'}}" class="hero-shade"/>
+        <view class="hero-copy {{item.mediaKind === 'video' ? 'is-video' : ''}}">
+          <view class="hero-title"><text wx:for="{{item.lines}}" wx:for-item="line" wx:key="*this">{{line}}</text></view>
+          <button wx:if="{{item.cta}}" class="hero-cta" data-index="{{index}}" catchtap="onHeroOpen" hover-class="button-pressed">{{item.cta}}<text class="arrow">→</text></button>
+        </view>
+
+      </swiper-item>
+    </swiper>
+    <view wx:if="{{!heroSlides.length}}" class="hero-empty"><text class="hero-empty-title">美美佳 · 电竞空间</text><text>{{loading ? '正在加载首页轮播…' : error ? '首页轮播暂未加载，请重试' : '暂无首页轮播内容'}}</text></view>
+    <view wx:if="{{heroSlides.length > 1}}" class="hero-bottom {{heroSlides[heroIndex].mediaKind === 'video' ? 'video-controls-safe' : ''}}"><view class="hero-count"><text class="hero-current">{{heroIndexLabel}}</text><view class="counter-line"/><text>{{heroCountLabel}}</text></view><view class="carousel-arrows"><button data-step="-1" bindtap="onHeroStep" aria-label="上一张首页轮播">❮</button><button data-step="1" bindtap="onHeroStep" aria-label="下一张首页轮播">❯</button></view></view>
+    <view wx:if="{{heroSlides.length > 1}}" class="hero-dots {{heroSlides[heroIndex].mediaKind === 'video' ? 'video-controls-safe' : ''}}"><button wx:for="{{heroSlides}}" wx:key="id" class="hero-dot {{index === heroIndex ? 'active' : ''}}" data-index="{{index}}" bindtap="onHeroDot" aria-label="第{{index + 1}}张首页轮播"><view/></button></view>
+  </view>
+  <view class="home-lower">
+    
+    
+    <view class="home-discovery">
+      <button class="discovery-card discovery-materials" bindtap="onBrowseMaterials" hover-class="button-pressed"><image class="discovery-image" src="/assets/首页/声学材料示意.svg" mode="aspectFill"/><view class="discovery-shade"/><text class="discovery-title">热门材料</text><view class="discovery-arrow">→</view></button>
+      <button class="discovery-card discovery-plans" bindtap="onBrowsePlans" hover-class="button-pressed"><image class="discovery-image" src="/assets/首页/电竞双人空间示意.svg" mode="aspectFill"/><view class="discovery-shade"/><text class="discovery-title">爆款方案</text><view class="discovery-arrow">→</view></button>
+    </view>
+    <view wx:if="{{categoryLoading}}" class="category-status">正在加载材料分类…</view>
+    <view wx:elif="{{categoryError}}" class="category-status category-error"><text>{{categoryError}}</text><button bindtap="onRetry">重新加载</button></view>
+    <view wx:elif="{{categories.length}}" class="cat-shortcuts">
+      <button wx:for="{{categories}}" wx:key="id" class="cat-item" data-id="{{item.id}}" bindtap="onCategory" hover-class="button-pressed"><view class="cat-art tone-{{item.tone}}"><view class="texture-line"/></view><text class="cat-name">{{item.name}}</text></button>
+    </view>
+    <text wx:else class="discovery-note">暂无分类 · 配图为示意</text>
+    <view wx:if="{{loading}}" class="request-state"><view class="loading-dot"/><text>加载中…</text></view>
+    <view wx:elif="{{error}}" class="request-state error-state"><text class="state-heading">加载失败</text><text class="error">{{error}}</text><button class="small-primary" bindtap="onRetry">重新加载</button></view>
+    <block wx:else>
+      <view class="section-heading"><text class="section-title">电竞空间灵感</text><button class="all-link" bindtap="onBrowsePlans">查看全部<text>›</text></button></view>
+      <view wx:if="{{spaces.length}}" class="space-list">
+        <button wx:for="{{spaces}}" wx:key="id" class="feature-card" data-type="{{item.type}}" data-id="{{item.targetId}}" bindtap="onOpenRecommendation" hover-class="button-pressed">
+          <image class="feature-image" src="{{item.image && !item.imageFailed ? item.image : '/assets/首页/电竞单人空间示意.svg'}}" mode="aspectFill" data-list="recommendations" data-index="{{item.sourceIndex}}" binderror="onImageError"/>
+          <view class="feature-shade"/><view class="feature-copy"><text class="feature-title">{{item.title}}</text><text wx:if="{{!item.image || item.imageFailed}}" class="feature-description">封面示意 · 暂无可用图片</text></view><view class="feature-arrow">→</view>
+        </button>
+      </view>
+      <view wx:else class="empty-space"><image src="/assets/首页/电竞单人空间示意.svg" mode="aspectFill" class="empty-space-image"/><view class="empty-space-shade"/><view class="empty-space-copy"><text class="empty-space-title">暂无空间推荐</text><text class="muted">配图为界面示意</text><button class="text-link" bindtap="onBrowsePlans">浏览设计方案<text>→</text></button></view></view>
+      <button class="case-link" bindtap="onBrowseCases">装修案例<text>›</text></button>
+      <view class="section-heading material-heading"><text class="section-title">电竞装修选材</text><button class="all-link" bindtap="onBrowseMaterials">查看全部<text>›</text></button></view>
+      <view wx:if="{{featuredMaterials.length}}" class="mini-grid">
+        <view wx:for="{{featuredMaterials}}" wx:key="id" class="product-card" data-type="{{item.type}}" data-id="{{item.targetId}}" bindtap="onOpenRecommendation" hover-class="button-pressed">
+          <view class="product-photo"><image wx:if="{{item.image && !item.imageFailed}}" src="{{item.image}}" mode="aspectFill" data-list="recommendations" data-index="{{item.sourceIndex}}" binderror="onImageError"/><view wx:else class="product-placeholder"><image src="/assets/首页/材料.svg"/><text>暂无封面</text></view><text class="product-badge">精选材料</text><button class="home-favorite {{favoriteMap[item.targetId] === true ? 'saved' : ''}}" data-id="{{item.targetId}}" catchtap="onCardFavorite" disabled="{{!!favoriteBusyId}}"><image src="/assets/界面/{{favoriteMap[item.targetId] === true ? '收藏选中' : '收藏未选'}}.svg"/></button></view>
+          <view class="product-copy"><text class="product-name">{{item.title}}</text><text class="product-description">{{item.description || ''}}</text></view>
+        </view>
+      </view>
+      <view wx:else class="empty-materials"><view class="empty-symbol"><view/><view/><view/><view/></view><text class="empty-title">暂无材料推荐</text><button class="text-link" bindtap="onBrowseMaterials">浏览材料<text>→</text></button></view>
+    </block>
+
+    
+  </view>
+</view>
+
+</scroll-view>

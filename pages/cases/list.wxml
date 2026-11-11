@@ -1,0 +1,19 @@
+<view class="content-page">
+  <view class="heading">装修案例</view>
+  <view class="search"><input value="{{keywordInput}}" maxlength="100" placeholder="搜索标题或描述" confirm-type="search" bindinput="onKeywordInput" bindconfirm="onSearch"/><button class="primary" bindtap="onSearch">搜索</button></view>
+  <view class="filters">
+    <picker range="{{scenes}}" range-key="name" value="{{sceneIndex}}" disabled="{{catalogBusy}}" data-kind="scene" bindchange="onFilterChange"><view class="choice">场景：{{scenes[sceneIndex].name}}</view></picker>
+    <picker range="{{styles}}" range-key="name" value="{{styleIndex}}" disabled="{{catalogBusy}}" data-kind="style" bindchange="onFilterChange"><view class="choice">装修风格：{{styles[styleIndex].name}}</view></picker>
+    <picker range="{{tags}}" range-key="name" value="{{tagIndex}}" disabled="{{catalogBusy}}" data-kind="tag" bindchange="onFilterChange"><view class="choice">标签：{{tags[tagIndex].name}}</view></picker>
+    <button class="clear" bindtap="onClear">清除搜索和筛选</button>
+  </view>
+  <view wx:if="{{loading}}" class="status">正在加载…</view>
+  <view wx:elif="{{!items.length && !error}}" class="status">暂无符合条件的装修案例</view>
+  <view wx:for="{{items}}" wx:key="id" class="content-card" data-id="{{item.id}}" bindtap="onOpenContent">
+    <image wx:if="{{item.coverUrl && !item.coverFailed}}" src="{{item.coverUrl}}" mode="aspectFill" data-id="{{item.id}}" binderror="onCoverError"/><view wx:else class="cover-placeholder">暂无封面</view>
+    <view class="copy"><text class="card-title">{{item.title}}</text><text class="summary">{{item.description}}</text></view>
+  </view>
+  <view wx:if="{{error}}" class="status"><text class="error">{{error}}</text><text wx:if="{{requestId}}" class="trace">请求编号：{{requestId}}</text><button bindtap="onRetry">重试</button></view>
+  <view wx:elif="{{loadingMore}}" class="status">正在加载更多…</view>
+  <view wx:elif="{{items.length && !hasMore && !loading}}" class="status">没有更多内容了</view>
+</view>
