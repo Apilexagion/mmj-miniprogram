@@ -5,15 +5,22 @@
       <view wx:if="{{loading}}" class="drawer-skeleton"><view class="skeleton-cover"/><text class="detail-title">{{title === '正在加载详情' ? '' : title}}</text><view class="skeleton-line"/><view class="skeleton-line short"/></view>
       <view wx:elif="{{error}}" class="drawer-error"><text>{{error}}</text><button class="drawer-retry" bindtap="onRetry">重试</button></view>
       <block wx:else>
-        <swiper wx:if="{{gallery.length}}" id="detail-media" class="detail-media-carousel" current="{{mediaIndex}}" autoplay="{{false}}" circular="{{false}}" indicator-dots="{{gallery.length > 1}}" indicator-active-color="#C4181F" bindchange="onMediaChange">
+        <swiper wx:if="{{gallery.length}}" id="detail-media" class="detail-media-carousel" current="{{mediaIndex}}" autoplay="{{false}}" circular="{{false}}" indicator-dots="{{gallery.length > 1}}" indicator-active-color="#C4181F" bindchange="onMediaChange" bindanimationfinish="onMediaSettled">
           <swiper-item wx:for="{{gallery}}" wx:key="id"><view class="detail-media-frame">
-            <image wx:if="{{item.kind === 'image' && item.url && !item.failed}}" class="detail-image" src="{{item.url}}" mode="aspectFit" data-index="{{index}}" lazy-load="{{true}}" binderror="onMediaError" bindtap="onPreview"/>
-            <video wx:elif="{{item.kind === 'video' && (item.playing || !item.private) && mediaIndex === index && item.url && !item.failed}}" id="drawer-video-{{item.id}}" class="detail-video" src="{{item.url}}" poster="{{item.poster}}" controls="{{true}}" autoplay="{{false}}" enable-progress-gesture="{{true}}" data-index="{{index}}" data-id="{{item.id}}" bindplay="onVideoPlay" bindtimeupdate="onVideoTime" bindpause="onVideoPause" binderror="onMediaError"/>
-            <view wx:else class="media-demand">
-              <image wx:if="{{item.kind === 'video' && mediaIndex === index && item.poster}}" class="video-poster" src="{{item.poster}}" mode="aspectFit"/>
-              <button wx:if="{{item.kind === 'video'}}" class="media-load" data-index="{{index}}" bindtap="onPlayVideo" disabled="{{item.busy}}">{{item.busy ? '加载中…' : item.failed ? '加载失败，点击重试' : '▶ 播放视频'}}</button>
-              <button wx:else class="media-load" data-index="{{index}}" bindtap="onPreview" disabled="{{item.busy}}">{{item.busy ? '加载中…' : item.failed ? '加载失败，点击重试' : '查看图片'}}</button>
-            </view>
+            <block wx:if="{{item.kind === 'image'}}">
+              <image wx:if="{{item.url && (!item.private || item.near || index === 0) && !item.failed}}" class="detail-image" src="{{item.url}}" mode="aspectFit" data-index="{{index}}" bindload="onImageLoad" binderror="onMediaError" bindtap="onPreview"/>
+              <button wx:elif="{{item.failed}}" class="media-retry" data-index="{{index}}" bindtap="onRetryMedia">重试</button>
+              <view wx:else class="media-skeleton"/>
+            </block>
+            <block wx:else>
+              <video wx:if="{{(!item.private || item.playing) && mediaIndex === index && item.url && !item.failed}}" id="drawer-video-{{item.id}}" class="detail-video" src="{{item.url}}" poster="{{item.poster}}" controls="{{true}}" autoplay="{{item.private && item.playing}}" show-center-play-btn="{{true}}" enable-progress-gesture="{{true}}" data-index="{{index}}" data-id="{{item.id}}" bindloadedmetadata="onVideoReady" bindplay="onVideoPlay" bindtimeupdate="onVideoTime" bindpause="onVideoPause" binderror="onMediaError"/>
+              <button wx:elif="{{item.failed}}" class="media-retry" data-index="{{index}}" bindtap="onRetryMedia">重试</button>
+              <view wx:else class="video-cover" data-index="{{index}}" bindtap="onPlayVideo" role="button" aria-label="播放">
+                <image wx:if="{{item.poster && item.near}}" class="video-cover-image" src="{{item.poster}}" mode="aspectFit"/>
+                <view wx:if="{{item.busy}}" class="video-loading-ring"/>
+                <view wx:else class="video-play-control"><view class="video-play-triangle"/></view>
+              </view>
+            </block>
             <text class="media-counter">{{index + 1}} / {{gallery.length}} · {{item.kind === 'video' ? '视频' : '图片'}}</text>
           </view></swiper-item>
         </swiper>

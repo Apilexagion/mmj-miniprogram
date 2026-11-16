@@ -13,7 +13,7 @@ function gallery(content, type) {
   const cover = content.cover ? media.find(file => file.id === content.cover.id && file.kind === 'image') : null;
   if (content.cover && !cover) throw new Error('内容封面无效');
   const pictures = media.filter(file => file.kind === 'image');
-  const images = (cover ? [cover, ...pictures.filter(file => file.id !== cover.id)] : pictures).map(file => ({ id: file.id, url: file.displayUrl, previewUrl:file.previewUrl, failed: false }));
+  const images = (cover ? [cover, ...pictures.filter(file => file.id !== cover.id)] : pictures).map(file => ({ id: file.id, url: file.displayUrl, previewUrl:file.previewUrl, sizeBytes:Number.isSafeInteger(file.sizeBytes)?file.sizeBytes:null, failed: false }));
   const videos = media.filter(file => file.kind === 'video').map(file => ({ id: file.id, url: file.displayUrl, poster: cover?.displayUrl || '', failed: false,
     compatibility: !/^avc[13](?:\.|$)/i.test(file.videoCodec || '') || (file.audioCodec && !/^mp4a(?:\.|$)/i.test(file.audioCodec)) ? '当前视频编码可能不受此设备支持，实际播放以设备为准' : '', error: '' }));
   return { images, videos, videoCount: videos.length };
