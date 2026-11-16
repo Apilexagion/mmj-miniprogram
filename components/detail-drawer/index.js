@@ -61,7 +61,7 @@ Component({
         if(!result.data.authorized){this.setData({fullLoading:false});return;}
         const full=await designs.full(id,scope);if(!current())return;
         this.privateMedia=protectedMedia.create(current,()=>this.revokeView(),file=>{
-          if(!current())return;const patch={};this.data.gallery.forEach((row,i)=>{if(row.url===file){patch['gallery['+i+'].url']='';patch['gallery['+i+'].playing']=false;}});if(Object.keys(patch).length)this.setData(patch);
+          if(!current())return;const patch={};this.data.gallery.forEach((row,i)=>{if(row.url===file){patch['gallery['+i+'].url']='';patch['gallery['+i+'].decoded']=false;patch['gallery['+i+'].playing']=false;}});if(Object.keys(patch).length)this.setData(patch);
         });
         this.lastAccessCheck=Date.now();this.renderPlan(full,true);
         // 仅前台详情存活期间复核；新媒体请求始终还由服务端再次鉴权。
@@ -137,6 +137,7 @@ Component({
       if(!this.opened)return;const current=this.data.mediaIndex,patch={};
       this.data.gallery.forEach((row,i)=>{const near=Math.abs(i-current)<=1;if(row.near!==near)patch['gallery['+i+'].near']=near;});
       if(Object.keys(patch).length)this.setData(patch);
+      for(const i of [current-1,current+1,current]){const row=this.data.gallery[i];if(row?.private&&row.kind==='image'&&row.url)this.privateMedia?.touch(this.thumbnailFor(row));}
       const nearURLs=[];for(const i of [current,current+1,current-1]){const row=this.data.gallery[i];if(row?.private&&row.kind==='image')nearURLs.push(this.thumbnailFor(row));else if(i===current&&row?.private&&row.kind==='video'&&(row.busy||row.playing))nearURLs.push(row.remote);}this.privateMedia?.retain(nearURLs);
       // 按当前、下一张、上一张调度；视频绝不进入图片预加载队列。
       for(const i of [current,current+1,current-1]){
@@ -154,7 +155,7 @@ Component({
       this.setData({['gallery['+i+'].busy']:true,['gallery['+i+'].failed']:false});
       const started=Date.now(),cached=this.privateMedia.has(url);
       try{if(video&&!await this.checkAccess())return;if(video&&i!==this.data.mediaIndex){this.setData({['gallery['+i+'].busy']:false});return;}const file=await this.privateMedia.get(url,{video});if(!this.opened||seq!==this.sequence)return;this.mediaTransfers=this.mediaTransfers||[];let bytes=null;try{bytes=wx.getFileSystemManager().statSync(file).size;}catch(_){}this.mediaTransfers.push({id:row.id,kind:row.kind,startedAt:started,readyAt:Date.now(),elapsed:Date.now()-started,bytes,cached});this.setData({['gallery['+i+'].url']:file,['gallery['+i+'].busy']:false,['gallery['+i+'].playing']:video&&i===this.data.mediaIndex},()=>{if(video&&i===this.data.mediaIndex)wx.nextTick(()=>{if(this.opened&&seq===this.sequence&&i===this.data.mediaIndex)wx.createVideoContext('drawer-video-'+row.id,this).play();});});return file;}
-      catch(e){if(seq===this.sequence&&this.opened)this.setData({['gallery['+i+'].busy']:false,['gallery['+i+'].failed']:e.code!=='CANCELLED'});}
+      catch(e){if(seq===this.sequence&&this.opened){this.setData({['gallery['+i+'].busy']:false,['gallery['+i+'].failed']:e.code!=='CANCELLED'});if(e.code==='CANCELLED'&&row.kind==='image'&&this.data.gallery[i]?.near)wx.nextTick(()=>{if(seq===this.sequence&&this.opened)this.scheduleImages();});}}
     },
     async onPlayVideo(event){const i=Number(event.currentTarget.dataset.index),row=this.data.gallery[i];if(row?.kind!=='video'||row.busy||i!==this.data.mediaIndex)return;if(row.private)await this.loadPrivate(i,row.remote,true);else this.setData({['gallery['+i+'].failed']:false},()=>wx.nextTick(()=>wx.createVideoContext('drawer-video-'+row.id,this).play()));},
     onImageLoad(event){const i=Number(event.currentTarget.dataset.index),row=this.data.gallery[i];if(!row)return;this.setData({['gallery['+i+'].decoded']:true});this.imageTimings.push({id:row.id,index:i,at:Date.now(),sinceOpen:Date.now()-this.started,width:event.detail.width,height:event.detail.height,current:i===this.data.mediaIndex});},

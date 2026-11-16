@@ -39,6 +39,7 @@ function create(stillCurrent,onDenied,onEvict=()=>{}){
   for(let i=queue.length-1;i>=0;i--)if(!queue[i].pin&&!keep.has(queue[i].url))cancel(queue.splice(i,1)[0]);
   for(const job of active)if(!job.pin&&!job.cancelled&&!keep.has(job.url))cancel(job);
  }
- return {get,dispose,retain,has:url=>current()&&files.has(url)};
+ function touch(url){if(!current()||!files.has(url))return;const row=files.get(url);files.delete(url);files.set(url,row);}
+ return {get,dispose,retain,touch,has:url=>current()&&files.has(url)};
 }
 module.exports={create,remove};
