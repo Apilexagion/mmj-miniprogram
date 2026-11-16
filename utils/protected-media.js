@@ -1,14 +1,39 @@
 const {getConfig}=require('../config/public');
 const session=require('./session');
-// 原生image/video没有通用Bearer请求头：用已认证downloadFile读取临时文件，不把Token放入URL。
-function download(url,identity){
- const cfg=getConfig();if(!cfg.secure||!identity||!url.startsWith(cfg.origin+'/api/v1/media/'))return Promise.reject(Error('资料安全地址无效'));
- return new Promise((resolve,reject)=>wx.downloadFile({url,header:{Authorization:'Bearer '+identity},timeout:60000,success(r){if(r.statusCode===200&&r.tempFilePath)resolve(r.tempFilePath);else{if(r.tempFilePath)remove(r.tempFilePath);reject(Error('完整资料读取失败或授权已撤销'));}},fail(){reject(Error('完整资料暂未下载，请稍后再试'));}}));
-}
+const cancelled=()=>Object.assign(Error('读取已取消'),{code:'CANCELLED'});
 function remove(file){try{wx.getFileSystemManager().unlink({filePath:file,fail(){}});}catch(_){}}
-async function load(detail,stillCurrent,remember){
- const identity=session.getSession()?.token;if(!identity)throw Error('请重新确认身份');const result={images:[],videos:[]};
- for(const kind of ['images','videos'])for(const row of detail[kind]||[]){const file=await download(row.url,identity);if(!stillCurrent()||session.getSession()?.token!==identity){remove(file);throw Error('资料读取已取消');}remember(file);result[kind].push({...row,url:file,...(kind==='videos'?{poster:''}:{})});}
- return result;
+// 原生video不能设置Bearer头；点击后才下载，不冒充流式播放。
+// 每次详情独占临时文件，不跨详情、身份或后台停留复用私有缓存。
+function create(stillCurrent,onDenied,onEvict=()=>{}){
+ const token=session.getSession()?.token,files=new Map(),pending=new Map(),queue=[],active=new Set();
+ let disposed=false,total=0;
+ const current=()=>!disposed&&!!token&&stillCurrent()&&session.getSession()?.token===token;
+ function dispose(){if(disposed)return;disposed=true;for(const job of queue.splice(0))job.reject(cancelled());for(const job of active){job.task?.abort();job.reject(cancelled());}active.clear();for(const row of files.values())remove(row.path);files.clear();pending.clear();total=0;}
+ function pump(){
+  while(current()&&active.size<2&&queue.length){
+   const job=queue.shift();active.add(job);
+   job.task=wx.downloadFile({url:job.url,header:{Authorization:'Bearer '+token},timeout:60000,
+    success(r){
+     if(!current()){if(r.tempFilePath)remove(r.tempFilePath);job.reject(cancelled());return;}
+     if(r.statusCode!==200){if(r.tempFilePath)remove(r.tempFilePath);job.reject(Object.assign(Error('加载失败，点击重试'),{status:r.statusCode}));if([401,403].includes(r.statusCode)){dispose();onDenied();}return;}
+     let bytes=job.bytes||0;try{bytes=wx.getFileSystemManager().statSync(r.tempFilePath).size;}catch(_){}
+     if(!r.tempFilePath||!Number.isFinite(bytes)||bytes<=0||bytes>(job.video?200000000:15000000)){if(r.tempFilePath)remove(r.tempFilePath);job.reject(Error('文件过大，请稍后再试'));return;}
+     while(files.size>=6||total+bytes>220000000){const first=files.entries().next().value;if(!first)break;files.delete(first[0]);total-=first[1].bytes;onEvict(first[1].path);remove(first[1].path);}
+     files.set(job.url,{path:r.tempFilePath,bytes});total+=bytes;job.resolve(r.tempFilePath);
+    },fail(){job.reject(current()?Error('加载失败，点击重试'):cancelled());},
+    complete(){active.delete(job);pending.delete(job.url);pump();}
+   });
+   job.task.onProgressUpdate?.(p=>{job.bytes=p.totalBytesWritten;if(p.totalBytesExpectedToWrite>(job.video?200000000:15000000))job.task.abort();});
+  }
+ }
+ function get(url,{video=false}={}){
+  const cfg=getConfig();if(!current())return Promise.reject(cancelled());
+  const relative=typeof url==='string'&&url.startsWith(cfg.origin)?url.slice(cfg.origin.length):'';
+  if(!cfg.secure||!/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=plan&ownerId=[1-9][0-9]{0,19}(?:&size=screen)?$/.test(relative))return Promise.reject(Error('资料安全地址无效'));
+  if(files.has(url)){const row=files.get(url);files.delete(url);files.set(url,row);return Promise.resolve(row.path);}
+  if(pending.has(url))return pending.get(url);
+  const promise=new Promise((resolve,reject)=>queue.push({url,video,resolve,reject}));pending.set(url,promise);pump();return promise;
+ }
+ return {get,dispose};
 }
-module.exports={load,remove};
+module.exports={create,remove};

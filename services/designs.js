@@ -44,7 +44,7 @@ async function list(type, input = {}) {
   if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
   return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
-async function detail(type, id) { return content((await request('/contents/' + typeName(type) + '/' + checkId(id))).data, type, true); }
-async function full(id){return content((await request('/contents/plans/'+checkId(id)+'/full',{auth:true})).data,'plans',true);}
-async function access(id){return (await request('/me/plans/'+checkId(id)+'/access',{auth:true})).data;}
+async function detail(type, id, scope) { return content((await request('/contents/' + typeName(type) + '/' + checkId(id),{scope})).data, type, true); }
+async function full(id,scope){return content((await request('/contents/plans/'+checkId(id)+'/full',{auth:true,scope})).data,'plans',true);}
+async function access(id,scope){return (await request('/me/plans/'+checkId(id)+'/access',{auth:true,scope})).data;}
 module.exports = { catalog, list, detail, full, access, checkId, PAGE_SIZE };

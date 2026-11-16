@@ -7,12 +7,13 @@ function gallery(content, type) {
   const media = content.media.map(file => {
     if (!file || !validId(file.id) || seen.has(file.id) || !['image', 'video'].includes(file.kind) || (file.kind === 'video' ? file.mimeType !== 'video/mp4' : !['image/jpeg', 'image/png', 'image/webp'].includes(file.mimeType)) || file.url !== '/api/v1/media/' + file.id + '/content?ownerType=' + owner + '&ownerId=' + content.id) throw new Error('内容媒体地址或类型无效');
     seen.add(file.id);
-    return { ...file, displayUrl: mediaUrl(file) };
+    if(file.previewUrl!==undefined&&(type!=='plans'||file.kind!=='image'||file.previewUrl!==file.url+'&size=screen'))throw new Error('图片预览地址无效');
+    return { ...file, displayUrl: mediaUrl(file), previewUrl:file.previewUrl?mediaUrl(file)+'&size=screen':'' };
   });
   const cover = content.cover ? media.find(file => file.id === content.cover.id && file.kind === 'image') : null;
   if (content.cover && !cover) throw new Error('内容封面无效');
   const pictures = media.filter(file => file.kind === 'image');
-  const images = (cover ? [cover, ...pictures.filter(file => file.id !== cover.id)] : pictures).map(file => ({ id: file.id, url: file.displayUrl, failed: false }));
+  const images = (cover ? [cover, ...pictures.filter(file => file.id !== cover.id)] : pictures).map(file => ({ id: file.id, url: file.displayUrl, previewUrl:file.previewUrl, failed: false }));
   const videos = media.filter(file => file.kind === 'video').map(file => ({ id: file.id, url: file.displayUrl, poster: cover?.displayUrl || '', failed: false,
     compatibility: !/^avc[13](?:\.|$)/i.test(file.videoCodec || '') || (file.audioCodec && !/^mp4a(?:\.|$)/i.test(file.audioCodec)) ? '当前视频编码可能不受此设备支持，实际播放以设备为准' : '', error: '' }));
   return { images, videos, videoCount: videos.length };

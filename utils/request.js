@@ -15,6 +15,7 @@ function execute(path, options = {}) {
   return new Promise((resolve, reject) => {
     try {
       const config = getConfig(), method = options.method || 'GET';
+      if(options.scope?.cancelled)throw failure('CANCELLED','读取已取消');
       if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(method) || !/^\/[a-zA-Z0-9_/-]*$/.test(path) || path.includes('..') || path.startsWith('//')) throw failure('INVALID_REQUEST', '请求地址或方法无效');
       if (/^\/admin(?:\/|$)/.test(path)) throw failure('INVALID_REQUEST', '客户请求层不能访问后台');
       const auth = options.auth === true, saved = auth ? session.getSession() : null;
@@ -23,7 +24,7 @@ function execute(path, options = {}) {
       const query = queryString(options.query), header = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
       if (saved) header.Authorization = 'Bearer ' + saved.token;
       if (options.ifMatch !== undefined) { if (typeof options.ifMatch !== 'string' || /[\r\n]/.test(options.ifMatch)) throw failure('INVALID_REQUEST', '版本参数无效'); header['If-Match'] = options.ifMatch; }
-      wx.request({ url: config.apiBase + path + (query ? '?' + query : ''), method, header, data: options.data, timeout: config.timeout, dataType: 'json', responseType: 'text',
+      const task=wx.request({ url: config.apiBase + path + (query ? '?' + query : ''), method, header, data: options.data, timeout: config.timeout, dataType: 'json', responseType: 'text',
         success(response) {
           try {
             const status = response.statusCode, headers = response.header || {};
@@ -43,12 +44,14 @@ function execute(path, options = {}) {
           } catch (e) { reject(e); }
         },
         fail(error) {
+          if(options.scope?.cancelled)return reject(failure('CANCELLED','读取已取消'));
           const reason = error.errMsg || '';
           const code = /timeout/i.test(reason) ? 'TIMEOUT' : /url not in domain list|不在.*合法域名/i.test(reason) ? 'DOMAIN_NOT_ALLOWED' : /ssl|certificate|cert authority/i.test(reason) ? 'TLS_ERROR' : 'NETWORK_ERROR';
           const message = { TIMEOUT: '请求超时，请检查网络后重试', DOMAIN_NOT_ALLOWED: '当前 API 未通过微信合法域名校验，请配置可用的 HTTPS 合法域名', TLS_ERROR: 'API 安全连接失败，请检查 HTTPS 证书', NETWORK_ERROR: '网络连接失败，请检查网络' }[code];
           reject(failure(code, message, { kind: 'network', requestId: '' }));
-        }
+        },complete(){options.scope?.tasks.delete(task);}
       });
+      options.scope?.tasks.add(task);
     } catch (e) { reject(e); }
   });
 }
