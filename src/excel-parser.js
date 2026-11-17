@@ -33,7 +33,9 @@ export function parseExcel(bytes,type){
   const data=files[name];if(!data||data.length>8_000_000)fail('Excel必需XML缺失或过大');
   const source=new TextDecoder('utf-8',{fatal:true}).decode(data);
   if(/<!DOCTYPE|<!ENTITY/i.test(source))fail('Excel含不允许的实体声明');
-  return parser.parse(source);
+  // fast-xml-parser在当前配置下保留数字实体。仅还原OOXML的换行字符引用，
+  // 不对单元格文字做HTML反转义；&amp;#10;等真实字面文本仍保持原状。
+  return parser.parse(source.replace(/&#(?:0*(10|13)|x0*([ad]));/gi,(_m,decimal,hex)=>String.fromCharCode(decimal?Number(decimal):parseInt(hex,16))));
  };
  const relative=(base,target)=>{
   if(typeof target!=='string'||/^[a-z]+:/i.test(target)||target.includes('\\'))fail('不允许外部媒体链接');

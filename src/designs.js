@@ -61,12 +61,13 @@ export function createDesigns(config,database,auth){
   });auth.media?.revokeCustomer(result.accountId);res.set({'ETag':result.etag,'Cache-Control':'private, no-store'});ok(res,result.data);
  });
  function body(input,creating,type){
-  keys(input,['title','description','sortOrder','tagIds','tagNames','media','coverMediaId',...(type==='plans'?['publicDescription','materials']:[])]);if(!Object.keys(input).length)throw invalid();
+  keys(input,['title','description','sortOrder','tagIds','tagNames','sceneNames','styleNames','media','coverMediaId',...(type==='plans'?['publicDescription','materials']:[])]);if(!Object.keys(input).length)throw invalid();
   const value={};if(own(input,'title'))value.title=text(input.title,160);
   if(own(input,'description'))value.description=text(input.description,12000,true);
   if(own(input,'sortOrder'))value.sortOrder=integer(input.sortOrder);
   if(own(input,'tagIds'))value.tagIds=ids(input.tagIds);
   if(own(input,'tagNames'))value.tagNames=labelNames(input.tagNames);
+  for(const field of ['sceneNames','styleNames'])if(own(input,field))value[field]=labelNames(input[field]);
   parseMediaBody(input,value);
   if(own(input,'publicDescription'))value.publicDescription=text(input.publicDescription,1000,true);
   if(own(input,'materials'))value.materials=parseMaterials(input.materials);
@@ -140,7 +141,7 @@ export function createDesigns(config,database,auth){
    const target=id(req.params.id),version=expected(req,target,type),input=body(req.body,false,type);
    const result=await write(req,W,type+'.update',table,target,async(tx,actor)=>{
     const row=await locked(tx,type,target);checkVersion(row,version);if(row.state==='deleted')throw conflict('已删除内容不能普通编辑');
-    if(own(input,'tagNames')&&!own(input,'tagIds'))input.tagIds=(await tx.query('SELECT tag_id FROM content_tags WHERE '+column+'=? ORDER BY tag_id',[target])).map(r=>String(r.tag_id));
+    if(['tagNames','sceneNames','styleNames'].some(field=>own(input,field))&&!own(input,'tagIds'))input.tagIds=(await tx.query('SELECT tag_id FROM content_tags WHERE '+column+'=? ORDER BY tag_id',[target])).map(r=>String(r.tag_id));
     await resolveContentLabels(tx,input,req,actor,audit);
     const columns={title:'title',description:'description',sortOrder:'sort_order',...(type==='plans'?{publicDescription:'public_description'}:{})},changed=Object.keys(columns).filter(k=>own(input,k)&&(input[k]===null?row[columns[k]]!==null:String(input[k])!==String(row[columns[k]])));
     const tagsChanged=await tagChange(tx,type,target,input,row);
