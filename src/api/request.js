@@ -17,7 +17,8 @@ export async function request(path,{method='GET',data,query,signal,timeout=10000
  const excelPreview=method==='POST'&&/^\/admin\/excel-imports\/(materials|plans)\/preview$/.test(path)&&multipart;
  const timer=setTimeout(()=>{timedOut=true;abort();},Math.min(mediaUpload?600000:excelPreview?180000:30000,Math.max(1000,Number.isFinite(timeout)?timeout:10000)));
  try{
-  const header={Accept:'application/json'};if(data!==undefined&&!multipart)header['Content-Type']='application/json';
+  const binary=typeof Blob!=='undefined'&&data instanceof Blob;
+  const header={Accept:'application/json'};if(data!==undefined&&!multipart)header['Content-Type']=binary?'application/octet-stream':'application/json';
   if(ifMatch!==undefined)header['If-Match']=ifMatch;
   if(method!=='GET'&&path!=='/admin/auth/login'){const csrf=hooks.csrf();if(!csrf)throw new ApiError('SESSION_REQUIRED','请先校验登录会话');header['X-CSRF-Token']=csrf;}
   const url='/api/v1'+path+(params.size?'?'+params:'');
@@ -27,7 +28,7 @@ export async function request(path,{method='GET',data,query,signal,timeout=10000
    const finish=()=>controller.signal.removeEventListener('abort',cancel);
    xhr.onload=()=>{finish();const headers=new Headers();for(const line of xhr.getAllResponseHeaders().trim().split(/[\r\n]+/)){const i=line.indexOf(':');if(i>0)headers.append(line.slice(0,i),line.slice(i+1).trim());}resolve(new Response(xhr.responseText,{status:xhr.status,headers}));};
    xhr.onerror=()=>{finish();reject(new Error('NETWORK_ERROR'));};xhr.onabort=()=>{finish();reject(new Error('CANCELLED'));};controller.signal.addEventListener('abort',cancel,{once:true});if(controller.signal.aborted){finish();reject(new Error('CANCELLED'));return;}xhr.send(data);
-  }):await fetch(url,{method,headers:header,credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,...(data===undefined?{}:{body:multipart?data:JSON.stringify(data)})});
+  }):await fetch(url,{method,headers:header,credentials:'same-origin',redirect:'error',cache:'no-store',signal:controller.signal,...(data===undefined?{}:{body:multipart||binary?data:JSON.stringify(data)})});
   const requestId=response.headers.get('x-request-id')||'';
   const etag=response.headers.get('etag')||null;
   if(response.status===204)return{data:null,status:204,requestId,...(etag?{etag}:{})};

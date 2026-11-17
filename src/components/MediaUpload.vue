@@ -3,11 +3,12 @@ import {computed,ref,onBeforeUnmount} from 'vue';
 import {uploadMedia} from '../api/media.js';
 import {checkFile} from '../utils/media-values.js';
 import {identityRevision} from '../state/session.js';
+import FileSelect from './FileSelect.vue';
 const props=defineProps({disabled:Boolean,imageOnly:Boolean});const emit=defineEmits(['uploaded','busy']);
 const rows=ref([]),input=ref(),dragging=ref(false),message=ref('');let sequence=0,disposed=false;
 const active=computed(()=>rows.value.filter(r=>r.status==='uploading').length),busy=computed(()=>rows.value.some(r=>['queued','uploading'].includes(r.status)));
 function add(files){if(props.disabled||disposed)return;message.value='';for(const file of Array.from(files||[])){if(rows.value.length>=100){message.value='单批最多100个文件，请先清理已完成项目';break;}try{checkFile(file);if(props.imageOnly&&file.name.toLowerCase().endsWith('.mp4'))throw Error('此处仅允许图片');rows.value.push({id:++sequence,file,name:file.name,status:'queued',progress:0,error:'',controller:null});}catch(e){message.value=file.name+'：'+e.message;}}emit('busy',busy.value);pump();}
-function choose(e){add(e.target.files);e.target.value='';}
+function choose(e){add(e.target.files);}
 function drop(e){dragging.value=false;add(e.dataTransfer.files);}
 function pump(){if(disposed)return;while(active.value<2){const row=rows.value.find(r=>r.status==='queued');if(!row)break;run(row);}emit('busy',busy.value);}
 async function run(row){row.status='uploading';row.controller=new AbortController();const revision=identityRevision();try{const r=await uploadMedia(row.file,row.controller.signal,p=>{row.progress=p;});if(disposed||revision!==identityRevision())return;row.status='done';row.progress=100;emit('uploaded',r.data);}catch(e){if(!disposed){row.status='failed';row.error=e.message+(['TIMEOUT','CANCELLED','NETWORK_ERROR'].includes(e.code)?'；结果未确认，请先检查媒体库，再决定是否重试':'');}}finally{row.controller=null;if(!disposed)pump();}}
@@ -17,7 +18,7 @@ onBeforeUnmount(()=>{disposed=true;for(const r of rows.value)r.controller?.abort
 </script>
 <template><section class="media-upload">
 <div class="upload-dropzone" :class="{'is-dragging':dragging}" @dragenter.prevent="dragging=true" @dragover.prevent @dragleave.prevent="dragging=false" @drop.prevent.stop="drop">
- <strong>拖入图片或视频，或批量选择文件</strong><input ref="input" type="file" multiple :accept="imageOnly?'.jpg,.jpeg,.png,.webp':'.jpg,.jpeg,.png,.webp,.mp4'" aria-label="选择媒体文件" :disabled="disabled" @change="choose"/>
+ <strong>拖入图片或视频，或批量选择文件</strong><FileSelect multiple :accept="imageOnly?'.jpg,.jpeg,.png,.webp':'.jpg,.jpeg,.png,.webp,.mp4'" :label="imageOnly?'选择图片':'选择图片或视频'" :disabled="disabled" @change="choose"/>
  <p class="muted small">图片≤15MB，MP4≤200MB；同时上传最多2个文件。上传完成后点击页面保存，才会建立内容关联。</p>
 </div>
 <p v-if="message" class="field-error" role="alert">{{message}}</p>

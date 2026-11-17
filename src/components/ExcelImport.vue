@@ -3,54 +3,52 @@ import {computed,ref,onBeforeUnmount} from 'vue';
 import {ElMessageBox} from 'element-plus';
 import {request} from '../api/request.js';
 import {identityRevision} from '../state/session.js';
-const props=defineProps({type:{type:String,required:true},disabled:Boolean});
-const emit=defineEmits(['imported']);
-const open=ref(false),busy=ref(false),batch=ref(null),error=ref(''),selected=ref([]),resolutions=ref({}),confirmed=ref(false),progress=ref(''),fileInput=ref(),sessionInput=ref('');
-const candidates=computed(()=>batch.value?.rows||[]),count=computed(()=>selected.value.length);
+import FileSelect from './FileSelect.vue';
+const props=defineProps({type:{type:String,required:true},disabled:Boolean});const emit=defineEmits(['imported']);
+const open=ref(false),busy=ref(false),batch=ref(null),error=ref(''),selected=ref([]),resolutions=ref({}),confirmed=ref(false),progress=ref(''),percent=ref(0),sessionInput=ref(''),dragging=ref(false),limits=ref({zipBytes:2000000000});
+const candidates=computed(()=>batch.value?.rows||[]),count=computed(()=>selected.value.length),running=computed(()=>['prechecking','importing'].includes(batch.value?.state));
 const hasWarnings=computed(()=>candidates.value.some(r=>selected.value.includes(r.row)&&r.warnings.length));
 const unresolved=computed(()=>candidates.value.some(r=>selected.value.includes(r.row)&&r.unresolved.some(u=>!resolutions.value[r.row]?.[u.name])));
-const templateURL=computed(()=>'/api/v1/admin/import-templates/'+props.type);
-const storageKey=computed(()=>'mmj_excel_import_'+props.type);
-let disposed=false;
-onBeforeUnmount(()=>{disposed=true;});
-function show(){open.value=true;sessionInput.value=sessionStorage.getItem(storageKey.value)||'';}
-function setBatch(data){batch.value=data;selected.value=data.rows.filter(r=>!r.errors.length&&r.status!=='success').map(r=>r.row);sessionInput.value=data.id;sessionStorage.setItem(storageKey.value,data.id);}
-async function preview(event){const file=event.target.files?.[0];event.target.value='';if(!file)return;if(!file.name.toLowerCase().endsWith('.xlsx')||file.size>50_000_000){error.value='请选择不超过50MB的xlsx文件';return;}
- const revision=identityRevision();busy.value=true;error.value='';confirmed.value=false;resolutions.value={};progress.value='正在解析字段及嵌入图片…';
- try{const data=new FormData();data.append('file',file);const r=await request('/admin/excel-imports/'+props.type+'/preview',{method:'POST',data,timeout:180000});if(!disposed&&revision===identityRevision())setBatch(r.data);}catch(e){error.value=e.message;}finally{busy.value=false;progress.value='';}
-}
-async function resume(){if(!/^[a-f0-9-]{36}$/.test(sessionInput.value)){error.value='批次编号无效';return;}busy.value=true;error.value='';try{const r=await request('/admin/excel-imports/'+sessionInput.value);if(r.data.type!==props.type)throw Error('批次类型不匹配');setBatch(r.data);}catch(e){error.value=e.message;}finally{busy.value=false;}}
-function chosen(row){return !row.errors.length&&row.status!=='success';}
-function choice(row,name,value){resolutions.value={...resolutions.value,[row]:{...resolutions.value[row],[name]:value}};}
-async function commit(){
- if(busy.value||!count.value||unresolved.value||hasWarnings.value&&!confirmed.value)return;
- try{await ElMessageBox.confirm('确认新增'+count.value+'条记录及对应图片？不会覆盖同名内容。','确认Excel导入',{confirmButtonText:'确认导入',cancelButtonText:'取消',type:'warning'});}catch{return;}
- busy.value=true;error.value='';const revision=identityRevision();let successes=0;
+const storageKey=computed(()=>'mmj_zip_import_'+props.type);let disposed=false,timer;
+onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);});
+async function show(){open.value=true;sessionInput.value=sessionStorage.getItem(storageKey.value)||'';try{limits.value=(await request('/admin/import-limits')).data;}catch(e){error.value=e.message;}}
+function setBatch(data,initial=false){batch.value=data;if(initial)selected.value=data.rows.filter(r=>!r.errors.length&&r.status!=='success').map(r=>r.row);else selected.value=selected.value.filter(n=>data.rows.some(r=>r.row===n&&r.status!=='success'));sessionInput.value=data.id;sessionStorage.setItem(storageKey.value,data.id);}
+async function poll(initial=false){clearTimeout(timer);if(disposed||!batch.value)return;try{const r=await request('/admin/excel-imports/'+batch.value.id);if(disposed)return;const previous=batch.value.state;setBatch(r.data,initial||previous==='prechecking'&&r.data.state==='ready');if(r.data.state==='completed'&&previous==='importing')emit('imported');if(['prechecking','importing'].includes(r.data.state))timer=setTimeout(()=>poll(),3000);}catch(e){error.value=e.message;}}
+async function upload(file){if(busy.value||running.value||!file)return;if(!/\.zip$/i.test(file.name)||file.size>limits.value.zipBytes){error.value='请选择不超过'+(limits.value.zipBytes/1e9)+'GB的ZIP文件';return;}
+ const revision=identityRevision();busy.value=true;error.value='';confirmed.value=false;resolutions.value={};percent.value=0;
  try{
-  const rows=candidates.value.filter(r=>selected.value.includes(r.row));
-  for(const [i,row]of rows.entries()){
-   if(disposed||revision!==identityRevision())break;progress.value='正在导入 '+(i+1)+' / '+rows.length+'（第'+row.row+'行）';
-   try{const r=await request('/admin/excel-imports/'+batch.value.id+'/rows/'+row.row,{method:'POST',data:{duplicateConfirmed:confirmed.value,resolutions:resolutions.value[row.row]||{}},timeout:30000});row.status='success';row.result=r.data;row.error='';successes++;}
-   catch(e){row.status='failed';row.error=e.message;if([401,403,503].includes(e.status)||['TIMEOUT','NETWORK_ERROR'].includes(e.code)){error.value='操作已暂停：'+e.message+'。请读取此批次结果，不要重新上传同一文件。';break;}}
-  }
-  selected.value=candidates.value.filter(r=>r.status==='failed'&&!r.errors.length).map(r=>r.row);
-  progress.value='本次成功'+successes+'条；请核对逐行结果。';if(successes)emit('imported');
- }finally{busy.value=false;}
+  let data;if(batch.value?.state==='uploading'&&batch.value.size===file.size)data=batch.value;else data=(await request('/admin/excel-imports/'+props.type+'/uploads',{method:'POST',data:{name:file.name,size:file.size}})).data;
+  setBatch(data);const chunkSize=4*1024*1024;
+  const offsets=[...new Set([0,...Array.from({length:Math.ceil((file.size-data.received)/chunkSize)},(_,i)=>data.received+i*chunkSize)])];
+  for(const offset of offsets){if(disposed||revision!==identityRevision())return;progress.value='上传ZIP';const start=Date.now();const result=await request('/admin/excel-imports/'+data.id+'/chunks/'+offset,{method:'PUT',data:file.slice(offset,Math.min(offset+chunkSize,file.size),'application/octet-stream'),timeout:30000});batch.value.received=result.data.received;percent.value=Math.round(result.data.received/file.size*100);await new Promise(resolve=>setTimeout(resolve,Math.max(0,1200-(Date.now()-start))));}
+  const r=await request('/admin/excel-imports/'+data.id+'/precheck',{method:'POST',data:{}});if(revision!==identityRevision()||disposed)return;setBatch(r.data);await poll();
+ }catch(e){error.value=e.message+'；请读取当前批次结果，勿重复确认导入';}finally{busy.value=false;progress.value='';}
 }
-async function close(done){if(busy.value)return;done();}
+function preview(event){upload(event.target.files?.[0]);}
+function drop(event){dragging.value=false;upload(event.dataTransfer.files?.[0]);}
+async function resume(){if(!/^[a-f0-9-]{36}$/.test(sessionInput.value)){error.value='批次编号无效';return;}busy.value=true;error.value='';try{const r=await request('/admin/excel-imports/'+sessionInput.value);if(r.data.type!==props.type)throw Error('批次类型不匹配');setBatch(r.data,true);await poll();}catch(e){error.value=e.message;}finally{busy.value=false;}}
+function choice(row,name,value){resolutions.value={...resolutions.value,[row]:{...resolutions.value[row],[name]:value}};}
+async function commit(){if(busy.value||running.value||!count.value||unresolved.value||hasWarnings.value&&!confirmed.value)return;try{await ElMessageBox.confirm('确认新增'+count.value+'条记录及对应图片？不会覆盖现有记录。','确认ZIP导入',{confirmButtonText:'确认导入',cancelButtonText:'取消',type:'warning'});}catch{return;}
+ busy.value=true;error.value='';try{const rows=candidates.value.filter(r=>selected.value.includes(r.row)&&r.status!=='success').map(r=>({row:r.row,duplicateConfirmed:confirmed.value,resolutions:resolutions.value[r.row]||{}}));const r=await request('/admin/excel-imports/'+batch.value.id+'/commit',{method:'POST',data:{rows}});setBatch(r.data);await poll();}catch(e){error.value=e.message;}finally{busy.value=false;}}
+async function precheck(){busy.value=true;error.value='';try{const r=await request('/admin/excel-imports/'+batch.value.id+'/precheck',{method:'POST',data:{}});setBatch(r.data);await poll();}catch(e){error.value=e.message;}finally{busy.value=false;}}
+async function discard(){try{await request('/admin/excel-imports/'+batch.value.id,{method:'DELETE'});batch.value=null;sessionStorage.removeItem(storageKey.value);sessionInput.value='';}catch(e){error.value=e.message;}}
 </script>
-<template><div class="excel-import-actions"><a :href="templateURL" class="el-button" download>下载导入模板</a><el-button :disabled="disabled" @click="show">Excel批量导入</el-button></div>
-<el-dialog v-model="open" title="Excel批量导入" width="min(1220px,96vw)" :before-close="close" :close-on-click-modal="!busy" :close-on-press-escape="!busy" destroy-on-close>
- <p>仅读取“导入数据”。每批最多100条、200张图片，xlsx≤50MB。第一张图片自动作为封面；默认只新增。</p>
- <div class="form-actions"><input ref="fileInput" type="file" accept=".xlsx" :disabled="busy" aria-label="选择Excel导入文件" @change="preview"/><el-input v-model="sessionInput" :disabled="busy" placeholder="当前批次编号，可刷新后继续查询" aria-label="导入批次编号"/><el-button :disabled="busy||!sessionInput" @click="resume">读取批次结果</el-button></div>
- <el-alert v-if="error" :title="error" type="error" :closable="false"/><p v-if="progress" role="status">{{progress}}</p>
- <template v-if="batch"><p>共{{batch.summary.records}}条 · {{batch.summary.images}}张图片 · 预检可直接导入{{batch.summary.valid}}条 · 错误{{batch.summary.errors}}行</p><p v-if="batch.summary.pendingTags.length">待创建普通标签：{{batch.summary.pendingTags.join('、')}}</p>
- <el-table :data="candidates" max-height="530" row-key="row"><el-table-column width="65" label="选择"><template #default="{row}"><el-checkbox :model-value="selected.includes(row.row)" @change="v=>selected=v?[...selected,row.row]:selected.filter(n=>n!==row.row)" :disabled="busy||!chosen(row)" :aria-label="'导入第'+row.row+'行'"/></template></el-table-column><el-table-column prop="row" label="行" width="60"/><el-table-column prop="title" label="名称" min-width="150"/>
- <el-table-column label="图片（从左到右）" min-width="230"><template #default="{row}"><div class="excel-image-strip"><img v-for="f in row.images" :key="f.key" :src="'/api/v1/admin/excel-imports/'+batch.id+'/images/'+f.key" loading="lazy" :alt="'第'+row.row+'行预检图片'"/></div><span>{{row.images.length}}张</span></template></el-table-column>
- <el-table-column label="检查与关联材料" min-width="280"><template #default="{row}"><p v-for="e in row.errors" :key="e" class="field-error">{{e}}</p><p v-for="w in row.warnings" :key="w" class="small">{{w}}</p><p v-if="row.pendingTags.length">待创建：{{row.pendingTags.join('、')}}</p><div v-for="u in row.unresolved" :key="u.name"><span>{{u.name}} 存在重名，请明确选择</span><el-select :model-value="resolutions[row.row]?.[u.name]" :disabled="busy" :aria-label="'第'+row.row+'行关联材料'+u.name" @change="v=>choice(row.row,u.name,v)"><el-option v-for="c in u.candidates" :key="c.id" :value="c.id" :label="c.title+' / '+(c.category||'无分类')+' / '+(c.brand||'无品牌')+' / ID '+c.id"/></el-select></div></template></el-table-column>
+<template><div class="excel-import-actions"><a :href="'/api/v1/admin/import-templates/'+type" class="el-button" download>下载导入模板</a><el-button :disabled="disabled" @click="show">Excel批量导入</el-button><a :href="'/api/v1/admin/import-examples/'+type" class="example-link" download>下载填写示例</a></div>
+<el-dialog v-model="open" title="Excel＋ZIP批量导入" width="min(1220px,96vw)" :close-on-click-modal="!busy" :close-on-press-escape="!busy" destroy-on-close>
+ <p>每批最多500条、{{type==='materials'?'5,000':'10,000'}}张图片，单条最多100张。ZIP≤{{limits.zipBytes/1e9}}GB，单图≤15MB；图片按文件名自然排序，第一张为封面。</p>
+ <div class="zip-dropzone" :class="{'is-dragging':dragging}" @dragenter.prevent="dragging=true" @dragover.prevent @dragleave.prevent="dragging=false" @drop.prevent.stop="drop"><FileSelect accept=".zip" label="选择ZIP文件" :disabled="busy||running" @change="preview"/><span>或拖入ZIP；根目录包含Excel及“图片/记录完整名称/”文件夹</span></div>
+ <el-progress v-if="busy&&progress" :percentage="percent"/><p v-if="progress" role="status">{{progress}}</p>
+ <div class="form-actions"><el-input v-model="sessionInput" placeholder="批次编号，刷新后可继续读取" aria-label="导入批次编号"/><el-button :disabled="busy||!sessionInput" @click="resume">读取批次结果</el-button></div>
+ <el-alert v-if="error||batch?.error" :title="error||batch.error" type="error" :closable="false"/>
+ <template v-if="batch"><p role="status">{{({uploading:'待完成上传',prechecking:'预检中',ready:'待确认',importing:'导入中',paused:'已暂停，可继续未完成记录',completed:'已完成',precheck_failed:'预检失败'})[batch.state]}}<span v-if="batch.progress"> · {{batch.progress.stage}} · {{batch.progress.current||''}} · 已处理{{batch.progress.records||0}}条 / {{batch.progress.images||0}}张</span></p>
+ <p>共{{batch.summary.records}}条 · 匹配{{batch.summary.folders}}个文件夹 · {{batch.summary.images}}张图片 · 可直接导入{{batch.summary.valid}}条 · 错误{{batch.summary.errors}}行 · 成功{{batch.summary.success}}条 · 失败{{batch.summary.failed}}条</p>
+ <p v-for="w in batch.warnings" :key="w" class="small">{{w}}</p><p v-if="batch.summary.pendingTags.length">待创建字典：{{batch.summary.pendingTags.join('、')}}</p>
+ <el-table :data="candidates" max-height="480" row-key="row"><el-table-column width="65" label="选择"><template #default="{row}"><el-checkbox :model-value="selected.includes(row.row)" @change="v=>selected=v?[...selected,row.row]:selected.filter(n=>n!==row.row)" :disabled="busy||running||row.errors.length>0||row.status==='success'" :aria-label="'导入第'+row.row+'行'"/></template></el-table-column><el-table-column prop="row" label="行" width="60"/><el-table-column prop="title" label="名称" min-width="150"/>
+ <el-table-column label="自然排序预览" min-width="230"><template #default="{row}"><div class="excel-image-strip"><img v-for="f in row.images" :key="f.key" :src="'/api/v1/admin/excel-imports/'+batch.id+'/images/'+f.key" loading="lazy" :alt="f.name" :title="f.name"/></div><span>共{{row.imageCount}}张（仅预览前3张）</span></template></el-table-column>
+ <el-table-column label="检查与关联材料" min-width="280"><template #default="{row}"><p v-for="e in row.errors" :key="e" class="field-error">{{e}}</p><p v-for="w in row.warnings" :key="w" class="small">{{w}}</p><p v-if="row.pendingTags.length">待创建：{{row.pendingTags.join('、')}}</p><div v-for="u in row.unresolved" :key="u.name"><span>{{u.name}} 存在重名，请选择</span><el-select :model-value="resolutions[row.row]?.[u.name]" :disabled="busy||running" :aria-label="'第'+row.row+'行关联材料'+u.name" @change="v=>choice(row.row,u.name,v)"><el-option v-for="c in u.candidates" :key="c.id" :value="c.id" :label="c.title+' / '+(c.category||'无分类')+' / '+(c.brand||'无品牌')+' / ID '+c.id"/></el-select></div></template></el-table-column>
  <el-table-column label="结果" min-width="180"><template #default="{row}"><span v-if="row.status==='success'">已新增 #{{row.result.id}}</span><span v-else-if="row.error" class="field-error">{{row.error}}</span><span v-else>{{row.errors.length?'需修正文件':row.unresolved.length?'待选择关联':'待确认'}}</span></template></el-table-column></el-table>
- <el-checkbox v-if="hasWarnings" v-model="confirmed" :disabled="busy">我已检查重复及图片布局提醒，确认仅新增、不覆盖</el-checkbox>
+ <el-checkbox v-if="hasWarnings" v-model="confirmed" :disabled="busy||running">已检查同名提醒，确认仅新增、不覆盖</el-checkbox>
  </template>
- <template #footer><el-button :disabled="busy" @click="open=false">关闭</el-button><el-button type="primary" :loading="busy" :disabled="busy||!count||unresolved||(hasWarnings&&!confirmed)" @click="commit">确认导入{{count}}条</el-button></template>
+ <template #footer><el-button :disabled="busy" @click="open=false">{{running?'关闭并在后台继续':'关闭'}}</el-button><el-button v-if="batch&&!running" :disabled="busy" @click="discard">清理此批暂存</el-button><el-button v-if="batch?.state==='precheck_failed'" :disabled="busy" @click="precheck">重新预检</el-button><el-button type="primary" :loading="busy||running" :disabled="busy||running||!['ready','paused','completed'].includes(batch?.state)||!count||unresolved||(hasWarnings&&!confirmed)" @click="commit">确认导入{{count}}条</el-button></template>
 </el-dialog></template>
-<style scoped>.excel-import-actions{display:inline-flex;align-items:center;gap:8px}.excel-import-actions .el-button{margin:0;text-decoration:none}.excel-image-strip{display:flex;gap:5px;max-width:240px;overflow-x:auto}.excel-image-strip img{width:72px;height:58px;object-fit:contain;flex:none;background:#f6f2ed}.field-error{color:#C4181F}.form-actions .el-input{max-width:370px}</style>
+<style scoped>.excel-import-actions{display:inline-flex;align-items:center;gap:8px;flex-wrap:wrap}.excel-import-actions .el-button{margin:0;text-decoration:none}.example-link{font-size:12px;color:#C4181F}.excel-image-strip{display:flex;gap:5px;max-width:240px}.excel-image-strip img{width:68px;height:55px;object-fit:contain;background:#f6f2ed}.field-error{color:#C4181F}.form-actions{margin:12px 0}.form-actions .el-input{max-width:370px}.zip-dropzone{border:1px dashed #b9afa7;border-radius:10px;padding:16px;display:flex;gap:14px;align-items:center;flex-wrap:wrap;background:#faf8f5}.zip-dropzone.is-dragging{border-color:#C4181F;background:#fff0f0}</style>
