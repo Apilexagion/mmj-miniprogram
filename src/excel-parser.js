@@ -3,7 +3,7 @@ import path from 'node:path';
 import {unzipSync} from 'fflate';
 import {XMLParser} from 'fast-xml-parser';
 
-export const excelHeaders={materials:['型号（材料名称）','详细介绍','一级分类','二级分类/规格组','品牌','展示排序','规格/尺寸','材质/类型','内容标签','图片'],plans:['方案名称','公开简介','详细介绍','展示排序','场景','装修风格','普通标签','关联材料','图片']};
+export const excelHeaders={materials:['型号（材料名称）','详细介绍','一级分类','二级分类/规格组','品牌','规格/尺寸','材质/类型','内容标签'],plans:['方案名称','公开简介','详细介绍','场景','装修风格','普通标签','关联材料']};
 const array=x=>x==null?[]:Array.isArray(x)?x:[x];
 const value=x=>x&&typeof x==='object'?String(x['#text']??''):String(x??'');
 const fail=message=>{throw Error(message);};
@@ -11,7 +11,7 @@ const crcTable=Array.from({length:256},(_,i)=>{let n=i;for(let k=0;k<8;k++)n=(n>
 const crc32=bytes=>{let n=0xffffffff;for(const b of bytes)n=(n>>>8)^crcTable[(n^b)&255];return (n^0xffffffff)>>>0;};
 const parser=new XMLParser({ignoreAttributes:false,attributeNamePrefix:'@',removeNSPrefix:true,parseTagValue:false,parseAttributeValue:false,trimValues:false,processEntities:true});
 function unzip(bytes){
- const b=Buffer.from(bytes);if(b.length>50_000_000)fail('Excel文件超过50MB');
+ const b=Buffer.from(bytes);if(b.length>8_000_000)fail('参数Excel文件超过8MB');
  let e=b.length-22;for(;e>=Math.max(0,b.length-65558)&&b.readUInt32LE(e)!==0x06054b50;e--);if(e<0||e<Math.max(0,b.length-65558))fail('不是完整xlsx文件');
  if(b.readUInt16LE(e+4)||b.readUInt16LE(e+6)||b.readUInt16LE(e+8)!==b.readUInt16LE(e+10)||b.readUInt16LE(e+10)>2500)fail('不支持分卷、ZIP64或过多文件');
  const count=b.readUInt16LE(e+10),sizes=new Map(),checksums=new Map();let p=b.readUInt32LE(e+16),total=0;
@@ -66,38 +66,19 @@ export function parseExcel(bytes,type){
   const v=cellValue(c);if(type==='materials'&&r>1&&col===0&&v.trim()&&!['str','s','inlineStr'].includes(c['@t']))numericModels.add(r);
   if(!rows.has(r))rows.set(r,new Map());if(rows.get(r).has(col))fail('重复单元格地址');rows.get(r).set(col,v);
  }
- const headers=excelHeaders[type],imageCol=headers.length-1,head=rows.get(1);
+ const headers=excelHeaders[type],imageCol=headers.length,head=rows.get(1);
  if(!head||headers.some((h,i)=>head.get(i)?.trim()!==h))fail('表头与已确认模板不一致，请下载对应模板');
- for(const [col,v]of head)if(col>imageCol&&v.trim())fail('后续图片列表头必须为空白');
+ for(const [col,v]of head)if(col>=imageCol&&v.trim())fail('不需要图片或排序列，请使用最新版模板');
  const result=new Map();
  for(const [row,cells]of rows)if(row!==1&&[...cells.values()].some(v=>v.trim())){
-  const errors=[],warnings=[];if(numericModels.has(row))errors.push('型号单元格须设为文本，请从原始型号重新填写，避免前导零或科学计数丢失');for(const [col,v]of cells)if(col>=imageCol&&v.trim())errors.push('图片列须放嵌入图片，不能填写文字、路径或网址');
+  const errors=[],warnings=[];if(numericModels.has(row))errors.push('型号单元格须设为文本，请从原始型号重新填写，避免前导零或科学计数丢失');for(const [col,v]of cells)if(col>=imageCol&&v.trim())errors.push('存在多余业务列，请使用最新版模板');
   const values=headers.slice(0,imageCol).map((_,i)=>cells.get(i)||'');
   if(type==='materials'&&/^[+-]?\d+(?:\.\d+)?[eE][+-]?\d+$/.test(values[0]))errors.push('型号为科学计数法，请恢复原始型号并设置文本格式');
   result.set(row,{row,values,errors,warnings,images:[]});
  }
  const drawing=sheetXML.drawing;if(array(drawing).length>1)fail('多个绘图集合暂不支持，请使用普通浮动图片');
- if(drawing){
-  const r=rels(sheetPath).find(r=>r['@Id']===drawing['@id']);if(!r||r['@TargetMode']==='External')fail('图片引用丢失或为外链');
-  const drawingPath=relative(sheetPath,r['@Target']),d=xml(drawingPath).wsDr,relationships=rels(drawingPath);
-  if(!d||Object.keys(d).some(k=>!['oneCellAnchor','twoCellAnchor'].includes(k)&&!k.startsWith('@')))fail('存在无法按行列定位的图片或绘图对象');
-  let total=0;
-  for(const anchor of [...array(d.oneCellAnchor),...array(d.twoCellAnchor)]){
-   if(!anchor.pic||anchor.sp||anchor.grpSp||anchor.graphicFrame)fail('只支持独立浮动图片，不支持分组或形状');
-   const row=Number(value(anchor.from?.row))+1,col=Number(value(anchor.from?.col));
-   if(!Number.isInteger(row)||row<2||row>10000||!Number.isInteger(col)||col<imageCol||col>16383)fail('图片左上角必须位于业务行的图片列或右侧空白列');
-   if(!result.has(row))result.set(row,{row,values:Array(imageCol).fill(''),errors:['图片所在行缺少业务字段'],warnings:[],images:[]});
-   const record=result.get(row);
-   if(record.images.some(i=>i.col===col))record.errors.push('同一图片列存在多张重叠图片，请每列放一张');
-   const blip=anchor.pic.blipFill?.blip,rel=relationships.find(r=>r['@Id']===blip?.['@embed']);
-   if(!rel||rel['@TargetMode']==='External'||blip?.['@link'])fail('图片未嵌入或引用已损坏');
-   const imagePath=relative(drawingPath,rel['@Target']),data=files[imagePath];if(!data||!data.length)fail('嵌入图片文件缺失');
-   if(!/\.(?:png|jpe?g|webp)$/i.test(imagePath))record.errors.push('图片仅支持PNG、JPEG、WebP');
-   if(anchor.to&&Number(value(anchor.to.row))+1>row)record.warnings.push('图片跨行显示，按左上角归属第'+row+'行');
-   record.images.push({col,data});if(++total>200||record.images.length>100)fail('每批最多200张图片，每条最多100张，请分批导入');
-  }
- }
- const records=[...result.values()].sort((a,b)=>a.row-b.row);if(!records.length||records.length>100)fail('每批需有1～100条业务记录');
+ if(drawing)fail('Excel只填写业务参数，请将图片放入ZIP内同名文件夹');
+ const records=[...result.values()].sort((a,b)=>a.row-b.row);if(!records.length||records.length>500)fail('每批需有1～500条业务记录');
  for(const row of records)row.images.sort((a,b)=>a.col-b.col);
  return records;
 }

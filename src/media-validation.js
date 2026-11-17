@@ -63,4 +63,15 @@ async function inspect({file,limits}){
  if(size>limits.imageMaxBytes)throw new Error('FILE_TOO_LARGE');const b=await readFile(file),dimensions=imageSize(b);requireValue(Number.isInteger(dimensions.width)&&Number.isInteger(dimensions.height)&&dimensions.width>0&&dimensions.height>0&&dimensions.width<=16384&&dimensions.height<=16384&&dimensions.width*dimensions.height<=64_000_000);imageStructure(b,detected.ext);
  return {kind:'image',ext:detected.ext,mime:detected.mime,sizeBytes:size,width:dimensions.width,height:dimensions.height};
 }
-if(!isMainThread){try{parentPort.postMessage({ok:true,value:await inspect(workerData)});}catch(e){parentPort.postMessage({ok:false,code:e.message==='FILE_TOO_LARGE'?'FILE_TOO_LARGE':'INVALID_MEDIA'});}}
+// 批量导入复用两个受限工作线程，避免为一万张图片创建一万个线程。
+export function createMediaValidationPool(limits,size=2){
+ const workers=Array.from({length:size},()=>({worker:new Worker(new URL(import.meta.url),{workerData:{pool:true},resourceLimits:{maxOldGenerationSizeMb:128,maxYoungGenerationSizeMb:16}}),busy:false}));
+ const queue=[];let closed=false;
+ function pump(){for(const slot of workers){if(slot.busy||!queue.length||closed)continue;const item=queue.shift();slot.busy=true;let done=false;
+  const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);slot.worker.off('message',message);slot.worker.off('error',failed);slot.worker.off('exit',failed);slot.busy=false;error?item.reject(Error('INVALID_MEDIA')):item.resolve(value);if(error){closed=true;for(const q of queue.splice(0))q.reject(Error('INVALID_MEDIA'));}else pump();};
+  const message=m=>finish(!m.ok,m.value),failed=()=>finish(true);const timer=setTimeout(()=>{finish(true);void slot.worker.terminate();},10000);
+  slot.worker.once('message',message);slot.worker.once('error',failed);slot.worker.once('exit',failed);slot.worker.postMessage({file:item.file,limits});
+ }}
+ return {validate:file=>new Promise((resolve,reject)=>{if(closed){reject(Error('INVALID_MEDIA'));return;}queue.push({file,resolve,reject});pump();}),close:async()=>{closed=true;for(const q of queue.splice(0))q.reject(Error('INVALID_MEDIA'));await Promise.all(workers.map(s=>s.worker.terminate()));}};
+}
+if(!isMainThread){const run=async data=>{try{parentPort.postMessage({ok:true,value:await inspect(data)});}catch(e){parentPort.postMessage({ok:false,code:e.message==='FILE_TOO_LARGE'?'FILE_TOO_LARGE':'INVALID_MEDIA'});}};if(workerData.pool)parentPort.on('message',run);else await run(workerData);}

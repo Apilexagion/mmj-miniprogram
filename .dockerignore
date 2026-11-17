@@ -9,3 +9,4 @@
 !admin-public/assets/**
 !admin-templates/
 !admin-templates/*.xlsx
+!admin-templates/*示例.zip

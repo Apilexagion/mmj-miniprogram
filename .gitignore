@@ -9,6 +9,7 @@ coverage/
 *.key
 *.pfx
 *.zip
+!admin-templates/*示例.zip
 *.sql.gz
 .DS_Store
 project.private.config.json
