@@ -11,7 +11,7 @@ import DictionarySelect from '../../components/DictionarySelect.vue';
 import PlanMaterials from '../../components/PlanMaterials.vue';
 import ContentMediaEditor from '../../components/ContentMediaEditor.vue';
 import {getDesign,createDesign,updateDesign,designType,designState} from '../../api/designs.js';
-import {designNames,emptyDesign,designDraft,designChanges,designImage,contentEtag} from '../../utils/design-values.js';
+import {designNames,emptyDesign,designDraft,designChanges,designImage,contentEtag,draftNameField} from '../../utils/design-values.js';
 import {validId,stateNames,tagKinds,canManage} from '../../utils/material-values.js';
 import {identityRevision} from '../../state/session.js';
 import {usePageRequest} from '../../utils/page-request.js';
@@ -74,7 +74,7 @@ watch(()=>[type.value,route.params.id],()=>{previewMedia.value=null;});
  <el-form-item class="full" :label="name+'名称（必填，最多160字符）'"><el-input v-model="draft.title" aria-label="内容标题" placeholder="填写客户可见的真实标题" maxlength="160" show-word-limit/></el-form-item>
  <el-form-item class="full" label="详细介绍（最多12000字符）"><el-input v-model="draft.description" type="textarea" :rows="5" aria-label="内容描述" maxlength="12000" show-word-limit/></el-form-item>
  <el-form-item v-if="type==='plans'" class="full" label="公开简要介绍（最多1000字符）"><el-input v-model="draft.publicDescription" type="textarea" :rows="3" maxlength="1000" aria-label="方案公开简介"/></el-form-item>
- <el-form-item v-for="(text,kind) in tagKinds" :key="kind" :label="text" :class="{full:kind==='label'}"><DictionarySelect kind="tags" v-model="draft[kind]" :filters="{kind,enabled:true}" :historical="history(kind)" :disabled="readOnly||pending" multiple :label="'内容'+text" @selection="rows=>tagRows[kind]=rows"/></el-form-item>
+ <el-form-item v-for="(text,kind) in tagKinds" :key="kind" :label="text" :class="{full:kind==='label'}"><DictionarySelect kind="tags" v-model="draft[kind]" v-model:new-names="draft[draftNameField(kind)]" :allow-create="kind==='label'||canManage(session.user)" :filters="{kind,enabled:true}" :historical="history(kind)" :disabled="readOnly||pending" multiple :label="'内容'+text" @selection="rows=>tagRows[kind]=rows"/></el-form-item>
  <el-form-item label="展示排序"><el-input-number v-model="draft.sortOrder" :min="-2147483648" :max="2147483647" :precision="0" aria-label="内容排序"/></el-form-item>
  </div><p class="editor-slim-note">场景、风格与普通标签合计最多100项，保留历史停用关系。内容只有正常、归档及既有删除流程，没有草稿或审批状态。</p>
  <div v-if="!readOnly&&type!=='plans'" class="form-actions"><el-button native-type="submit" type="primary" :loading="saving" :disabled="pending||conflicted">保存基本信息</el-button><el-button :disabled="pending" @click="router.back()">取消编辑</el-button></div></el-form>
