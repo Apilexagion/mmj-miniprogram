@@ -1,0 +1,28 @@
+{
+  "name": "mmj-renovation-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/server.js",
+    "check": "node --check src/config.js && node --check src/database.js && node --check src/server.js && node --check src/auth.js && node --check src/passwords.js && node --check src/materials.js && node --check src/content-common.js && node --check src/designs.js && node --check src/favorites.js && node --check src/media.js && node --check src/media-validation.js && node --check src/accounts.js && node --check src/home.js && node --check src/audit-logs.js",
+    "test": "node --test ../Codex_Work_Github/05_Tests/Phase2/基础健康检查.test.mjs",
+    "db:check": "node src/migrate.js --check",
+    "db:migrate": "node src/migrate.js --apply --confirm-development"
+  },
+  "dependencies": {
+    "express": "5.3.0",
+    "fast-xml-parser": "5.12.1",
+    "fflate": "0.8.3",
+    "file-type": "22.2.0",
+    "image-size": "2.0.4",
+    "mp4box": "2.4.1",
+    "multer": "2.5.0",
+    "mysql2": "3.24.6",
+    "sharp": "0.35.5"
+  }
+}

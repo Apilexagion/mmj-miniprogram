@@ -1,0 +1,11 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+!admin-public/
+!admin-public/index.html
+!admin-public/assets/
+!admin-public/assets/**
+!admin-templates/
+!admin-templates/*.xlsx

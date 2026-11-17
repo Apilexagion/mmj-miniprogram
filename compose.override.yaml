@@ -1,0 +1,9 @@
+# 本机已批准的内网后台入口。保留基础文件的127.0.0.1绑定，不使用0.0.0.0。
+services:
+  api:
+    ports:
+      - "192.168.169.98:13102:13102"
+    environment:
+      ADMIN_LAN_HTTP_ORIGINS: "http://127.0.0.1:13102,http://192.168.169.98:13102,http://10.126.126.3:13102"
+      ADMIN_PROXY_HTTPS_ORIGINS: "https://xcx.mmjai.cn"
+
