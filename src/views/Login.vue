@@ -1,0 +1,10 @@
+<script setup>
+import {ref,onUnmounted} from 'vue';
+import {useRouter,useRoute} from 'vue-router';
+import {session,signIn,restore} from '../state/session.js';
+const router=useRouter(),route=useRoute(),loginName=ref(''),password=ref(''),error=ref(''),requestId=ref('');
+async function submit(){if(session.busy)return;error.value='';requestId.value='';try{await signIn({loginName:loginName.value,password:password.value});if(session.status==='authenticated')await router.replace(session.user.mustChangePassword?'/change-password':'/');}catch(e){error.value=e.message;requestId.value=e.requestId||'';}finally{password.value='';}}
+onUnmounted(()=>{password.value='';});
+async function retry(){await restore(true);if(session.status==='authenticated')await router.replace('/');}
+</script>
+<template><main class="login-shell"><section class="brand-panel"><p class="eyebrow">美美佳 · 内容工作台</p><h1>美美佳装修内容管理后台</h1><p>材料、设计灵感与装修案例，从这里开始维护。</p><p class="boundary">员工及管理人员专用。客户请使用微信小程序。</p></section><el-card class="login-card"><h2>后台登录</h2><p class="muted">使用受控分配的后台账号</p><el-alert v-if="route.query.notice==='password'" title="密码已修改，原会话已失效，请重新登录" type="success" :closable="false"/><el-alert v-if="route.query.notice==='logout-unconfirmed'" title="本机资料已清除，服务端退出未确认；请检查网络，重新登录不会证明原会话已撤销。" type="warning" :closable="false"/><el-alert v-if="session.error" :title="session.error" type="warning" :closable="false"/><el-button v-if="session.status==='unavailable'" @click="retry">重新校验会话</el-button><el-form label-position="top" @submit.prevent="submit"><el-form-item label="账号"><el-input v-model="loginName" name="username" autocomplete="username" maxlength="64" :disabled="session.busy"/></el-form-item><el-form-item label="密码"><el-input v-model="password" name="password" type="password" autocomplete="current-password" :disabled="session.busy"/></el-form-item><el-alert v-if="error" :title="error" type="error" :closable="false"/><p v-if="requestId" class="trace">请求编号：{{requestId}}</p><el-button type="primary" native-type="submit" class="wide" :loading="session.busy">登录</el-button></el-form><p class="muted small">仅限公司受控网络。HTTP不加密传输，请勿通过公共网络使用。没有公开注册入口。</p></el-card></main></template>

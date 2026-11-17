@@ -1,0 +1,37 @@
+import {ApiError} from '../api/request.js';
+import {validId,requireId,signedOrder} from './material-values.js';
+export const designNames={plans:'设计方案',cases:'装修案例'};
+const kinds=['label','scene','style'];
+export const emptyDesign=()=>({title:'',description:'',publicDescription:'',sortOrder:0,label:[],scene:[],style:[]});
+function invalid(message='内容响应不完整，请重新读取；已停止保存'){throw new ApiError('INVALID_CONTENT',message);}
+function text(value,max,required=false){if(typeof value!=='string'||[...value].length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)||required&&!value.trim())throw new ApiError('INVALID_INPUT',`请检查必填内容及字符上限（${max}字符）`);return value.trim()||null;}
+export function designDraft(row){
+ if(!row||!validId(row.id)||!Object.hasOwn(designNames,row.type)||typeof row.title!=='string'||!(row.description===null||typeof row.description==='string')||!Array.isArray(row.tags)||row.tags.length>100)invalid();
+ const value={title:row.title,description:row.description||'',publicDescription:row.type==='plans'?row.publicDescription||'':'',sortOrder:row.sortOrder,label:[],scene:[],style:[]},seen=new Set();
+ for(const tag of row.tags){if(!tag||!validId(tag.id)||!kinds.includes(tag.kind)||typeof tag.name!=='string'||typeof tag.enabled!=='boolean'||seen.has(tag.id))invalid();seen.add(tag.id);value[tag.kind].push(tag.id);}
+ return value;
+}
+function normalize(draft){
+ const tagIds=[];for(const kind of kinds){if(!Array.isArray(draft[kind]))invalid('标签集合无效');tagIds.push(...draft[kind].map(requireId));}
+ if(tagIds.length>100||new Set(tagIds).size!==tagIds.length)invalid('标签最多100项且不能重复');
+ tagIds.sort((a,b)=>BigInt(a)<BigInt(b)?-1:1);
+ return{title:text(draft.title,160,true),description:text(draft.description,12000),sortOrder:signedOrder(draft.sortOrder),tagIds};
+}
+export function designChanges(draft,original,type=original?.type){const next=normalize(draft);if(type==='plans')next.publicDescription=text(draft.publicDescription,1000);if(!original)return next;const before=normalize(designDraft(original));if(type==='plans')before.publicDescription=text(original.publicDescription||'',1000);return Object.fromEntries(Object.entries(next).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(before[key])));}
+export function designImage(media,type,ownerId){
+ if(!Object.hasOwn(designNames,type)||media?.kind!=='image'||!validId(media.id)||!validId(ownerId)||typeof media.url!=='string'||!media.url.startsWith('/api/v1/media/'))return '';
+ try{const url=new URL(media.url,'https://same-origin.invalid');return url.origin==='https://same-origin.invalid'&&url.pathname===`/api/v1/media/${media.id}/content`&&!url.hash&&url.searchParams.size===2&&url.searchParams.get('ownerType')===({plans:'plan',cases:'case'})[type]&&url.searchParams.get('ownerId')===ownerId?url.pathname+url.search:'';}catch{return '';}
+}
+// 完整详情关系才能作为PUT基线；不可用项只保留ID、状态、排序，绝不借缓存补齐标题。
+export function planLinks(value){
+ if(!Array.isArray(value)||value.length>100)invalid('未取得完整有效的材料关联集合，禁止整体替换');
+ const seen=new Set();return value.map(link=>{
+  if(!link||!validId(link.materialId)||seen.has(link.materialId)||typeof link.available!=='boolean')invalid('材料关联响应异常，禁止整体替换');seen.add(link.materialId);signedOrder(link.sortOrder);
+  if(link.available){if(!link.material||link.material.id!==link.materialId||link.material.type!=='materials'||link.material.state!=='normal'||typeof link.material.title!=='string')invalid('正常材料摘要不完整，禁止整体替换');return{materialId:link.materialId,sortOrder:link.sortOrder,available:true,material:link.material};}
+  if(!['archived','deleted','unavailable'].includes(link.state))invalid('历史关联状态无效，禁止整体替换');
+  return{materialId:link.materialId,sortOrder:link.sortOrder,available:false,state:link.state};
+ });
+}
+export function relationItems(links){if(!Array.isArray(links)||links.length>100)invalid('关联材料最多100项');const seen=new Set();return links.map(link=>{const materialId=requireId(link.materialId);if(seen.has(materialId))invalid('不能重复关联同一材料');seen.add(materialId);return{materialId,sortOrder:signedOrder(link.sortOrder)};}).sort((a,b)=>BigInt(a.materialId)<BigInt(b.materialId)?-1:1);}
+export const relationSignature=links=>JSON.stringify(relationItems(links));
+export function contentEtag(type,id,etag){if(!Object.hasOwn(designNames,type)||!validId(id)||typeof etag!=='string'||!new RegExp('^"'+type+'-'+id+'-v[1-9][0-9]*"$').test(etag))throw new ApiError('INVALID_VERSION','未取得当前内容的真实ETag，禁止保存');return etag;}

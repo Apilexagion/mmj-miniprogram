@@ -1,0 +1,52 @@
+<script setup>
+import {computed,reactive,ref,watch} from 'vue';
+import {useRoute} from 'vue-router';
+import {ElMessageBox} from 'element-plus';
+import AdminLayout from '../../layouts/AdminLayout.vue';
+import DictionarySelect from '../../components/DictionarySelect.vue';
+import CategoryOptions from '../../components/CategoryOptions.vue';
+const candidateCategory=ref(null);
+import {listDictionary,createDictionary,updateDictionary,deleteDictionary} from '../../api/dictionaries.js';
+import {session,identityRevision} from '../../state/session.js';
+import {canManage,dictionaryChanges,tagKinds} from '../../utils/material-values.js';
+import {usePageRequest} from '../../utils/page-request.js';
+const route=useRoute(),kind=computed(()=>route.meta.dictionary),names={categories:'材料分类',brands:'品牌',tags:'标签'},task=usePageRequest(),items=ref([]),total=ref(0),page=ref(1),pageSize=ref(20),selectedParent=ref(null),q=ref(''),enabled=ref(''),tagKind=ref(''),dialog=ref(false),original=ref(null),busy=ref(false),error=ref(''),requestId=ref(''),notice=ref(''),form=reactive({name:'',enabled:true,sortOrder:0,parentId:null,filter1Label:'',filter2Label:'',kind:'label'});
+const managing=computed(()=>canManage(session.user)),title=computed(()=>names[kind.value]||'字典');
+const historicalParent=computed(()=>original.value?.parentId?[{id:original.value.parentId,name:selectedParent.value?.name||'原一级分类 '+original.value.parentId,enabled:true}]:[]);
+function load(){items.value=[];const query={page:page.value,pageSize:pageSize.value,...(q.value.trim()?{q:q.value.trim()}:{}),...(enabled.value!==''?{enabled:enabled.value}:{}),...(kind.value==='categories'?{parentId:selectedParent.value?.id||'null'}:{}),...(kind.value==='tags'&&tagKind.value?{kind:tagKind.value}:{})};
+ if([...q.value].length>100){task.error.value='搜索关键词最多100字符';return;}
+ task.run(signal=>listDictionary(kind.value,query,signal),res=>{const last=Math.max(1,Math.ceil(res.data.total/pageSize.value));if(page.value>last){page.value=last;load();return;}items.value=res.data.items;total.value=res.data.total;});
+}
+function search(){page.value=1;load();}
+function children(row){candidateCategory.value=null;selectedParent.value=row;page.value=1;load();}
+function roots(){candidateCategory.value=null;selectedParent.value=null;page.value=1;load();}
+function open(row=null){if(!managing.value)return;original.value=row;error.value='';requestId.value='';Object.assign(form,{name:row?.name||'',enabled:row?.enabled??true,sortOrder:row?.sortOrder??0,parentId:row?row.parentId??null:selectedParent.value?.id||null,filter1Label:row?.filter1Label||'',filter2Label:row?.filter2Label||'',kind:row?.kind||tagKind.value||'label'});dialog.value=true;}
+async function save(){
+ if(busy.value||!managing.value)return;let data;
+ try{data=dictionaryChanges(form,kind.value,original.value);if(original.value&&form.parentId===original.value.id)throw new Error('分类不能以自己作为上级');if(!Object.keys(data).length){notice.value='没有实际修改，未发送写请求';dialog.value=false;return;}}
+ catch(e){error.value=e.message;return;}
+ const rev=identityRevision();busy.value=true;error.value='';
+ try{if(original.value)await updateDictionary(kind.value,original.value.id,data);else await createDictionary(kind.value,data);if(task.isCurrent(rev)){notice.value='字典已保存';dialog.value=false;load();}}
+ catch(e){if(task.isCurrent(rev)){error.value=e.message;requestId.value=e.requestId||'';}}
+ finally{if(task.isCurrent(rev))busy.value=false;}
+}
+async function remove(row){if(busy.value||!managing.value)return;try{await ElMessageBox.confirm(`删除未引用的${title.value}“${row.name}”？存在历史内容或子分类引用时，服务端会拒绝；可选择改为停用。`,'确认删除字典',{confirmButtonText:'确认删除未引用字典',cancelButtonText:'取消',type:'warning'});}catch{return;}
+ const rev=identityRevision();busy.value=true;error.value='';try{await deleteDictionary(kind.value,row.id);if(task.isCurrent(rev)){notice.value='未引用字典已删除';load();}}catch(e){if(task.isCurrent(rev)){error.value=e.message;requestId.value=e.requestId||'';}}finally{if(task.isCurrent(rev))busy.value=false;}}
+watch(kind,()=>{candidateCategory.value=null;selectedParent.value=null;q.value='';enabled.value='';tagKind.value='';page.value=1;dialog.value=false;error.value='';notice.value='';load();});load();
+</script>
+<template><AdminLayout><div class="page-title"><h1>{{title}}管理</h1><el-button v-if="managing" type="primary" :disabled="busy||kind==='categories'&&selectedParent?.enabled===false" @click="open()">新增{{kind==='categories'?(selectedParent?'二级分类':'一级分类'):title}}</el-button></div>
+<el-alert v-if="!managing" title="员工仅可查询字典，新增、修改、启停和删除由管理员执行。" type="info" :closable="false"/>
+<div v-if="kind==='categories'" class="category-heading"><strong>{{selectedParent?'二级分类 · '+selectedParent.name:'一级分类'}}</strong><el-button v-if="selectedParent" @click="roots">返回一级分类</el-button><p class="muted small">这是分页维护列表；一级分类可选择“查看二级分类”，二级规格可维护自己的属性候选。不会把第一页当作完整分类树。</p></div>
+<el-form class="filter-bar" label-position="top" @submit.prevent="search"><el-form-item label="名称搜索"><el-input v-model="q" aria-label="字典名称搜索" clearable/></el-form-item><el-form-item label="启用状态"><el-select v-model="enabled" aria-label="字典启用状态"><el-option label="全部" value=""/><el-option label="启用" value="true"/><el-option label="停用" value="false"/></el-select></el-form-item><el-form-item v-if="kind==='tags'" label="标签类型"><el-select v-model="tagKind" aria-label="字典标签类型"><el-option label="全部类型" value=""/><el-option v-for="(name,key) in tagKinds" :key="key" :label="name" :value="key"/></el-select></el-form-item><div class="filter-actions"><el-button type="primary" native-type="submit" :loading="task.loading.value">查询字典</el-button><el-button @click="load">重新加载</el-button></div></el-form>
+<el-alert v-if="notice" :title="notice" type="success" :closable="false"/><el-alert v-if="error&&!dialog||task.error.value" :title="error||task.error.value" type="error" :closable="false"/><p v-if="requestId&&!dialog||task.requestId.value" class="trace">请求编号：{{requestId||task.requestId.value}}</p>
+<p v-if="task.loading.value" role="status">正在加载字典…</p><div class="table-wrap"><el-table :data="items" row-key="id" :empty-text="task.error.value?'读取失败，请重新加载':'暂无符合条件的字典项'"><el-table-column prop="name" label="名称" min-width="180"/><el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column><el-table-column prop="sortOrder" label="排序" width="80"/><el-table-column v-if="kind==='tags'" label="类型" width="130"><template #default="{row}">{{tagKinds[row.kind]}}</template></el-table-column><el-table-column v-if="kind==='categories'" label="行业标签" min-width="180"><template #default="{row}">{{row.filter1Label||'—'}} / {{row.filter2Label||'—'}}</template></el-table-column><el-table-column label="操作" min-width="260"><template #default="{row}"><div class="row-actions"><el-button v-if="kind==='categories'&&!selectedParent" size="small" @click="children(row)">查看二级分类</el-button><el-button v-if="kind==='categories'&&selectedParent" size="small" @click="candidateCategory=row">维护属性候选</el-button><template v-if="managing"><el-button size="small" :disabled="busy" @click="open(row)">编辑与启停</el-button><el-button size="small" type="danger" plain :disabled="busy" @click="remove(row)">删除未引用项</el-button></template><span v-if="!managing&&!(kind==='categories'&&!selectedParent)" class="muted">只读</span></div></template></el-table-column></el-table></div>
+<el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20,50,100]" :total="total" layout="total, sizes, prev, pager, next" @current-change="load" @size-change="page=1;load()"/>
+<CategoryOptions v-if="kind==='categories'&&candidateCategory" :category="candidateCategory" @close="candidateCategory=null" @changed="load"/>
+<el-dialog v-model="dialog" :title="(original?'编辑':'新增')+title" width="min(680px,94vw)" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="done=>{if(!busy)done()}">
+ <el-alert v-if="error" :title="error" type="error" :closable="false"/><p v-if="requestId" class="trace">请求编号：{{requestId}}</p><el-form label-position="top" @submit.prevent="save" :disabled="busy">
+ <el-form-item label="名称（必填，最多80字符）"><el-input v-model="form.name" aria-label="字典名称"/></el-form-item>
+ <el-form-item v-if="kind==='tags'" label="标签类型"><el-select v-model="form.kind" aria-label="标签类型"><el-option v-for="(name,key) in tagKinds" :key="key" :label="name" :value="key"/></el-select><p class="muted small">受引用的标签不能直接改型。材料仅使用普通label标签。</p></el-form-item>
+ <template v-if="kind==='categories'"><el-form-item label="上级分类（不选为一级，仅可选一级分类）"><DictionarySelect kind="categories" v-model="form.parentId" :filters="{parentId:'null',enabled:true}" :historical="historicalParent" :exclude="original?[original.id]:[]" :disabled="busy" label="分类上级"/></el-form-item><el-form-item label="行业属性标签1（最多40字符）"><el-input v-model="form.filter1Label" aria-label="分类行业标签1"/></el-form-item><el-form-item label="行业属性标签2（最多40字符）"><el-input v-model="form.filter2Label" aria-label="分类行业标签2"/></el-form-item><p class="muted small">服务端保护两级层级及历史引用；被材料引用的分类不能重解释父级或行业标签。</p></template>
+ <el-form-item label="排序"><el-input-number v-model="form.sortOrder" :min="-2147483648" :max="2147483647" :precision="0" aria-label="字典排序"/></el-form-item><el-form-item label="是否启用"><el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" aria-label="字典是否启用"/></el-form-item>
+ <div class="form-actions"><el-button type="primary" native-type="submit" :loading="busy">保存字典</el-button><el-button :disabled="busy" @click="dialog=false">取消</el-button></div></el-form>
+</el-dialog></AdminLayout></template>
