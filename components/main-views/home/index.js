@@ -44,7 +44,7 @@ const definition = {
     const seq = ++this.sequence;
     this.setData({ loading: true, error: '', banners: [], heroSlides: [], recommendations: [], spaces: [], featuredMaterials: [], categories: [], categoryLoading: true, categoryError: '', heroIndex: 0, heroIndexLabel: '01', heroCountLabel: '00', requestId: '' });
     const categoryRequest = materials.catalog().then(directory => {
-      if (this.visible && seq === this.sequence) {this.setData({ categories: directory.categories.slice(0, 4).map((row, index) => ({ id: row.id, name: row.name, tone: index % 4,image:'' })) });this.applyModuleCovers();}
+      if (this.visible && seq === this.sequence) {this.setData({ categories: directory.categories.slice(0, 4).map((row, index) => ({ id: row.id, name: row.name, tone: index % 4,image:'',catalogIndex:index })) });this.applyModuleCovers();}
     }).catch(e => {
       if (this.visible && seq === this.sequence) this.setData({ categoryError: e.message || '分类加载失败' });
     }).finally(() => { if (this.visible && seq === this.sequence) this.setData({ categoryLoading: false }); });
@@ -58,7 +58,7 @@ const definition = {
     } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.message || '首页加载失败', requestId: e.requestId || '' }); }
     finally { await categoryRequest; if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
   },
-  applyModuleCovers(){const map=Object.fromEntries((this.data.modules||[]).map(m=>[m.moduleKey,m]));this.setData({hotMaterialCover:map.hot_materials?.image||'',hotPlanCover:map.hot_plans?.image||'',hotMaterialVisible:map.hot_materials?.enabled!==false,hotPlanVisible:map.hot_plans?.enabled!==false,categories:this.data.categories.map(c=>({...c,image:map['category:'+c.id]?.image||'',hidden:map['category:'+c.id]?.enabled===false}))});},
+  applyModuleCovers(){const map=Object.fromEntries((this.data.modules||[]).map(m=>[m.moduleKey,m]));this.setData({hotMaterialCover:map.hot_materials?.image||'',hotPlanCover:map.hot_plans?.image||'',hotMaterialVisible:map.hot_materials?.enabled!==false,hotPlanVisible:map.hot_plans?.enabled!==false,categories:this.data.categories.map(c=>({...c,image:map['category:'+c.id]?.image||'',hidden:map['category:'+c.id]?.enabled===false,homeSort:map['category:'+c.id]?.sortOrder??c.catalogIndex*10})).sort((a,b)=>a.homeSort-b.homeSort||a.catalogIndex-b.catalogIndex)});},
   onModuleImageError(event){const key=event.currentTarget.dataset.key;if(key==='hot_materials')this.setData({hotMaterialCover:''});else if(key==='hot_plans')this.setData({hotPlanCover:''});else{const i=this.data.categories.findIndex(c=>c.id===key);if(i>=0)this.setData({['categories['+i+'].image']:''});}},
   onPullDownRefresh() { return this.reload(); },
   onRetry() { return this.reload(); },
