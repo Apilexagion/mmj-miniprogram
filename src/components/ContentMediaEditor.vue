@@ -54,7 +54,7 @@ watch([items,cover],()=>emit('preview-change',{items:items.value.map(row=>({...r
 <MediaUpload v-if="!readOnly" :disabled="blocked||saving||uncertain" @uploaded="add" @busy="v=>uploading=v"/>
 <div class="media-stack">
 <article v-for="(row,index) in items" :key="row.id" class="media-asset" :draggable="!disabled" @dragstart="beginDrag($event,index)" @dragover.prevent @drop.prevent.stop="dropMedia($event,index)" :class="{'is-cover':cover===row.id}">
- <MediaPreview :media="row" :url="businessPreviewURL(row)"/>
+ <button v-if="!readOnly" class="order-handle" :disabled="disabled" :draggable="!disabled" @dragstart.stop="beginDrag($event,index)" :aria-label="'拖动媒体'+row.id">⠿</button><MediaPreview :media="row" :url="businessPreviewURL(row)"/>
  <div class="media-asset-info"><div class="media-asset-title">{{row.originalName||('业务媒体 #'+row.id)}} <el-tag v-if="cover===row.id" size="small">封面</el-tag></div><p class="media-asset-meta">{{row.kind==='image'?'图片':'视频'}} · {{row.mimeType}} · {{row.sizeBytes}}字节 · 顺序{{index+1}}</p>
  <div class="media-asset-actions"><el-button @click="preview=row">预览</el-button><template v-if="!readOnly"><el-button :disabled="disabled||row.kind!=='image'||cover===row.id" :aria-label="'将媒体'+row.id+'设为封面'" @click="cover=row.id">设为封面</el-button><el-button :disabled="disabled||index===0" :aria-label="'上移媒体'+row.id" @click="move(index,-1)">上移</el-button><el-button :disabled="disabled||index===items.length-1" :aria-label="'下移媒体'+row.id" @click="move(index,1)">下移</el-button><el-button type="danger" plain :disabled="disabled" :aria-label="'移除媒体引用'+row.id" @click="remove(row.id)">移除引用</el-button></template></div>
  </div>
