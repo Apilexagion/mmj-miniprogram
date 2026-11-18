@@ -2,7 +2,7 @@ import {contentMediaDTO} from './media.js';
 import {publicPlanSQL,protectedMediaSQL} from './plan-access.js';
 export async function homeModuleDefinitions(tx){
  const categories=await tx.query('SELECT id,name FROM material_categories WHERE parent_id IS NULL AND enabled=1 ORDER BY sort_order,id LIMIT 4');
- return [{key:'hot_materials',title:'热门材料',type:'materials'},{key:'hot_plans',title:'爆款方案',type:'plans'},...categories.map(c=>({key:'category:'+c.id,title:c.name,type:'materials',categoryId:String(c.id)}))];
+ return [{key:'hot_materials',title:'热门材料',type:'materials',sortOrder:0},{key:'hot_plans',title:'爆款方案',type:'plans',sortOrder:10},...categories.map((c,i)=>({sortOrder:i*10,key:'category:'+c.id,title:c.name,type:'materials',categoryId:String(c.id)}))];
 }
 export async function resolveModuleCover(tx,definition,mode,auth){
  const plans=definition.type==='plans',table=plans?'design_plans':'materials',column=plans?'plan_id':'material_id',params=[];
