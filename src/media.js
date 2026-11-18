@@ -177,7 +177,7 @@ export function createMedia(config,database,auth){
     if(owner){
      const mapping=owners[owner], [o]=await tx.query('SELECT * FROM '+mapping.table+' WHERE id=? FOR UPDATE',[ownerId]);if(!o)throw missing();streamOwners.push(owner+':'+ownerId);
      if(owner==='home'){
-      if(!o.enabled||o.kind!=='banner'||o.banner_type!=='custom')throw missing();const type=o.material_id!==null?'materials':o.plan_id!==null?'plans':o.case_id!==null?'cases':null;if(type){const m=contentType(type),[linked]=await tx.query('SELECT state FROM '+m.table+' WHERE id=? FOR UPDATE',[o[m.column]]);if(!linked||linked.state!=='normal')throw missing();streamOwners.push(ownerFor[type]+':'+o[m.column]);}
+      if(!o.enabled||!(o.kind==='banner'&&o.banner_type==='custom'||o.kind==='module'&&o.cover_source==='custom'))throw missing();const type=o.material_id!==null?'materials':o.plan_id!==null?'plans':o.case_id!==null?'cases':null;if(type){const m=contentType(type),[linked]=await tx.query('SELECT state FROM '+m.table+' WHERE id=? FOR UPDATE',[o[m.column]]);if(!linked||linked.state!=='normal')throw missing();streamOwners.push(ownerFor[type]+':'+o[m.column]);}
      }else if(o.state==='deleted'||(o.state!=='normal'&&!actor))throw missing();
     }
     const [f]=await tx.query('SELECT * FROM media_files WHERE id=? FOR UPDATE',[target]);if(!f||f.purpose!=='business'||f.state!=='ready')throw missing();

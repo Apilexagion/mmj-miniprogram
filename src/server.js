@@ -18,6 +18,7 @@ import { createAccounts } from './accounts.js';
 import { createHome } from './home.js';
 import { createAuditLogs } from './audit-logs.js';
 import {createExcelImport} from './excel-import.js';
+import {createManualOrder} from './manual-order.js';
 
 export function createApp(config, database, dependencies = {}) {
 const app = express();
@@ -71,6 +72,7 @@ app.use('/api/v1',createExcelImport(config,database,auth,{materials,plans:design
 app.use('/api/v1',createFavorites(config,database,auth));
 app.use('/api/v1',createAccounts(config,database,auth));
 app.use('/api/v1',createHome(config,database,auth));
+app.use('/api/v1',createManualOrder(config,database,auth));
 app.use('/api/v1',createAuditLogs(config,database,auth));
 // 仅公开后台编译产物；不挂载源码、配置或业务媒体。SPA只回退实际已实现页面。
 const adminDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../admin-public');

@@ -1,0 +1,2 @@
+# 迁移台账校验原始字节；本轮008不随Windows检出转换换行。
+db/migrations/008_home_display.sql -text

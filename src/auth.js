@@ -2,6 +2,7 @@ import {allocateAccountCode,validAccountCode} from './account-codes.js';
 import { Router } from 'express';
 import { randomBytes, createHash, timingSafeEqual } from 'node:crypto';
 import { hashPassword, verifyPassword, validPassword, validNewPassword } from './passwords.js';
+import {slidingLimit,adminRequestClass} from './request-limits.js';
 
 export class AuthError extends Error {
   constructor(status,code,message){super(message);this.status=status;this.code=code;}
@@ -55,7 +56,7 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
  const raw=config.auth||{},router=Router();
  const allowedLAN=lanAdminOrigins(raw.ADMIN_LAN_HTTP_ORIGINS);
  const allowedProxyHttps=proxyHttpsOrigins(raw.ADMIN_PROXY_HTTPS_ORIGINS);
- const loginIPs=boundedCounter(clock), apiIPs=boundedCounter(clock), unknownFailures=boundedCounter(clock);
+ const loginIPs=boundedCounter(clock), apiIPs=boundedCounter(clock), unknownFailures=boundedCounter(clock),adminRequests=slidingLimit(clock);
  function webRequest(req,write=false){
    if(!req.secure){
      const expected='http://'+req.get('host');
@@ -107,8 +108,21 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    return {token,csrfToken:csrfToken?.toString('hex'),expiresAt:expiresAt.toISOString()};
  }
  const ok=(req,res,data)=>res.json({data,requestId:res.locals.requestId});
- const loginLimit=req=>{const cfg=settings(raw);if(!loginIPs.take(req.ip,cfg.loginLimit,60000))throw error(429,'LOGIN_LIMITED','登录请求过多，请稍后重试');return cfg;};
- router.use((req,_res,next)=>{try{const cfg=settings(raw);if(!apiIPs.take(req.ip,cfg.apiLimit,60000))throw error(429,'RATE_LIMITED','请求过多，请稍后重试');next();}catch(e){next(e);}});
+ const loginLimit=req=>{const cfg=settings(raw);if(!loginIPs.take(req.ip,cfg.loginLimit,60000)){req.res.set('Retry-After','60');throw error(429,'LOGIN_LIMITED','登录请求过多，请稍后重试');}return cfg;};
+ router.use(async(req,res,next)=>{try{
+  const cfg=settings(raw);let c;try{c=credential(req);}catch(e){if(!apiIPs.take(req.ip,cfg.apiLimit,60000)){res.set({'Retry-After':'60','X-RateLimit-Source':'mmj-node'});throw error(429,'RATE_LIMITED','请求过多，请稍后重试');}throw e;}
+  if(c?.channel==='web'){
+   const a=await session(database,c);
+   if(validSession(a)&&a.channel==='web'){
+    webRequest(req,!['GET','HEAD','OPTIONS'].includes(req.method));
+    const group=adminRequestClass(req.method,req.path),windows=group==='business'?[{ms:10000,max:5},{ms:60000,max:30}]:group==='security'?[{ms:60000,max:30}]:group==='media'?[{ms:10000,max:240},{ms:60000,max:1200}]:[{ms:10000,max:40},{ms:60000,max:240}];
+    const result=adminRequests.take(group+':'+a.id,windows);res.set('X-RateLimit-Scope','admin-'+group);
+    if(!result.allowed){res.set('Retry-After',String(result.retryAfter));res.set('X-RateLimit-Source','mmj-node');throw error(429,'ADMIN_RATE_LIMITED','操作较频繁，请在'+result.retryAfter+'秒后重试');}
+    return next();
+   }
+  }
+  if(!apiIPs.take(req.ip,cfg.apiLimit,60000)){res.set({'Retry-After':'60','X-RateLimit-Source':'mmj-node'});throw error(429,'RATE_LIMITED','请求过多，请稍后重试');}next();
+ }catch(e){next(e);}});
 
  async function wechatIdentity(code,cfg){
    if(!/^wx[a-fA-F0-9]{16}$/.test(raw.WECHAT_APP_ID||'')||!raw.WECHAT_APP_SECRET)throw error(503,'WECHAT_NOT_CONFIGURED','微信登录尚未配置');
