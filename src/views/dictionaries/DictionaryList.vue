@@ -1,4 +1,5 @@
 <script setup>
+import ManualOrder from '../../components/ManualOrder.vue';
 import {computed,reactive,ref,watch} from 'vue';
 import {useRoute} from 'vue-router';
 import {ElMessageBox} from 'element-plus';
@@ -34,7 +35,7 @@ async function remove(row){if(busy.value||!managing.value)return;try{await ElMes
  const rev=identityRevision();busy.value=true;error.value='';try{await deleteDictionary(kind.value,row.id);if(task.isCurrent(rev)){notice.value='未引用字典已删除';load();}}catch(e){if(task.isCurrent(rev)){error.value=e.message;requestId.value=e.requestId||'';}}finally{if(task.isCurrent(rev))busy.value=false;}}
 watch(kind,()=>{candidateCategory.value=null;selectedParent.value=null;q.value='';enabled.value='';tagKind.value='';page.value=1;dialog.value=false;error.value='';notice.value='';load();});load();
 </script>
-<template><AdminLayout><div class="page-title"><h1>{{title}}管理</h1><el-button v-if="managing" type="primary" :disabled="busy||kind==='categories'&&selectedParent?.enabled===false" @click="open()">新增{{kind==='categories'?(selectedParent?'二级分类':'一级分类'):title}}</el-button></div>
+<template><AdminLayout><div class="page-title"><h1>{{title}}管理</h1><ManualOrder v-if="managing" :kind="kind" :scope="kind==='categories'?{parentId:selectedParent?.id||'null'}:{}" :disabled="busy" @changed="load"/><el-button v-if="managing" type="primary" :disabled="busy||kind==='categories'&&selectedParent?.enabled===false" @click="open()">新增{{kind==='categories'?(selectedParent?'二级分类':'一级分类'):title}}</el-button></div>
 <el-alert v-if="!managing" title="员工仅可查询字典，新增、修改、启停和删除由管理员执行。" type="info" :closable="false"/>
 <div v-if="kind==='categories'" class="category-heading"><strong>{{selectedParent?'二级分类 · '+selectedParent.name:'一级分类'}}</strong><el-button v-if="selectedParent" @click="roots">返回一级分类</el-button><p class="muted small">这是分页维护列表；一级分类可选择“查看二级分类”，二级规格可维护自己的属性候选。不会把第一页当作完整分类树。</p></div>
 <el-form class="filter-bar" label-position="top" @submit.prevent="search"><el-form-item label="名称搜索"><el-input v-model="q" aria-label="字典名称搜索" clearable/></el-form-item><el-form-item label="启用状态"><el-select v-model="enabled" aria-label="字典启用状态"><el-option label="全部" value=""/><el-option label="启用" value="true"/><el-option label="停用" value="false"/></el-select></el-form-item><el-form-item v-if="kind==='tags'" label="标签类型"><el-select v-model="tagKind" aria-label="字典标签类型"><el-option label="全部类型" value=""/><el-option v-for="(name,key) in tagKinds" :key="key" :label="name" :value="key"/></el-select></el-form-item><div class="filter-actions"><el-button type="primary" native-type="submit" :loading="task.loading.value">查询字典</el-button><el-button @click="load">重新加载</el-button></div></el-form>

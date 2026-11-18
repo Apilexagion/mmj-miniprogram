@@ -1,4 +1,5 @@
 <script setup>
+import ManualOrder from './ManualOrder.vue';
 import {ref,reactive,watch,computed} from 'vue';
 import {listDictionary,createDictionary,updateMaterialOption} from '../api/dictionaries.js';
 import {usePageRequest} from '../utils/page-request.js';
@@ -18,7 +19,7 @@ async function save(){if(busy.value||!managing.value)return;const name=form.name
 watch(()=>props.category.id,()=>{slot.value=props.category.filter2Label?'filter2':'filter1';q.value='';enabled.value='';search();},{immediate:true});
 </script>
 <template><section class="editor-panel category-options">
-<div class="section-heading"><div><h2>{{category.name}} · 属性候选</h2><p class="muted small">规格仍是二级分类；候选不是第三级分类或商品。支持停用保留历史，不提供物理删除。</p></div><el-button @click="emit('close')">关闭候选维护</el-button></div>
+<ManualOrder v-if="managing" kind="options" :scope="{categoryId:category.id,slot}" :disabled="busy" @changed="load();emit('changed')"/><div class="section-heading"><div><h2>{{category.name}} · 属性候选</h2><p class="muted small">规格仍是二级分类；候选不是第三级分类或商品。支持停用保留历史，不提供物理删除。</p></div><el-button @click="emit('close')">关闭候选维护</el-button></div>
 <el-form class="filter-bar" label-position="top" @submit.prevent="search"><el-form-item label="属性槽位"><el-select v-model="slot" aria-label="候选属性槽位" @change="search"><el-option v-if="category.filter1Label" :label="category.filter1Label" value="filter1"/><el-option v-if="category.filter2Label" :label="category.filter2Label" value="filter2"/></el-select></el-form-item><el-form-item label="候选名称"><el-input v-model="q" aria-label="候选名称搜索" maxlength="100" clearable/></el-form-item><el-form-item label="状态"><el-select v-model="enabled"><el-option label="全部" value=""/><el-option label="启用" value="true"/><el-option label="停用" value="false"/></el-select></el-form-item><div class="filter-actions"><el-button native-type="submit" :loading="task.loading.value">查询候选</el-button><el-button v-if="managing" type="primary" :disabled="!category.enabled||busy||!category.filter1Label&&!category.filter2Label" @click="open()">新增属性候选</el-button></div></el-form>
 <el-alert v-if="task.error.value||error&&!dialog" :title="task.error.value||error" type="error" :closable="false"/><el-alert v-if="notice" :title="notice" type="success" :closable="false"/>
 <el-table :data="rows" row-key="id" empty-text="暂无候选，可由管理员维护"><el-table-column prop="name" label="材质 / 类型候选" min-width="200"/><el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column><el-table-column prop="sortOrder" label="排序" width="80"/><el-table-column prop="references" label="材料历史引用" width="130"/><el-table-column label="操作" min-width="180"><template #default="{row}"><el-button v-if="managing" :disabled="busy" @click="open(row)">编辑与启停</el-button><span v-else>只读</span></template></el-table-column></el-table>

@@ -1,4 +1,5 @@
 <script setup>
+import {waitingRequests} from '../utils/request-admission.js';
 import {ref,computed} from 'vue';
 import {useRouter,useRoute} from 'vue-router';
 import {session,signOut,menus,roleNames} from '../state/session.js';
@@ -19,6 +20,6 @@ async function logout(){try{await signOut();await router.replace('/login');}catc
   </el-menu>
   <div class="sidebar-footer"><div class="sidebar-profile"><span class="profile-initial" aria-hidden="true">{{(session.user?.displayName||'美').slice(0,1)}}</span><div><strong>{{session.user?.displayName||session.user?.loginName}}</strong><small>{{roleNames[session.user?.role]}}</small></div></div><p class="aside-note">权限由服务端逐项校验</p></div>
  </aside>
- <div class="workspace"><header class="workspace-topbar"><div class="breadcrumb">内容管理 <span>/</span> <strong>{{pageName}}</strong></div><div class="header-actions"><span class="timezone-note">北京时间 · Asia/Shanghai</span><el-tag size="small">{{roleNames[session.user?.role]}}</el-tag><el-button @click="router.push('/change-password')">修改本人密码</el-button><el-button :loading="session.busy" @click="logout">退出登录</el-button></div></header><main><el-alert v-if="error" :title="error" type="error" :closable="false"/><slot/></main></div>
+ <div class="workspace"><header class="workspace-topbar"><div class="breadcrumb">内容管理 <span>/</span> <strong>{{pageName}}</strong></div><div class="header-actions"><span class="timezone-note">北京时间 · Asia/Shanghai</span><el-tag size="small">{{roleNames[session.user?.role]}}</el-tag><el-button @click="router.push('/change-password')">修改本人密码</el-button><el-button :loading="session.busy" @click="logout">退出登录</el-button></div></header><main><el-alert v-if="error" :title="error" type="error" :closable="false"/><p v-if="waitingRequests" class="muted small" role="status">正在安排读取，请稍候…</p><slot/></main></div>
 </div>
 </template>
