@@ -1,0 +1,142 @@
+﻿[
+    {
+        "SecurityGroupRuleId":  "sgr-2vcb7pbdxydqpkd4auwx",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "17443/17443",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "118.116.108.188/32",
+        "Description":  "MMJ-B4-20261103222413"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vccqjnejlyrftpt76vj",
+        "Direction":  "ingress",
+        "IpProtocol":  "udp",
+        "PortRange":  "53/53",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "CoreDNS"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vceqyrzc7tdos8cpc1h",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "53/53",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "CoreDNS"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc1i488lg0nqgd00uoc",
+        "Direction":  "ingress",
+        "IpProtocol":  "udp",
+        "PortRange":  "11010/11010",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "EasyTier"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc2w8itx09i8g2ncv37",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "11010/11010",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "EasyTier"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc7yi5bkl1lkno87df0",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "7500/7500",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "FRP Dashboard"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc5pwy60aypy5r1g9b7",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "443/443",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "HTTPS"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc4h124lxxlq14eqbk1",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "80/80",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "HTTP"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc40es244weddhjm8lv",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "7860/7860",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "SD-WebUI"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc40es244weddhjm8lu",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "8188/8188",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "ComfyUI"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vc3jut1hmufdf6ka7om",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "7000/7000",
+        "Policy":  "accept",
+        "Priority":  "1",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "FRP连接"
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vcbxaw5izcch3x345ol",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "22/22",
+        "Policy":  "accept",
+        "Priority":  "100",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "System created rule."
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vcbxaw5izcch3x345ok",
+        "Direction":  "ingress",
+        "IpProtocol":  "icmp",
+        "PortRange":  "-1/-1",
+        "Policy":  "accept",
+        "Priority":  "100",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "System created rule."
+    },
+    {
+        "SecurityGroupRuleId":  "sgr-2vcbxaw5izcch3x345oj",
+        "Direction":  "ingress",
+        "IpProtocol":  "tcp",
+        "PortRange":  "3389/3389",
+        "Policy":  "accept",
+        "Priority":  "100",
+        "SourceCidrIp":  "0.0.0.0/0",
+        "Description":  "System created rule."
+    }
+]

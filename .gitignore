@@ -13,3 +13,7 @@ coverage/
 *.sql.gz
 .DS_Store
 project.private.config.json
+ops/frp-ip-sync/*.dpapi
+ops/frp-ip-sync/私密/
+ops/frp-ip-sync/运行配置.json
+ops/frp-ip-sync/AccessKey*.csv
