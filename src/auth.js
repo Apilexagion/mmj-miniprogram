@@ -115,7 +115,11 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    const a=await session(database,c);
    if(validSession(a)&&a.channel==='web'){
     webRequest(req,!['GET','HEAD','OPTIONS'].includes(req.method));
-    const group=adminRequestClass(req.method,req.path),windows=group==='business'?[{ms:10000,max:5},{ms:60000,max:30}]:group==='security'?[{ms:60000,max:30}]:group==='media'?[{ms:10000,max:240},{ms:60000,max:1200}]:[{ms:10000,max:40},{ms:60000,max:240}];
+    const group=adminRequestClass(req.method,req.path);
+    // 有效后台身份的普通业务不计次数；接口自身继续检查RBAC、CSRF和并发版本。
+    // 必须在旧IP计数器前返回，避免公司出口/代理共享额度再次拦截后台。
+    if(group==='business'){res.set('X-RateLimit-Scope','admin-business-unlimited');return next();}
+    const windows=group==='security'?[{ms:60000,max:30}]:group==='media'?[{ms:10000,max:240},{ms:60000,max:1200}]:[{ms:10000,max:40},{ms:60000,max:240}];
     const result=adminRequests.take(group+':'+a.id,windows);res.set('X-RateLimit-Scope','admin-'+group);
     if(!result.allowed){res.set('Retry-After',String(result.retryAfter));res.set('X-RateLimit-Source','mmj-node');throw error(429,'ADMIN_RATE_LIMITED','操作较频繁，请在'+result.retryAfter+'秒后重试');}
     return next();
