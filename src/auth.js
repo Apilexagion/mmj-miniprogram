@@ -109,11 +109,24 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
  }
  const ok=(req,res,data)=>res.json({data,requestId:res.locals.requestId});
  const loginLimit=req=>{const cfg=settings(raw);if(!loginIPs.take(req.ip,cfg.loginLimit,60000)){req.res.set('Retry-After','60');throw error(429,'LOGIN_LIMITED','登录请求过多，请稍后重试');}return cfg;};
+ const clientLimit=(req,res,cfg,account=null)=>{
+  // 只使用已验证的数据库账号；无效/伪造Bearer不能生成任意新额度。
+  // 原有120次/分钟额度不变，媒体读取独立，且不信任转发头。
+  const media=['GET','HEAD'].includes(req.method)&&(/^\/media\/[1-9]\d{0,19}\/content$/.test(req.path)||req.path==='/me/avatar');
+  const scope=(account?'customer':'guest')+(media?'-media':'-business');
+  res.set('X-RateLimit-Scope',scope);
+  if(!apiIPs.take(scope+':'+(account?account.id:req.ip),cfg.apiLimit,60000)){
+   res.set({'Retry-After':'60','X-RateLimit-Source':'mmj-node'});throw error(429,'RATE_LIMITED','请求过多，请稍后重试');
+  }
+ };
  router.use(async(req,res,next)=>{try{
-  const cfg=settings(raw);let c;try{c=credential(req);}catch(e){if(!apiIPs.take(req.ip,cfg.apiLimit,60000)){res.set({'Retry-After':'60','X-RateLimit-Source':'mmj-node'});throw error(429,'RATE_LIMITED','请求过多，请稍后重试');}throw e;}
-  if(c?.channel==='web'){
+  const cfg=settings(raw);let c;try{c=credential(req);}catch(e){clientLimit(req,res,cfg);throw e;}
+  if(c){
    const a=await session(database,c);
-   if(validSession(a)&&a.channel==='web'){
+   if(c.channel==='mini'&&validSession(a)&&a.channel==='mini'){
+    clientLimit(req,res,cfg,a);return next();
+   }
+   if(c.channel==='web'&&validSession(a)&&a.channel==='web'){
     webRequest(req,!['GET','HEAD','OPTIONS'].includes(req.method));
     const group=adminRequestClass(req.method,req.path);
     // 有效后台身份的普通业务不计次数；接口自身继续检查RBAC、CSRF和并发版本。
@@ -125,7 +138,7 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
     return next();
    }
   }
-  if(!apiIPs.take(req.ip,cfg.apiLimit,60000)){res.set({'Retry-After':'60','X-RateLimit-Source':'mmj-node'});throw error(429,'RATE_LIMITED','请求过多，请稍后重试');}next();
+  clientLimit(req,res,cfg);next();
  }catch(e){next(e);}});
 
  async function wechatIdentity(code,cfg){
