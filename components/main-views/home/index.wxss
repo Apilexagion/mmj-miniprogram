@@ -132,3 +132,5 @@ image { display: block; }
 .hero-video{position:absolute;inset:0;width:100%;height:100%;z-index:1}.hero-copy.is-video{top:calc(110rpx + 25px);bottom:auto;pointer-events:none}.hero-copy.is-video .hero-title{font-size:34rpx}.hero-copy.is-video .hero-cta{pointer-events:auto;margin-top:20rpx}.hero-empty,.hero-unavailable{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:22rpx;background:#eeeae5;color:#8f8983;padding:30rpx;box-sizing:border-box}.hero-empty-title{font-size:44rpx;color:#242220;font-weight:700}
 
 .hero-bottom.video-controls-safe,.hero-dots.video-controls-safe{bottom:110rpx}
+
+.cat-cover{width:100%;height:100%;display:block;}

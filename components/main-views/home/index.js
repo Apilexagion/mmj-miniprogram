@@ -7,7 +7,7 @@ const { getConfig } = require('../../../config/public');
 const materials = require('../../../services/materials');
 const numberLabel = n => String(n).padStart(2, '0');
 const definition = {
-  data: {...cardFavorites.initial,items:[], loading: true, error: '', requestId: '', banners: [], heroSlides: [], recommendations: [], spaces: [], featuredMaterials: [], categories: [], categoryLoading: true, categoryError: '', heroVideoPlaying:false, heroIndex: 0, heroIndexLabel: '01', heroCountLabel: '00', heroHeight: 404, statusBarHeight: 24, navHeight: 44, safeBottom: 0, navSolid: false, loggedIn: false, userLabel: '', authBusy: false, authError: '', development: false },
+  data: {...cardFavorites.initial,modules:[],hotMaterialCover:'',hotPlanCover:'',hotMaterialVisible:true,hotPlanVisible:true,items:[], loading: true, error: '', requestId: '', banners: [], heroSlides: [], recommendations: [], spaces: [], featuredMaterials: [], categories: [], categoryLoading: true, categoryError: '', heroVideoPlaying:false, heroIndex: 0, heroIndexLabel: '01', heroCountLabel: '00', heroHeight: 404, statusBarHeight: 24, navHeight: 44, safeBottom: 0, navSolid: false, loggedIn: false, userLabel: '', authBusy: false, authError: '', development: false },
   ...cardFavorites.methods,
   onLoad() { this.initCardFavorites('materials');this.sequence = 0; this.destroyed = false; this.updateMetrics(); this.unsubscribe = session.subscribe(() => this.refreshIdentity()); },
   onShow() {
@@ -44,7 +44,7 @@ const definition = {
     const seq = ++this.sequence;
     this.setData({ loading: true, error: '', banners: [], heroSlides: [], recommendations: [], spaces: [], featuredMaterials: [], categories: [], categoryLoading: true, categoryError: '', heroIndex: 0, heroIndexLabel: '01', heroCountLabel: '00', requestId: '' });
     const categoryRequest = materials.catalog().then(directory => {
-      if (this.visible && seq === this.sequence) this.setData({ categories: directory.categories.slice(0, 4).map((row, index) => ({ id: row.id, name: row.name, tone: index % 4 })) });
+      if (this.visible && seq === this.sequence) {this.setData({ categories: directory.categories.slice(0, 4).map((row, index) => ({ id: row.id, name: row.name, tone: index % 4,image:'' })) });this.applyModuleCovers();}
     }).catch(e => {
       if (this.visible && seq === this.sequence) this.setData({ categoryError: e.message || '分类加载失败' });
     }).finally(() => { if (this.visible && seq === this.sequence) this.setData({ categoryLoading: false }); });
@@ -52,12 +52,14 @@ const definition = {
       const result = await loadHome();
       if (this.visible && seq === this.sequence) {
         const rows = result.data.recommendations.map((row, sourceIndex) => ({ ...row, sourceIndex }));
-        const heroSlides = result.data.banners.map(row => ({...row,lines:[row.title],cta:row.jumpType==='none'?'':row.jumpType==='materials'?'去选材':row.jumpType==='plans'?'浏览灵感':row.jumpType==='home'?'返回首页':'查看详情'}));
-        this.setData({ ...result.data, heroSlides, spaces: rows.filter(row => row.type === 'plans' || row.type === 'cases'), featuredMaterials: rows.filter(row => row.type === 'materials'),items:rows.filter(row=>row.type==='materials').map(row=>({id:row.targetId})), heroCountLabel: numberLabel(heroSlides.length), requestId: result.requestId });this.syncCardFavorites();
+        const heroSlides = result.data.banners.map(row => ({...row,lines:[row.title],cta:row.hideButton||row.jumpType==='none'?'':row.jumpType==='materials'?'去选材':row.jumpType==='plans'?'浏览灵感':row.jumpType==='home'?'返回首页':'查看详情'}));
+        this.setData({ ...result.data, heroSlides, spaces: rows.filter(row => row.type === 'plans' || row.type === 'cases'), featuredMaterials: rows.filter(row => row.type === 'materials'),items:rows.filter(row=>row.type==='materials').map(row=>({id:row.targetId})), heroCountLabel: numberLabel(heroSlides.length), requestId: result.requestId });this.syncCardFavorites();this.applyModuleCovers();
       }
     } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.message || '首页加载失败', requestId: e.requestId || '' }); }
     finally { await categoryRequest; if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
   },
+  applyModuleCovers(){const map=Object.fromEntries((this.data.modules||[]).map(m=>[m.moduleKey,m]));this.setData({hotMaterialCover:map.hot_materials?.image||'',hotPlanCover:map.hot_plans?.image||'',hotMaterialVisible:map.hot_materials?.enabled!==false,hotPlanVisible:map.hot_plans?.enabled!==false,categories:this.data.categories.map(c=>({...c,image:map['category:'+c.id]?.image||'',hidden:map['category:'+c.id]?.enabled===false}))});},
+  onModuleImageError(event){const key=event.currentTarget.dataset.key;if(key==='hot_materials')this.setData({hotMaterialCover:''});else if(key==='hot_plans')this.setData({hotPlanCover:''});else{const i=this.data.categories.findIndex(c=>c.id===key);if(i>=0)this.setData({['categories['+i+'].image']:''});}},
   onPullDownRefresh() { return this.reload(); },
   onRetry() { return this.reload(); },
   onImageError(event) {
