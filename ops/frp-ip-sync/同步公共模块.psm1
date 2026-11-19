@@ -41,6 +41,8 @@ function Get-MMJStableIP {
 }
 function Convert-MMJRule($Rule){
  $r=[ordered]@{};foreach($key in @('SecurityGroupRuleId','Direction','IpProtocol','PortRange','Policy','Priority','SourceCidrIp','Ipv6SourceCidrIp','SourceGroupId','SourceGroupOwnerId','SourcePrefixListId','SourcePortRange','DestCidrIp','Ipv6DestCidrIp','NicType','Description','PortRangeListId')){if($Rule.PSObject.Properties[$key]){$r[$key]=[string]$Rule.$key}else{$r[$key]=''}}
+ # 阿里云返回的协议和允许策略枚举可能使用大写；仅规范化这两个枚举，其他字段保持原值。
+ $r.IpProtocol=($r.IpProtocol).ToLowerInvariant();$r.Policy=($r.Policy).ToLowerInvariant()
  return [pscustomobject]$r
 }
 function Get-MMJRuleSet($Response){
