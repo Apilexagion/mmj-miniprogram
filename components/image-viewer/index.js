@@ -17,7 +17,8 @@ const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const point = touch => ({x:touch.pageX??touch.clientX,y:touch.pageY??touch.clientY});
 const distance = (a,b) => Math.hypot(b.x-a.x,b.y-a.y);
 const midpoint = (a,b) => ({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-const initialFrame = {x:0,y:0,scale:MIN_SCALE,angle:0,renderAngle:0,drag:0,dragSide:1};
+const initialFrame = {x:0,y:0,scale:MIN_SCALE,pinchCarryScale:1,angle:0,renderAngle:0,drag:0,dragSide:1};
+const emptyDismiss = {dismissX:0,dismissY:0,dismissProgress:0};
 const emptyDetail = {detailState:'',detailFile:'',detailProgress:null,detailBytes:0,detailTotal:0,detailBytesLabel:''};
 const direction = angle => ({vertical:angle%180!==0,axisSign:angle===180||angle===270?-1:1});
 const byteLabel = value => value>=1024*1024?(value/(1024*1024)).toFixed(1)+' MB':value>=1024?(value/1024).toFixed(1)+' KB':value+' 字节';
@@ -31,7 +32,7 @@ Component({
     viewerKey:{type:String,value:''},
     safeBottom:{type:Number,value:0}
   },
-  data: {...initialFrame,...emptyDetail,...direction(0),closing:false,motion:'',motionMs:0,detailGeneration:0,position:0,previous:-1,next:-1,stageWidth:0,stageHeight:0,topInset:0,states:[]},
+  data: {...initialFrame,...emptyDismiss,...emptyDetail,...direction(0),entered:false,closing:false,motion:'',motionMs:0,detailGeneration:0,position:0,previous:-1,next:-1,stageWidth:0,stageHeight:0,topInset:0,states:[]},
   lifetimes: {
     attached() {
       this.photoSizes = new Map();
@@ -46,9 +47,11 @@ Component({
       this.select(this.data.current);
     },
     ready() {
+      if(this.disposed||this.closed)return;
+      this.setData({entered:true});
       const stage = this.createSelectorQuery().select('.viewer-stage');
       stage.boundingClientRect(rect => {
-        if (!rect || !rect.width || !rect.height) return;
+        if (this.disposed || this.closed || !rect || !rect.width || !rect.height) return;
         this.stage = rect;
         this.setData({stageWidth:rect.width,stageHeight:rect.height});
       }).exec();
@@ -87,23 +90,33 @@ Component({
     clearMotion(settle=true,write=true) {
       const motion=this.activeMotion;
       this.activeMotion=null;
+      this.pinchHandoff=false;
+      this.pinchMinimum=1;
       this.motionSequence=(this.motionSequence||0)+1;
       if (this.motionTimer) clearTimeout(this.motionTimer);
       this.motionTimer=null;
       if (!write || this.disposed) return;
       if (settle&&Number.isInteger(motion?.commitPosition)) this.select(motion.commitPosition,true);
-      else this.setData({motion:'',motionMs:0,renderAngle:this.data.angle,drag:0});
+      else {
+        const carry=this.data.pinchCarryScale;
+        const translation=this.constrain(this.data.x*carry,this.data.y*carry,this.data.scale);
+        this.setData({...emptyDismiss,...translation,pinchCarryScale:1,motion:'',motionMs:0,renderAngle:this.data.angle,drag:0});
+      }
     },
     onMotionEnd(event) {
       const motion=this.activeMotion, target=event.target?.dataset?.motionTarget;
       if (!motion || (event.detail?.propertyName&&event.detail.propertyName!=='transform')) return;
       if(Number(event.target?.dataset?.motionIndex)!==this.data.position)return;
-      if ((motion.kind==='slide'||motion.kind==='return') ? target!=='slide' : target!=='frame') return;
+      const expected=motion.kind==='dismiss-return'?'canvas':motion.kind==='slide'||motion.kind==='return'?'slide':'frame';
+      if(target!==expected&&!(motion.kind==='pinch-settle'&&target==='canvas'))return;
       if (Date.now()-motion.started<motion.duration-40) return;
       this.finishMotion(motion.id);
     },
     returnToRest() {
-      if (!this.activeMotion&&this.data.drag) this.startMotion('return',{drag:0},RETURN_MS);
+      if(this.activeMotion)return;
+      if(this.pinchHandoff||this.data.pinchCarryScale!==1)this.settlePinch();
+      else if(this.data.dismissX||this.data.dismissY)this.startMotion('dismiss-return',{...emptyDismiss},RETURN_MS);
+      else if(this.data.drag)this.startMotion('return',{drag:0},RETURN_MS);
     },
     positionDetail() {
       const {position,photos,viewerKey}=this.data;
@@ -118,37 +131,45 @@ Component({
       this.touchTapUntil=0;
       this.cancelDetail();
       const angle=this.data.angle;
-      this.setData({...initialFrame,angle,renderAngle:angle,...direction(angle),motion:'',motionMs:0,position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1});
+      this.setData({...initialFrame,...emptyDismiss,angle,renderAngle:angle,...direction(angle),motion:'',motionMs:0,position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1});
       if(notify&&!this.disposed)this.triggerEvent('change',this.positionDetail());
     },
     step(delta) {
       const {photos,position} = this.data;
-      if (this.activeMotion||photos.length<2||(delta!==-1&&delta!==1)) return;
+      if (this.closed||this.disposed||this.activeMotion||this.gesture?.kind==='pinch'||this.pinchHandoff||photos.length<2||(delta!==-1&&delta!==1)) return;
       this.gesture=null;
       this.cancelTap();
       this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
       const span=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
-      this.startMotion('slide',{drag:-delta*span,dragSide:delta},SLIDE_MS,wrap(position+delta,photos.length));
+      this.startMotion('slide',{...emptyDismiss,drag:-delta*span,dragSide:delta},SLIDE_MS,wrap(position+delta,photos.length));
     },
     onStep(event) { this.step(Number(event.currentTarget.dataset.step)); },
     onRotate(event) {
       const delta = Number(event.currentTarget.dataset.step);
-      if (this.activeMotion||(delta !== 90 && delta !== -90)) return;
+      if (this.closed||this.disposed||this.activeMotion||this.gesture?.kind==='pinch'||this.pinchHandoff||(delta !== 90 && delta !== -90)) return;
       this.gesture = null;
       this.cancelTap();
       this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
       const angle=(this.data.angle+delta+360)%360;
-      this.startMotion('rotate',{...initialFrame,angle,renderAngle:this.data.angle+delta,...direction(angle)},ROTATE_MS);
+      this.startMotion('rotate',{...initialFrame,...emptyDismiss,angle,renderAngle:this.data.angle+delta,...direction(angle)},ROTATE_MS);
     },
-    onClose() {
+    onClose() {this.closePreview(false);},
+    closePreview(dismiss=false) {
       if(this.closed||this.disposed)return;
+      const preserveFrame=this.pinchHandoff||this.data.pinchCarryScale!==1;
       this.gesture=null;
       this.cancelTap();
-      this.clearMotion(true);
+      this.clearMotion(true,!dismiss&&!preserveFrame);
       this.cancelDetail(false,true);
       this.closed=true;
       const detail=this.positionDetail();
-      this.setData({closing:true});
+      const patch={closing:true};
+      if(dismiss){
+        const {vertical,dismissX,dismissY,stageWidth,stageHeight}=this.data;
+        const offset=vertical?dismissX:dismissY,span=(vertical?stageWidth:stageHeight)||600;
+        Object.assign(patch,{dismissX:vertical?(offset<0?-span:span):0,dismissY:vertical?0:(offset<0?-span:span),dismissProgress:1,motion:'dismiss-exit',motionMs:CLOSE_MS});
+      }
+      this.setData(patch);
       this.closeTimer=setTimeout(()=>{
         this.closeTimer=null;
         this.releaseClosingOriginal();
@@ -161,6 +182,7 @@ Component({
       return photo?.id === id ? i : -1;
     },
     onPhotoLoad(event) {
+      if(this.closed||this.disposed)return;
       const i = this.photoFromEvent(event);
       if (i < 0) return;
       const {width,height} = event.detail;
@@ -168,13 +190,14 @@ Component({
       this.setData({['states['+i+']']:'ready'});
     },
     onPhotoError(event) {
+      if(this.closed||this.disposed)return;
       const i = this.photoFromEvent(event);
       if (i >= 0) this.setData({['states['+i+']']:'error'});
     },
-    onPhotoRetry() { this.cancelTap(); this.setData({['states['+this.data.position+']']:''}); },
+    onPhotoRetry() { if(this.closed||this.disposed)return; this.cancelTap(); this.setData({['states['+this.data.position+']']:''}); },
     onDetail() {
       this.cancelTap();
-      if(this.closed||this.disposed||this.activeMotion)return;
+      if(this.closed||this.disposed||this.activeMotion||this.gesture?.kind==='pinch'||this.pinchHandoff)return;
       const {detailState,photos,position} = this.data;
       const photo=photos[position];
       if (!photo?.detailSrc || ['loading','decoding','ready'].includes(detailState)) return;
@@ -250,8 +273,9 @@ Component({
       }
       if (reset) this.setData({...emptyDetail,detailGeneration:this.originalSequence});
     },
-    onCancelDetail() { this.cancelDetail(); },
-    onDownloadTouch() { this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; this.returnToRest(); },
+    onCancelDetail() { if(!this.closed&&!this.disposed)this.cancelDetail(); },
+    onDownloadTouch() { if(this.closed||this.disposed)return; this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; this.returnToRest(); },
+    onViewerTouch() {},
     detailFromEvent(event) {
       const request=this.original;
       return !!request&&this.originalCurrent(request)&&this.photoFromEvent(event)===this.data.position&&Number(event.currentTarget.dataset.generation)===request.generation&&event.currentTarget.dataset.file===request.filePath;
@@ -278,17 +302,35 @@ Component({
     beginPinch(touches) {
       this.cancelTap();
       const a=point(touches[0]),b=point(touches[1]), center=midpoint(a,b), stage=this.stage;
-      const {x,y,scale} = this.data;
+      const {x,y,scale,dismissX,dismissY,dismissProgress,pinchCarryScale} = this.data;
+      const canvasScale=(1-dismissProgress*.12)*pinchCarryScale;
+      const visualScale=scale*canvasScale,physicalX=dismissX+canvasScale*x,physicalY=dismissY+canvasScale*y;
+      const handoff=this.pinchHandoff||!!(dismissX||dismissY||dismissProgress)||pinchCarryScale!==1;
       const originX = stage ? stage.left+stage.width/2 : center.x;
       const originY = stage ? stage.top+stage.height/2 : center.y;
-      this.gesture={kind:'pinch',distance:Math.max(1,distance(a,b)),scale,originX,originY,
-        anchorX:(center.x-originX-x)/scale,anchorY:(center.y-originY-y)/scale};
-      if (this.data.drag) this.setData({drag:0});
+      const minimum=handoff?(this.pinchHandoff?this.pinchMinimum:clamp(canvasScale,.88,1)):MIN_SCALE;
+      this.pinchHandoff=handoff;
+      this.pinchMinimum=minimum;
+      this.gesture={kind:'pinch',handoff,distance:Math.max(1,distance(a,b)),scale:handoff?visualScale:scale,minimum,originX,originY,
+        anchorX:(center.x-originX-(handoff?physicalX:x))/(handoff?visualScale:scale),anchorY:(center.y-originY-(handoff?physicalY:y))/(handoff?visualScale:scale)};
+      if(handoff){
+        const carry=Math.min(1,visualScale);
+        this.setData({...emptyDismiss,drag:0,x:physicalX/carry,y:physicalY/carry,scale:Math.max(MIN_SCALE,visualScale),pinchCarryScale:carry});
+      }else if(this.data.drag)this.setData({drag:0});
+    },
+    settlePinch() {
+      if(this.closed||this.disposed||this.activeMotion)return false;
+      const {x,y,scale,pinchCarryScale}=this.data;
+      const translation=this.constrain(x*pinchCarryScale,y*pinchCarryScale,scale);
+      this.pinchHandoff=false;
+      this.pinchMinimum=1;
+      if(pinchCarryScale===1&&translation.x===x&&translation.y===y)return false;
+      return this.startMotion('pinch-settle',{...translation,pinchCarryScale:1,...emptyDismiss,drag:0},ZOOM_MS);
     },
     beginSingle(touch, allowSwipe) {
       if(!allowSwipe)this.cancelTap();
-      const {x,y,scale} = this.data;
-      this.gesture={kind:scale>MIN_SCALE?'pan':allowSwipe?'swipe':'ignored',point:point(touch),x,y,started:Date.now(),aligned:false,tapCandidate:allowSwipe};
+      const {x,y,scale,pinchCarryScale} = this.data, handoff=this.pinchHandoff;
+      this.gesture={kind:handoff||scale>MIN_SCALE?'pan':allowSwipe?'swipe':'ignored',handoff,carry:pinchCarryScale,point:point(touch),x,y,started:Date.now(),aligned:false,tapCandidate:allowSwipe&&!handoff};
     },
     finishTap(tap, now, started=now) {
       if(this.activeMotion||this.closed||this.disposed)return;
@@ -333,23 +375,37 @@ Component({
       if (touches.length >= 2) {
         if (gesture?.kind !== 'pinch') { this.beginPinch(touches); gesture=this.gesture; }
         const a=point(touches[0]),b=point(touches[1]),center=midpoint(a,b);
-        const value=clamp(gesture.scale*distance(a,b)/gesture.distance,MIN_SCALE,MAX_SCALE), scale=value<1.02?MIN_SCALE:value;
-        const translation=this.constrain(center.x-gesture.originX-gesture.anchorX*scale,center.y-gesture.originY-gesture.anchorY*scale,scale);
-        this.setData({...translation,scale});
+        const value=clamp(gesture.scale*distance(a,b)/gesture.distance,gesture.minimum,MAX_SCALE);
+        if(gesture.handoff){
+          const carry=Math.min(1,value),scale=Math.max(MIN_SCALE,value);
+          this.setData({x:(center.x-gesture.originX-gesture.anchorX*value)/carry,y:(center.y-gesture.originY-gesture.anchorY*value)/carry,scale,pinchCarryScale:carry});
+        }else{
+          const scale=value<1.02?MIN_SCALE:value;
+          const translation=this.constrain(center.x-gesture.originX-gesture.anchorX*scale,center.y-gesture.originY-gesture.anchorY*scale,scale);
+          this.setData({...translation,scale});
+        }
       } else if (touches.length === 1 && gesture) {
         if (gesture.kind === 'pinch') { this.beginSingle(touches[0],false); return; }
         const current=point(touches[0]), dx=current.x-gesture.point.x, dy=current.y-gesture.point.y;
         if (Math.hypot(dx,dy)>SWIPE_SLOP) { gesture.tapCandidate=false; this.cancelTap(); }
-        if (gesture.kind === 'pan') this.setData(this.constrain(gesture.x+dx,gesture.y+dy,this.data.scale));
-        if (gesture.kind === 'swipe' && this.data.photos.length > 1) {
+        if (gesture.kind === 'pan') this.setData(gesture.handoff?{x:gesture.x+dx/gesture.carry,y:gesture.y+dy/gesture.carry}:this.constrain(gesture.x+dx,gesture.y+dy,this.data.scale));
+        if (gesture.kind === 'swipe' || gesture.kind === 'dismiss') {
           const along=(this.data.vertical?dy:dx)*this.data.axisSign,across=this.data.vertical?dx:dy;
           if (!gesture.aligned && Math.max(Math.abs(along),Math.abs(across)) >= SWIPE_SLOP) {
-            if (Math.abs(along) < Math.abs(across)*1.2) { gesture.kind='ignored'; return; }
+            if(Math.abs(across)>=Math.abs(along)*1.2)gesture.kind='dismiss';
+            else if(Math.abs(along)>=Math.abs(across)*1.2){if(this.data.photos.length<2){gesture.kind='ignored';return;}}
+            else return;
             gesture.aligned=true;
           }
           if (gesture.aligned) {
-            const limit=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
-            this.setData({drag:clamp(along,-limit,limit),dragSide:along>0?-1:1});
+            if(gesture.kind==='dismiss'){
+              const span=(this.data.vertical?this.data.stageWidth:this.data.stageHeight)||600;
+              const offset=clamp(across,-span,span);
+              this.setData({dismissX:this.data.vertical?offset:0,dismissY:this.data.vertical?0:offset,dismissProgress:Math.abs(offset)/span});
+            }else{
+              const limit=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
+              this.setData({drag:clamp(along,-limit,limit),dragSide:along>0?-1:1});
+            }
           }
         }
       }
@@ -360,6 +416,7 @@ Component({
       const touches=event.touches||[];
       if (touches.length >= 2) { this.beginPinch(touches); return; }
       if (touches.length === 1) { this.beginSingle(touches[0],false); return; }
+      if (this.pinchHandoff) {this.gesture=null;this.cancelTap();this.settlePinch();return;}
       const gesture=this.gesture, {drag,stageWidth,stageHeight,vertical} = this.data;
       this.gesture=null;
       if (gesture?.tapCandidate && Date.now()-gesture.started<=TAP_MAX_MS) {
@@ -370,6 +427,11 @@ Component({
         }
       }
       this.cancelTap();
+      if(gesture?.kind==='dismiss'&&gesture.aligned){
+        const span=(vertical?stageWidth:stageHeight)||600,offset=vertical?this.data.dismissX:this.data.dismissY;
+        const threshold=Date.now()-gesture.started<240?Math.max(52,span*.12):Math.max(80,span*.22);
+        if(Math.abs(offset)>=threshold){this.closePreview(true);return;}
+      }
       if (gesture?.kind === 'swipe' && gesture.aligned) {
         const threshold=Date.now()-gesture.started<240?36:Math.max(56,(vertical?stageHeight:stageWidth)*.18);
         if (Math.abs(drag) >= threshold) { this.step(drag>0?-1:1); return; }

@@ -3,7 +3,7 @@
   <scroll-view class="drawer-scroll" scroll-y="{{true}}" style="height:{{bodyHeight}}px" scroll-top="{{scrollTop}}" show-scrollbar="{{false}}" bindscroll="onBodyScroll">
     <view class="drawer-content">
       <view wx:if="{{loading}}" class="drawer-skeleton"><view class="skeleton-cover"/><text class="detail-title">{{title === '正在加载详情' ? '' : title}}</text><view class="skeleton-line"/><view class="skeleton-line short"/></view>
-      <view wx:elif="{{error}}" class="drawer-error"><text>{{error}}</text><button class="drawer-retry" bindtap="onRetry">重试</button></view>
+      <view wx:elif="{{error}}" class="drawer-error"><text>{{error}}</text><text wx:if="{{errorDiagnostic}}" class="detail-diagnostic" selectable="{{true}}">{{errorDiagnostic}}</text><button wx:if="{{unavailable}}" class="drawer-retry" bindtap="onRefreshDirectory">返回并刷新目录</button><button wx:else class="drawer-retry" bindtap="onRetry">重试</button></view>
       <block wx:else>
         <swiper wx:if="{{gallery.length}}" id="detail-media" class="detail-media-carousel" current="{{mediaIndex}}" circular="{{gallery.length > 1}}" duration="320" easing-function="easeOutCubic" indicator-dots="{{false}}" bindchange="onMediaChange" bindanimationfinish="onMediaSettled">
           <swiper-item wx:for="{{gallery}}" wx:key="id"><view class="detail-media-frame">

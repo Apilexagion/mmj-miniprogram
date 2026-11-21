@@ -1,6 +1,6 @@
 <view class="detail-page">
   <view wx:if="{{loading}}" class="status">正在加载详情…</view>
-  <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><button wx:if="{{!unavailable}}" bindtap="onRetry">重试</button></view>
+  <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><text wx:if="{{errorDiagnostic}}" class="detail-diagnostic" selectable="{{true}}">{{errorDiagnostic}}</text><button wx:if="{{unavailable}}" bindtap="onReturnDirectory">返回并刷新目录</button><button wx:else bindtap="onRetry">重试</button></view>
   <block wx:elif="{{content}}">
     <swiper wx:if="{{images.length}}" class="gallery" indicator-dots="{{true}}"><swiper-item wx:for="{{images}}" wx:key="id"><image wx:if="{{!item.failed}}" src="{{item.url}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/><view wx:else class="placeholder">图片暂不可用</view></swiper-item></swiper>
     <view wx:else class="placeholder empty-image">暂无图片</view>

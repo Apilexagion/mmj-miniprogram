@@ -2,6 +2,17 @@ const { getConfig } = require('../config/public');
 const session = require('./session');
 const messages = { 400: '请求参数有误', 401: '登录已失效，请重新登录', 403: '没有访问权限', 404: '内容不存在或已下架', 409: '操作冲突，请刷新后重试', 412: '内容已更新，请刷新后重试', 413: '上传内容超出大小限制', 415: '文件格式不支持', 429: '操作过于频繁，请稍后重试', 503: '服务暂不可用，请稍后重试' };
 function failure(code, message, extra) { return Object.assign(new Error(message), { code, ...extra }); }
+// 接口兜底与内容不存在共用 NOT_FOUND；仅确认后端业务契约才能判为内容不可用。
+function httpFailure(status, body, headerId) {
+  const error = body && !Array.isArray(body) && body.error;
+  const apiError = !!(error && typeof body.requestId === 'string' && typeof error.code === 'string' && typeof error.message === 'string');
+  const code = apiError && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : 'HTTP_' + status;
+  const rawRequestId = apiError ? body.requestId : headerId;
+  const requestId = typeof rawRequestId === 'string' && /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$/.test(rawRequestId) ? rawRequestId : '';
+  const contentUnavailable = status === 404 && apiError && code === 'NOT_FOUND' && error.message === '内容不存在或不可用';
+  const message = status === 404 ? contentUnavailable ? messages[404] : '服务接口异常，请稍后重试' : apiError ? error.message : messages[status] || '请求未成功，请稍后重试';
+  return failure(code, message, { status, requestId, kind: 'http', responseKind: apiError ? 'api' : 'unexpected', contentUnavailable });
+}
 function queryString(query) {
   return Object.keys(query || {}).map(key => {
     const value = query[key];
@@ -40,8 +51,7 @@ function execute(path, options = {}) {
               return resolve({ data: body.data, requestId, status, etag: headerValue('etag') });
             }
             if (status === 401 && saved) session.clear(saved.token);
-            const error = body && body.error;
-            reject(failure(error && typeof error.code === 'string' ? error.code : 'HTTP_' + status, error && typeof error.message === 'string' ? error.message : messages[status] || '请求未成功，请稍后重试', { status, requestId, kind: 'http' }));
+            reject(httpFailure(status, body, headerId));
           } catch (e) { reject(e); }
         },
         fail(error) {

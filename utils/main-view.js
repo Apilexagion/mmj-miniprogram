@@ -1,5 +1,7 @@
 const favorites = require('../services/favorites');
+const contentRefresh = require('./content-refresh');
 let instanceSequence = 0;
+const PUBLIC_CONTENT_TTL_MS = 5 * 60 * 1000;
 // 显式将页面生命周期映射为组件首次初始化、激活、隐藏及宿主前后台。
 // 保活不等于一直运行：隐藏时使旧请求失效；恢复时只加载未完成内容/本人状态。
 function createMainView(key, definition) {
@@ -14,7 +16,7 @@ function createMainView(key, definition) {
     data: { ...data, refreshing: false, retainedScrollTop: 0 },
     lifetimes: {
       attached() {
-        this.viewInstanceId = ++instanceSequence; this.viewReady = true; this.viewLoaded = false; this.viewActive = false; this.favoriteDirty = true;
+        this.viewInstanceId = ++instanceSequence; this.viewReady = true; this.viewLoaded = false; this.viewActive = false; this.favoriteDirty = true; this.contentRevision = contentRefresh.version(key);
         if (onLoad) onLoad.call(this, this.data.entryOptions || {});
         if(this.onEntryOptions)this.onEntryOptions(this.data.entryOptions||{});
         this.unsubscribeViewFavorites = favorites.subscribe(() => { this.favoriteDirty = true; if (this.viewActive) this.syncPrivateState(); });
@@ -31,7 +33,8 @@ function createMainView(key, definition) {
         this.viewActive = active;
         if (!active) { if (onHide) onHide.call(this); this.setData({ refreshing: false }); return; }
         this.visible = true;
-        if (!this.viewLoaded || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || key === 'profile') this.loadView(onShow);
+        const expired = ['materials','plans'].includes(key) && Date.now() - (this.contentLoadedAt || 0) >= PUBLIC_CONTENT_TTL_MS;
+        if (!this.viewLoaded || this.data.error || expired || this.contentRevision !== contentRefresh.version(key) || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || key === 'profile') this.loadView(onShow);
         else {
           if (Object.prototype.hasOwnProperty.call(data, 'authBusy')) this.setData({ authBusy: !!this.authWorking });
           if (this.refreshIdentity) this.refreshIdentity();
@@ -42,10 +45,24 @@ function createMainView(key, definition) {
         }
       },
       loadView(handler) {
+        const revision = contentRefresh.version(key);
         const generation = (this.viewGeneration || 0) + 1; this.viewGeneration = generation;
-        const finish = () => { if (this.viewReady && this.viewActive && generation === this.viewGeneration) { this.viewLoaded = !this.data.error; this.setData({ refreshing: false }); this.triggerEvent('viewready', { key, cached: false, error: !!this.data.error, instance: this.viewInstanceId }); } };
-        try { Promise.resolve(handler && handler.call(this)).then(finish, () => { if (this.viewActive) this.setData({ refreshing: false, error: '内容暂未加载，请重试' }); }); }
-        catch (_) { if (this.viewActive) this.setData({ refreshing: false, error: '内容暂未加载，请重试' }); }
+        let sequence;
+        const current = () => this.viewReady && this.viewActive && generation === this.viewGeneration && (sequence === undefined || sequence === this.sequence);
+        const finish = () => {
+          if (!current()) return;
+          this.viewLoaded = !this.data.error && !this.data.loading && !this.data.categoryLoading && !this.data.catalogBusy;
+          if(this.viewLoaded){this.contentRevision = revision;this.contentLoadedAt = Date.now();}
+          this.setData({ refreshing: false });
+          this.triggerEvent('viewready', { key, cached: false, error: !!this.data.error, instance: this.viewInstanceId });
+        };
+        const failed = () => { if(current()){this.viewLoaded=false;this.setData({ refreshing: false, error: '内容暂未加载，请重试' });} };
+        try {
+          const pending = handler && handler.call(this);
+          // reload 在同步入口递增业务序列；后续搜索/筛选不能被旧包装回执记成成功。
+          sequence = this.sequence;
+          Promise.resolve(pending).then(finish, failed);
+        } catch (_) { sequence=this.sequence;failed(); }
       },
       syncPrivateState() { this.favoriteDirty = false; if (this.syncCardFavorites) return this.syncCardFavorites(); if (key === 'profile' && this.refresh) return this.refresh(); },
       applyCategoryLink(id) {

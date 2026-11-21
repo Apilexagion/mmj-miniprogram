@@ -4,12 +4,13 @@ const media = require('../../utils/content-media');
 const favorites = require('../../services/favorites');
 const session = require('../../utils/session');
 const historyStore = require('../../utils/browse-history');
+const { detailError } = require('../../utils/detail-error');
 const { request, createRequestScope, cancelRequestScope } = require('../../utils/request');
 const identity = () => session.getSession()?.token || '';
 const imageWindow = (index,count) => count ? [...new Set([index,(index+1)%count,(index+count-1)%count])] : [];
 const removeTemporary = file => { if (file) { try { wx.getFileSystemManager().unlink({filePath:file,fail(){}}); } catch (_) {} } };
 const blank = {
-  loading:false, error:'', type:'', targetId:'', title:'正在加载详情', description:'',
+  loading:false, error:'', unavailable:false, errorDiagnostic:'', type:'', targetId:'', title:'正在加载详情', description:'',
   labels:[], attributes:[], gallery:[], related:[], relatedError:'', mediaIndex:0, scrollTop:0,
   favoriteKnown:null, favoriteBusy:false, favoriteError:'', loggedIn:false, hasBack:false, imageViewer:null
 };
@@ -81,7 +82,7 @@ Component({
       const current = () => this.opened && seq === this.sequence && this.data.hostVisible;
       this.stopVideos();
       this.favoriteSequence++;
-      this.setData({loading:true,error:'',relatedError:'',mediaIndex:0,imageViewer:null,favoriteBusy:false});
+      this.setData({loading:true,error:'',unavailable:false,errorDiagnostic:'',relatedError:'',mediaIndex:0,imageViewer:null,favoriteBusy:false});
       try {
         const detail = type === 'plans' ? await designs.detail('plans', id, scope) : await materials.detail(id, scope);
         if (!current()) return;
@@ -103,7 +104,7 @@ Component({
         if (type === 'materials') this.loadMaterialExtras(detail, scope, current);
       } catch (e) {
         if (!current() || e.code === 'CANCELLED') return;
-        this.setData({loading:false,error:e.status===404?'内容不存在或已下架':e.message||'详情暂未加载，请重试',gallery:[],related:[]});
+        this.setData({loading:false,...detailError(e,type,id),gallery:[],related:[]});
         this.measure();
       }
     },
@@ -175,6 +176,10 @@ Component({
     },
     onClose() { this.dismiss(); this.triggerEvent('close'); },
     onRetry() { return this.load(); },
+    onRefreshDirectory() {
+      if (!this.opened || !this.data.hostVisible || !this.data.unavailable) return;
+      this.triggerEvent('refreshdirectory', {type:this.data.type,id:this.data.targetId});
+    },
     selectMedia(i) {
       if (!Number.isInteger(i) || !this.data.gallery[i] || i === this.data.mediaIndex) return;
       this.stopVideos();

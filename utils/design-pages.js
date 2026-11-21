@@ -1,6 +1,8 @@
 const designs = require('../services/designs');
 const media = require('./content-media');
 const favorite = require('./favorite-actions');
+const { detailError } = require('./detail-error');
+const contentRefresh = require('./content-refresh');
 const all = name => ({ id: '', name });
 // 仅方案和案例两组原生页面复用加载与筛选逻辑，不动态生成路由或页面布局。
 function listPage(type) {
@@ -55,20 +57,21 @@ function listPage(type) {
 function detailPage(type) {
   if (!['plans', 'cases'].includes(type)) throw new Error('内容类型无效');
   return {
-    data: { ...favorite.initial, loading: true, error: '', unavailable: false, content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] },
+    data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] },
     ...media.methods, ...favorite.methods,
     onLoad(options) { this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, error: '内容编号无效' }); } },
     onShow() { this.visible = true; if (this.contentId) return this.reload(); },
     onHide() { this.visible = false; this.sequence++; this.hideFavorite(); this.stopVideos(); }, onUnload() { this.visible = false; this.sequence++; this.destroyFavorite(); this.stopVideos(); },
     async reload() {
-      const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
+      const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
       try {
         const content = await designs.detail(type, this.contentId); if (!this.visible || seq !== this.sequence) return;
         this.setData({ content: { id: content.id, title: content.title, description: content.description }, images: content.images, videos: content.videos, materials: type === 'plans' ? content.materials : [], labels: content.tags.filter(row => row.kind === 'label'), scenes: content.tags.filter(row => row.kind === 'scene'), styles: content.tags.filter(row => row.kind === 'style') });
         this.loadFavorite();
-      } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.status === 404 ? '内容不存在或已下架' : e.message || '内容加载失败', unavailable: e.status === 404 }); }
+      } catch (e) { if (this.visible && seq === this.sequence) this.setData(detailError(e,type,this.contentId)); }
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
     },
+    onReturnDirectory() { if (this.visible && this.data.unavailable) contentRefresh.returnToDirectory(type); },
     onRetry() { if (this.contentId) return this.reload(); }, onPullDownRefresh() { if (this.contentId) return this.reload(); wx.stopPullDownRefresh(); },
     onOpenMaterial(event) { const id = event.currentTarget.dataset.id; if (type !== 'plans' || !this.data.materials.some(row => row.materialId === id)) return; try { designs.checkId(id); wx.navigateTo({ url: '/pages/materials/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
     onMaterialCoverError(event) { if (!this.visible) return; const index = this.data.materials.findIndex(row => row.materialId === event.currentTarget.dataset.id); if (index >= 0) this.setData({ ['materials[' + index + '].coverFailed']: true }); }

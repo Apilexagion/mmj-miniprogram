@@ -1,6 +1,7 @@
 const { keys, normalize } = require('../../utils/main-link');
 const session = require('../../utils/session');
 const auth = require('../../utils/auth');
+const contentRefresh = require('../../utils/content-refresh');
 Page({
   data: { current: 0, selected: 'home', visited: [false,false,false,false], contentHeight: 600, hostVisible: false, materialOptions: {},profileOptions:{},profileGuide:false, detailOpen: false, transitioning: false },
   onLoad(options = {}) {
@@ -72,6 +73,13 @@ Page({
   onDrawerLeave() { const drawer=this.selectComponent('#detail-drawer'); if (drawer) drawer.dismiss(); if(this.data.detailOpen)this.setData({detailOpen:false}); this.updateBar(); },
   onDrawerAfterLeave() { const drawer=this.selectComponent('#detail-drawer'); if(drawer&&!this.data.detailOpen)drawer.reset(); },
   onDrawerLogin() { this.closeDetail(); this.selectSection('profile'); },
+  onRefreshDirectory(event) {
+    const {type,id} = event.detail || {}, drawer = this.selectComponent('#detail-drawer'), target = drawer && drawer.publicTarget();
+    if (!this.data.detailOpen || !drawer?.data.unavailable || !target || target.type !== type || target.id !== id || !['materials','plans'].includes(type)) return;
+    contentRefresh.mark(type);
+    this.closeDetail();
+    this.selectSection(type);
+  },
   onShareAppMessage() { const drawer=this.selectComponent('#detail-drawer'), target=this.data.detailOpen && drawer && drawer.publicTarget(); return { title: target && target.title || '美美佳电竞空间', path: '/pages/main/index?section='+this.data.selected+(target ? '&detailType='+target.type+'&detailId='+target.id : '') }; },
   getMainMetrics() { return { route:this.route, pageCount:getCurrentPages().length, instances:{...this.viewInstances}, timings:this.navigationTimings.map(r=>({...r,times:{...r.times}})) }; }
 });

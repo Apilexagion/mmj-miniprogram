@@ -35,3 +35,5 @@
 .drawer-header button,.drawer-actions button,.detail-controls>button,.related-card{transition:transform 150ms ease-out,opacity 150ms ease-out,background-color 180ms ease-out;}
 .drawer-header button:active,.detail-controls>button:active{transform:scale(.9);opacity:.75;}
 .drawer-actions button:active,.related-card:active{transform:scale(.985);opacity:.85;}
+
+.detail-diagnostic{display:block;margin:20rpx 0;color:#777;font-size:22rpx;line-height:1.7;white-space:pre-wrap;word-break:break-all;}

@@ -1,9 +1,11 @@
 const materials = require('../../services/materials');
 const media = require('../../utils/content-media');
 const favorite = require('../../utils/favorite-actions');
+const { detailError } = require('../../utils/detail-error');
+const contentRefresh = require('../../utils/content-refresh');
 const {createRequestScope,cancelRequestScope} = require('../../utils/request');
 Page({
-  data: { ...favorite.initial, loading: true, error: '', unavailable: false, material: null, images: [], videos: [], attributes: [], labelWarning: '', videoCount: 0, mediaIndex:0, imageViewer:null, safeBottom:0 },
+  data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', material: null, images: [], videos: [], attributes: [], labelWarning: '', videoCount: 0, mediaIndex:0, imageViewer:null, safeBottom:0 },
   ...media.methods, ...favorite.methods,
   onLoad(options) { this.sequence = 0; this.initFavorite('materials'); const w=wx.getWindowInfo(); this.setData({safeBottom:w.safeArea?Math.max(0,w.screenHeight-w.safeArea.bottom):0}); try { this.materialId = materials.checkId(options.id); } catch (_) { this.materialId = ''; this.setData({ loading: false, error: '材料编号无效' }); } },
   onShow() { this.visible = true; if (this.materialId) return this.reload(); },
@@ -12,7 +14,7 @@ Page({
   async reload() {
     this.cancelDetailRequests();
     const scope=this.requestScope=createRequestScope();
-    const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, material: null, images: [], videos: [], attributes: [], labelWarning: '', videoCount: 0, mediaIndex:0, imageViewer:null });
+    const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, errorDiagnostic: '', material: null, images: [], videos: [], attributes: [], labelWarning: '', videoCount: 0, mediaIndex:0, imageViewer:null });
     const current=()=>this.visible&&seq===this.sequence&&!scope.cancelled;
     try {
       const directory=materials.catalog('',scope).catch(()=>null);
@@ -29,7 +31,7 @@ Page({
       this.loadFavorite();
     } catch (e) {
       if (current()) {
-        this.setData({loading:false,error:e.status===404?'材料不存在或已下架':e.message||'材料加载失败',unavailable:e.status===404});
+        this.setData({loading:false,...detailError(e,'materials',this.materialId)});
         this.cancelDetailRequests();
       }
     }
@@ -80,5 +82,6 @@ Page({
     const i = this.data.images.findIndex(file => file.id === event.currentTarget.dataset.id);
     if (i >= 0) this.setData({['images['+i+'].failed']:false,['images['+i+'].usingOriginal']:false});
   },
+  onReturnDirectory() { if (this.visible && this.data.unavailable) contentRefresh.returnToDirectory('materials'); },
   onRetry() { if (this.materialId) return this.reload(); }
 });

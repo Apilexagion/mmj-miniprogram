@@ -7,6 +7,6 @@
   </swiper>
   <main-nav id="main-navigation" active="{{selected}}" bindselect="onSection"/>
   <page-container show="{{detailOpen}}" position="bottom" duration="260" round="{{true}}" overlay="{{true}}" overlay-style="background:rgba(20,18,16,.58)" custom-style="background:transparent" bindclickoverlay="closeDetail" bindbeforeleave="onDrawerLeave" bindafterleave="onDrawerAfterLeave">
-    <detail-drawer id="detail-drawer" host-visible="{{hostVisible}}" bindclose="closeDetail" bindlogin="onDrawerLogin"/>
+    <detail-drawer id="detail-drawer" host-visible="{{hostVisible}}" bindclose="closeDetail" bindlogin="onDrawerLogin" bindrefreshdirectory="onRefreshDirectory"/>
   </page-container>
 </view>
