@@ -1,26 +1,44 @@
-// 唯一公开地址配置；不得填入服务端秘密。
+// 用户授权真机开发版与体验版读取真实数据，统一使用现有微信合法 HTTPS 域名。
+const previewApiBase = 'https://esa-api-test.media.mmjai.cn/api/v1';
 const endpoints = Object.freeze({
-  development: 'http://127.0.0.1:13102/api/v1',
-  production: 'https://esa-api-test.media.mmjai.cn/api/v1'
+  development: previewApiBase,
+  trial: previewApiBase,
+  production: previewApiBase
 });
-// 6.5开发者工具和真机统一联调公网；仅显式改为true时使用保留的本地地址。
-const useLocalDevelopmentApi = false;
+const productionHosts = new Set(['esa-api-test.media.mmjai.cn', 'api-test.mmjai.cn', 'xcx.mmjai.cn']);
+const environmentNames = { development: '开发版', trial: '体验版', production: '正式版' };
+
+function getEnvironment() {
+  let version;
+  try { version = wx.getAccountInfoSync().miniProgram.envVersion; } catch (_) {}
+  if (version === 'develop') return 'development';
+  if (version === 'trial') return 'trial';
+  if (version === 'release') return 'production';
+  throw Object.assign(new Error('无法识别微信小程序运行环境'), { code: 'API_NOT_CONFIGURED' });
+}
 
 function getConfig() {
-  let platform = '', version = '';
+  const environment = getEnvironment();
+  let platform;
   try { platform = wx.getDeviceInfo().platform; } catch (_) {}
-  try { version = wx.getAccountInfoSync().miniProgram.envVersion; } catch (_) {}
-  // 未知运行环境安全失败；体验版和正式版绝不回退本地调试地址。
-  const development = platform === 'devtools' && version === 'develop';
-  const environment = development ? 'development' : 'production';
-  const apiBase = endpoints[development && useLocalDevelopmentApi ? 'development' : 'production'];
-  const fail = () => { const e = new Error('请先配置本环境可用的 HTTPS API 合法域名'); e.code = 'API_NOT_CONFIGURED'; throw e; };
-  if (typeof apiBase !== 'string') return fail();
+  const apiBase = endpoints[environment];
+  // 仅精确允许本项目的预览地址；开发和体验会话仍按各自环境隔离。
+  const productionPreview = environment !== 'production' && apiBase === previewApiBase;
+  const fail = () => { throw Object.assign(new Error(environmentNames[environment] + '暂未配置可用的 API 域名'), { code: 'API_NOT_CONFIGURED' }); };
   const m = /^(https?):\/\/([a-zA-Z0-9.-]+)(?::([0-9]{1,5}))?\/api\/v1$/.exec(apiBase);
-  if (!m || (m[3] && (Number(m[3]) < 1 || Number(m[3]) > 65535))) return fail();
-  if (m[1] !== 'https' && !(development && ['127.0.0.1', 'localhost'].includes(m[2]))) return fail();
-  if (!development && (m[1] !== 'https' || m[2] === 'localhost' || /^[0-9.]+$/.test(m[2]))) return fail();
-  return { apiBase, environment, timeout: 10000, secure: m[1] === 'https', origin: apiBase.slice(0, -7) };
+  const port = m?.[3] ? Number(m[3]) : 0;
+  if (!m || (m[3] && (port < 1 || port > 65535))) return fail();
+  const host = m[2].toLowerCase().replace(/\.$/, '');
+  const secure = m[1] === 'https';
+  const loopback = ['localhost', '127.0.0.1'].includes(host);
+  if (environment !== 'production' && productionHosts.has(host) && !productionPreview) return fail();
+  if (secure) {
+    if (!host.includes('.') || /^[0-9.]+$/.test(host)) return fail();
+  } else {
+    // 本机 13102 也接生产。仅开发者工具可用其他环回端口读取公开内容。
+    if (environment !== 'development' || platform !== 'devtools' || !loopback || !port || port === 13102) return fail();
+  }
+  return { apiBase, environment, timeout: 10000, secure, origin: apiBase.slice(0, -7), productionPreview, manualLogin: productionPreview };
 }
 
 function mediaUrl(media) {
@@ -32,4 +50,4 @@ function mediaUrl(media) {
   return getConfig().origin + media.url;
 }
 
-module.exports = { getConfig, mediaUrl };
+module.exports = { getConfig, getEnvironment, mediaUrl };

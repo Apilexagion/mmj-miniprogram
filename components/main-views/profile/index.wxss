@@ -69,6 +69,8 @@
 .about-arrow{color:#C4181F;font-size:35rpx;line-height:1}
 .main-page .about-contact{display:flex;align-items:center;justify-content:center;width:100%;min-height:88rpx;padding:18rpx 24rpx;border-radius:20rpx;background:#C4181F;color:#FFFFFF;font-size:27rpx;font-weight:600;text-align:center}
 .about-disclosure{display:block;margin:22rpx 8rpx 0;font-size:20rpx;line-height:1.8;color:#8F8983}
+.about-version{display:flex;align-items:center;justify-content:space-between;gap:20rpx;margin-top:25rpx;padding-top:22rpx;border-top:1rpx solid #EEE6DF;font-size:21rpx;line-height:1.6;color:#8F8983}
+.about-version-value{flex:none;color:#655F59;font-variant-numeric:tabular-nums}
 .history-row{gap:18rpx;padding:20rpx 0}
 .main-page .history-title{display:flex;align-items:center;gap:20rpx;min-width:0}
 .history-cover{display:block;flex:none;width:116rpx;height:96rpx;border-radius:16rpx;background:#F0ECE7}

@@ -1,6 +1,6 @@
 const { request } = require('../utils/request');
 const auth = require('../utils/auth');
-const { validId } = require('../utils/session');
+const { validId, getSession } = require('../utils/session');
 const { gallery } = require('../utils/content-media');
 const names = { materials: '装修材料', plans: '设计方案', cases: '装修案例' };
 const PAGE_SIZE = 20;
@@ -17,21 +17,30 @@ function item(row) {
   const images = gallery(c, row.type).images;
   return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', coverUrl: images[0]?.url || '' };
 }
-async function list(input = {}) {
+async function list(input = {}, scope) {
   if (Object.keys(input).some(key => !['type', 'page'].includes(key))) throw bad();
   const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
   if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1000000) throw bad();
   if (input.type) { target(input.type, '1'); query.type = input.type; }
-  const response = await request('/me/favorites', { query, auth: true }), data = response.data;
+  const response = await request('/me/favorites', { query, auth: true, scope }), data = response.data;
   if (!data || !Array.isArray(data.items) || data.items.length > PAGE_SIZE || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0) throw bad();
   return { items: data.items.map(item), page: data.page, pageSize: PAGE_SIZE, total: data.total, requestId: response.requestId };
 }
+async function status(type, id, scope) {
+  target(type, id);
+  const response = await request('/me/favorites/status', { query: { type, id }, auth: true, scope });
+  if (typeof response.data?.favorited !== 'boolean') throw bad();
+  return response.data.favorited;
+}
 async function set(type, id, desired) {
   if (typeof desired !== 'boolean') throw bad();
+  const saved = getSession()?.token;
   const response = await request(target(type, id), { method: desired ? 'PUT' : 'DELETE', auth: true });
   if (desired && (response.data?.type !== type || response.data.id !== id || response.data.favorited !== true)) throw bad();
   if (!desired && response.status !== 204) throw bad();
-  listeners.forEach(fn => { try { fn({ type, id }); } catch (_) {} });
+  if (saved && saved === getSession()?.token) {
+    listeners.forEach(fn => { try { fn({ type, id, favorited: desired }); } catch (_) {} });
+  }
   return response;
 }
 async function me() {
@@ -40,4 +49,4 @@ async function me() {
   const total = counts.materials + counts.plans + counts.cases; if (!Number.isSafeInteger(total)) throw bad();
   return { userId: user.id, accountCode:typeof user.accountCode==='string'&&/^\d{6}$/.test(user.accountCode)?user.accountCode:'', userLabel: typeof user.displayName === 'string' && user.displayName ? user.displayName : '微信用户', counts: { materials: counts.materials, plans: counts.plans, cases: counts.cases }, total, requestId: response.requestId };
 }
-module.exports = { list, set, me, PAGE_SIZE, target, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+module.exports = { list, status, set, me, PAGE_SIZE, target, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };

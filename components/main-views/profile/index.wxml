@@ -42,6 +42,7 @@
    <text class="about-description">便捷浏览装修材料与空间设计方案，发现适合自己的装修灵感。</text>
    <view class="about-links"><button class="about-link" data-section="materials" bindtap="onAboutSection"><text>选材</text><text class="about-arrow">›</text></button><button class="about-link" data-section="plans" bindtap="onAboutSection"><text>灵感</text><text class="about-arrow">›</text></button></view>
    <button class="about-contact" open-type="contact" binderror="onConsultError">联系我们</button>
+   <view class="about-version"><text>版本号</text><text class="about-version-value">{{appVersion}}</text></view>
   </view>
   <text class="about-disclosure">技术测试方案及示意图不代表实际装修作品，请以内容标识为准。</text>
  </block>

@@ -13,11 +13,11 @@ async function catalog(type) {
 }
 function content(row, type, detail = false) {
   if (!row || !validId(row.id) || row.type !== type || row.state !== 'normal' || typeof row.title !== 'string' || !Array.isArray(row.tags)) throw invalid();
-  // 旧服务器未明确区分公开/完整资料时安全收敛，不把历史全量媒体当成获准公开预览。
-  const recognized=type!=='plans'||['public','full'].includes(row.accessMode);
+  // 支持旧版目录与新版公开详情，未识别的响应不展示媒体。
+  const recognized=type!=='plans'||['public','full','public-full'].includes(row.accessMode);
   const value = { id: row.id, type, title: row.title, description: recognized&&typeof row.description === 'string' ? row.description : '', tags: row.tags.map(row => tag(row)), media:recognized?row.media:[], cover:recognized?row.cover:null, version: row.version };
   const display = gallery(value, type);
-  const result = { id: value.id, type, title: value.title, description: value.description, tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.url || '' };
+  const result = { id: value.id, type, title: value.title, description: value.description, tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.previewUrl || display.images[0]?.url || '' };
   if (detail && type === 'plans') {
     if (!Array.isArray(row.materials)) throw invalid();
     const seen = new Set();
@@ -27,7 +27,7 @@ function content(row, type, detail = false) {
       seen.add(link.materialId);
       // 不猜测或补查失效材料；只使用方案详情已经公开的完整材料DTO。
       const m = link.material; if (typeof m.title !== 'string') throw invalid(); const media = gallery(m, 'materials');
-      return { id: link.materialId, materialId: link.materialId, sortOrder: link.sortOrder, title: m.title, description: typeof m.description === 'string' ? m.description.slice(0, 120) : '', categoryName: m.category?.name || '', brandName: m.brand?.name || '', coverUrl: media.images[0]?.url || '', coverFailed: false };
+      return { id: link.materialId, materialId: link.materialId, sortOrder: link.sortOrder, title: m.title, description: typeof m.description === 'string' ? m.description.slice(0, 120) : '', categoryName: m.category?.name || '', brandName: m.brand?.name || '', coverUrl: media.images[0]?.previewUrl || media.images[0]?.url || '', coverFailed: false };
     });
   }
   return result;
@@ -44,7 +44,12 @@ async function list(type, input = {}) {
   if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
   return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
-async function detail(type, id, scope) { return content((await request('/contents/' + typeName(type) + '/' + checkId(id),{scope})).data, type, true); }
-async function full(id,scope){return content((await request('/contents/plans/'+checkId(id)+'/full',{auth:true,scope})).data,'plans',true);}
-async function access(id,scope){return (await request('/me/plans/'+checkId(id)+'/access',{auth:true,scope})).data;}
-module.exports = { catalog, list, detail, full, access, checkId, PAGE_SIZE };
+async function detail(type, id, scope) {
+  const path = '/contents/' + typeName(type) + '/' + checkId(id);
+  if (type === 'plans') {
+    try { return content((await request(path,{scope,query:{view:'complete'}})).data,type,true); }
+    catch (e) { if (e.status !== 400 || scope?.cancelled) throw e; }
+  }
+  return content((await request(path,{scope})).data,type,true);
+}
+module.exports = { catalog, list, detail, checkId, PAGE_SIZE };

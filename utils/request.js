@@ -18,9 +18,10 @@ function execute(path, options = {}) {
       if(options.scope?.cancelled)throw failure('CANCELLED','读取已取消');
       if (!['GET', 'POST', 'PATCH', 'PUT', 'DELETE'].includes(method) || !/^\/[a-zA-Z0-9_/-]*$/.test(path) || path.includes('..') || path.startsWith('//')) throw failure('INVALID_REQUEST', '请求地址或方法无效');
       if (/^\/admin(?:\/|$)/.test(path)) throw failure('INVALID_REQUEST', '客户请求层不能访问后台');
-      const auth = options.auth === true, saved = auth ? session.getSession() : null;
+      const auth = options.auth === true;
+      if (!config.secure && (auth || method !== 'GET')) throw failure('HTTPS_REQUIRED', '本地预览仅支持读取公开内容，登录和写入需要 HTTPS');
+      const saved = auth ? session.getSession() : null;
       if (auth && !saved) throw failure('UNAUTHORIZED', messages[401], { status: 401 });
-      if (auth && !config.secure) throw failure('HTTPS_REQUIRED', '客户登录和会话请求必须使用 HTTPS');
       const query = queryString(options.query), header = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
       if (saved) header.Authorization = 'Bearer ' + saved.token;
       if (options.ifMatch !== undefined) { if (typeof options.ifMatch !== 'string' || /[\r\n]/.test(options.ifMatch)) throw failure('INVALID_REQUEST', '版本参数无效'); header['If-Match'] = options.ifMatch; }
@@ -48,7 +49,8 @@ function execute(path, options = {}) {
           const reason = error.errMsg || '';
           const code = /timeout/i.test(reason) ? 'TIMEOUT' : /url not in domain list|不在.*合法域名/i.test(reason) ? 'DOMAIN_NOT_ALLOWED' : /ssl|certificate|cert authority/i.test(reason) ? 'TLS_ERROR' : 'NETWORK_ERROR';
           const message = { TIMEOUT: '请求超时，请检查网络后重试', DOMAIN_NOT_ALLOWED: '当前 API 未通过微信合法域名校验，请配置可用的 HTTPS 合法域名', TLS_ERROR: 'API 安全连接失败，请检查 HTTPS 证书', NETWORK_ERROR: '网络连接失败，请检查网络' }[code];
-          reject(failure(code, message, { kind: 'network', requestId: '' }));
+          const hint = !config.secure && code === 'NETWORK_ERROR' ? '无法连接本地预览接口，请启动微信开发调试服务后重试' : message;
+          reject(failure(code, hint, { kind: 'network', requestId: '' }));
         },complete(){options.scope?.tasks.delete(task);}
       });
       options.scope?.tasks.add(task);
@@ -59,5 +61,12 @@ function request(path, options = {}) {
   if(options.auth && !options.skipSessionInit) return require('./auth').ensure().then(()=>execute(path,options));
   return execute(path,options);
 }
-module.exports = { request };
+function createRequestScope() { return { cancelled: false, tasks: new Set() }; }
+function cancelRequestScope(scope) {
+  if (!scope) return;
+  scope.cancelled = true;
+  for (const task of scope.tasks) task.abort();
+  scope.tasks.clear();
+}
+module.exports = { request, createRequestScope, cancelRequestScope };
 

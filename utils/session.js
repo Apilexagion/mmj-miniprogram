@@ -1,5 +1,8 @@
-const { getConfig } = require('../config/public');
-const KEY = 'mmj_customer_session_v1';
+const { getConfig, getEnvironment } = require('../config/public');
+function storageKey() {
+  const environment = getEnvironment();
+  return 'mmj_customer_session_v1' + (environment === 'production' ? '' : '_' + environment);
+}
 let current, loaded = false, revision = 0;
 const listeners = new Set();
 const validId = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(value) && (value.length < 20 || value <= '18446744073709551615');
@@ -17,13 +20,13 @@ function notify() { listeners.forEach(fn => { try { fn(); } catch (_) {} }); }
 function clear(expectedToken) {
   if (expectedToken !== undefined && (!current || current.token !== expectedToken)) return false;
   current = null; loaded = true; revision++;
-  try { wx.removeStorageSync(KEY); } catch (_) {} // 内存立即失效；下次启动仍会按期限和/me校验。
+  try { wx.removeStorageSync(storageKey()); } catch (_) {} // 内存立即失效；下次启动仍会按期限和/me校验。
   notify(); return true;
 }
 function getSession() {
   if (!loaded) {
     loaded = true;
-    try { const saved = wx.getStorageSync(KEY); current = valid(saved) ? { ...saved, user: publicUser(saved.user), verified: false } : null; } catch (_) { current = null; }
+    try { const saved = wx.getStorageSync(storageKey()); current = valid(saved) ? { ...saved, user: publicUser(saved.user), verified: false } : null; } catch (_) { current = null; }
     if (!current) clear();
   }
   if (current && !valid(current)) clear();
@@ -32,7 +35,7 @@ function getSession() {
 function save(data) {
   const value = { token: data.token, expiresAt: data.expiresAt, user: publicUser(data.user), apiBase: getConfig().apiBase };
   if (!valid(value)) throw new Error('客户会话响应无效');
-  try { wx.setStorageSync(KEY, value); } catch (_) { const e = new Error('无法安全保存登录状态，请重试'); e.code = 'SESSION_STORAGE_FAILED'; throw e; }
+  try { wx.setStorageSync(storageKey(), value); } catch (_) { const e = new Error('无法安全保存登录状态，请重试'); e.code = 'SESSION_STORAGE_FAILED'; throw e; }
   current = { ...value, verified: true }; loaded = true; revision++; notify();
   return getSession();
 }

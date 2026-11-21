@@ -2,8 +2,18 @@
   <view wx:if="{{loading}}" class="status">正在加载材料详情…</view>
   <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><button wx:if="{{!unavailable}}" bindtap="onRetry">重试</button></view>
   <block wx:elif="{{material}}">
-    <swiper wx:if="{{images.length}}" class="gallery" indicator-dots="{{true}}"><swiper-item wx:for="{{images}}" wx:key="id"><image wx:if="{{!item.failed}}" src="{{item.url}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/><view wx:else class="placeholder">图片暂不可用</view></swiper-item></swiper>
+    <swiper wx:if="{{images.length}}" class="gallery" current="{{mediaIndex}}" circular="{{images.length > 1}}" indicator-dots="{{false}}" bindchange="onMediaChange">
+      <swiper-item wx:for="{{images}}" wx:key="id">
+        <image wx:if="{{!item.failed && (index === mediaIndex || index === (mediaIndex + 1) % images.length || index === (mediaIndex + images.length - 1) % images.length)}}" src="{{item.usingOriginal ? item.url : (item.previewUrl || item.url)}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/>
+        <view wx:elif="{{item.failed}}" class="placeholder" data-id="{{item.id}}" bindtap="onRetryImage">图片加载失败，点击重试</view>
+      </swiper-item>
+    </swiper>
     <view wx:else class="placeholder empty-image">暂无图片</view>
+    <view wx:if="{{images.length}}" class="material-gallery-controls">
+      <button wx:if="{{images.length > 1}}" data-step="-1" bindtap="onMediaStep" aria-label="上一张">❮</button>
+      <text>{{mediaIndex + 1}} / {{images.length}}</text>
+      <button wx:if="{{images.length > 1}}" data-step="1" bindtap="onMediaStep" aria-label="下一张">❯</button>
+    </view>
     <view class="panel"><view class="title">{{material.title}}</view><text class="meta">{{material.categoryName}}<block wx:if="{{material.brandName}}"> · {{material.brandName}}</block></text>
       <text wx:if="{{labelWarning}}" class="notice">{{labelWarning}}</text><view wx:for="{{attributes}}" wx:key="key" class="attribute">{{item.label}}：{{item.value}}</view>
       <view wx:if="{{material.tags.length}}" class="tags"><text wx:for="{{material.tags}}" wx:key="id" class="tag">{{item.name}}</text></view>
@@ -17,4 +27,5 @@
       </view>
     </view>
   </block>
+  <image-viewer wx:if="{{imageViewer}}" id="image-viewer" photos="{{imageViewer.photos}}" current="{{imageViewer.current}}" standalone="{{true}}" safe-bottom="{{safeBottom}}" bindclose="closeImageViewer"/>
 </view>

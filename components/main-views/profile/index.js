@@ -9,12 +9,21 @@ const auth = require('../../../utils/auth');
 const session = require('../../../utils/session');
 const favorites = require('../../../services/favorites');
 const { updateMainLayout } = require('../../../utils/main-layout');
+const LOCAL_APP_VERSION = '1.7.0';
+function getAppVersion() {
+  try {
+    const { version, envVersion } = wx.getAccountInfoSync().miniProgram;
+    if (typeof version === 'string' && version.trim()) return 'v' + version.trim().replace(/^v/i, '');
+    if (envVersion === 'develop') return 'v' + LOCAL_APP_VERSION;
+  } catch (_) {}
+  return '暂不可用';
+}
 const guest = { loggedIn: false, verified: false, checking: false, userLabel: '', userId: '', accountCode:'', counts: null, total: null, error: '', requestId: '',region:[],gender:'undisclosed',maskedPhone:'',phoneProvided:false,contactPhoneValid:false,contactCompleted:false,profileCompleted:false,draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false };
 const token = () => session.getSession()?.token || '';
 const definition = {
-  data: { ...guest, mainTop: 88, safeBottom: 0, authBusy: false, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
+  data: { ...guest, mainTop: 88, safeBottom: 0, appVersion: '', authBusy: false, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
   onLoad() {
-    updateMainLayout(this); this.avatarSequence = 0; this.setData({ avatarSupported: !!(wx.canIUse && wx.canIUse('button.open-type.chooseAvatar')) });
+    updateMainLayout(this); this.avatarSequence = 0; this.setData({ appVersion: getAppVersion(), avatarSupported: !!(wx.canIUse && wx.canIUse('button.open-type.chooseAvatar')) });
     this.sequence = 0; this.authWorking = false; this.identityToken = token();
     this.unsubscribe = session.subscribe(() => { const next = token(); if (next === this.identityToken) return; this.identityToken = next; this.sequence++; this.avatarSequence++; this.resumeEditor=false; this.editorIdentity=''; this.setData({ ...guest, loggedIn: !!next, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false, avatarUrl:'',profileNickname:'', menuPanel:'', historyItems:[], profileLoaded:false }); if (this.visible && next && !this.authWorking) this.refresh(); });
   },

@@ -26,9 +26,9 @@ function readCatalog(data) {
   });
   return { categories, brands, filters, tags: data.tags.map(row => ({ id: checkId(row.id), name: text(row.name) })) };
 }
-async function catalog(categoryId = '') {
+async function catalog(categoryId = '', scope) {
   const query = { scope: 'materials' }; if (categoryId) query.categoryId = checkId(categoryId);
-  return readCatalog((await request('/catalog', { query })).data);
+  return readCatalog((await request('/catalog', { query, scope })).data);
 }
 function material(row) {
   if (!row || !validId(row.id) || row.type !== 'materials' || row.state !== 'normal' || typeof row.title !== 'string' || !validId(row.categoryId) || !Array.isArray(row.media) || !Array.isArray(row.tags)) throw bad();
@@ -36,7 +36,8 @@ function material(row) {
     if (!file || !validId(file.id) || !['image', 'video'].includes(file.kind)) throw bad();
     const expected = '/api/v1/media/' + file.id + '/content?ownerType=material&ownerId=' + row.id;
     if (file.url !== expected) throw bad();
-    return { id: file.id, kind: file.kind, mimeType: text(file.mimeType), sizeBytes: file.sizeBytes, sortOrder: file.sortOrder, videoCodec: text(file.videoCodec), audioCodec: text(file.audioCodec), url: file.url, imageUrl: file.kind === 'image' ? mediaUrl(file) : '' };
+    if (file.previewUrl !== undefined && (file.kind !== 'image' || file.previewUrl !== expected + '&size=screen')) throw bad();
+    return { id: file.id, kind: file.kind, mimeType: text(file.mimeType), sizeBytes: file.sizeBytes, sortOrder: file.sortOrder, videoCodec: text(file.videoCodec), audioCodec: text(file.audioCodec), url: file.url, previewUrl: file.previewUrl, imageUrl: file.kind === 'image' ? mediaUrl(file) + (file.previewUrl ? '&size=screen' : '') : '' };
   });
   const cover = row.cover ? safeMedia.find(file => file.id === row.cover.id && file.kind === 'image') || null : null;
   return { id: row.id, title: row.title, description: text(row.description), categoryId: row.categoryId, brandId: row.brandId,
@@ -63,5 +64,5 @@ async function list(query = {}) {
   if (!data || !Array.isArray(data.items) || data.page !== params.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw bad();
   return { items: data.items.map(material), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
-async function detail(id) { return material((await request('/contents/materials/' + checkId(id))).data); }
+async function detail(id, scope) { return material((await request('/contents/materials/' + checkId(id), { scope })).data); }
 module.exports = { catalog, list, detail, card, attributes, findCategory, checkId, PAGE_SIZE };

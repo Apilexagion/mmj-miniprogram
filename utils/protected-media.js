@@ -40,6 +40,11 @@ function create(stillCurrent,onDenied,onEvict=()=>{}){
   for(const job of active)if(!job.pin&&!job.cancelled&&!keep.has(job.url))cancel(job);
  }
  function touch(url){if(!current()||!files.has(url))return;const row=files.get(url);files.delete(url);files.set(url,row);}
- return {get,dispose,retain,touch,has:url=>current()&&files.has(url)};
+ function discard(url,path){
+  const row=files.get(url);
+  if(!current()||!row||row.path!==path)return;
+  files.delete(url);total-=row.bytes;onEvict(row.path);remove(row.path);
+ }
+ return {get,dispose,retain,touch,discard,has:url=>current()&&files.has(url)};
 }
 module.exports={create,remove};

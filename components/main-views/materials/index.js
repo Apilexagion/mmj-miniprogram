@@ -42,7 +42,7 @@ const definition = {
       filterHint: !exactChild ? '选择具体二级分类后，可使用对应行业属性筛选' : filter?.valuesTruncated ? '当前显示前100个属性候选值' : '' });
   },
   async reload() {
-    this.favoriteReadSequence++; this.setData({ favoriteMap: {}, favoriteBusyId: '', favoriteError: '' });
+    this.resetCardFavorites();
     const seq = ++this.sequence; this.pendingPage = null;
     this.setData({ loading: true, loadingMore: false, catalogBusy: true, items: [], page: 0, total: 0, hasMore: false, error: '', requestId: '' });
     try {

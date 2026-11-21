@@ -15,5 +15,7 @@
 .caption button { width: auto; display: inline-block; min-height: 0; padding: 9rpx 20rpx; margin: 14rpx 0 0; line-height: 1.5; font-size: 20rpx; border-radius: 99rpx; background: rgba(255,255,255,.15); color: #FFFFFF; }
 .caption button::after,.controls button::after { border: 0; }
 .controls { position: absolute; bottom: 16rpx; left: 26rpx; right: 26rpx; display: flex; align-items: center; justify-content: space-between; color: #FFFFFF; font-size: 20rpx; }
+.rank-count { flex: none; min-width: 96rpx; line-height: 44rpx; text-align: center; white-space: nowrap; }
 .controls button { width: 44rpx; height: 44rpx; min-height: 0; line-height: 44rpx; margin: 0; padding: 0; border-radius: 50%; background: rgba(255,255,255,.15); color: #FFFFFF; font-size: 22rpx; }
+.ranking-plans .controls button { background: transparent; }
 .rank-heading{display:flex;justify-content:space-between;align-items:center}.rank-heading .rank-note{font-size:18rpx;color:#8F8983;font-weight:400}.rank-placeholder{background:#8F8983;height:100%;display:flex;align-items:center;justify-content:center;color:#fff}.rank-slide{position:relative}.controls button{line-height:1.6}

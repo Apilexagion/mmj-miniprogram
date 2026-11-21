@@ -58,13 +58,14 @@ function detailPage(type) {
     data: { ...favorite.initial, loading: true, error: '', unavailable: false, content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] },
     ...media.methods, ...favorite.methods,
     onLoad(options) { this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, error: '内容编号无效' }); } },
-    onShow() { this.visible = true; this.showFavorite(); if (this.contentId) return this.reload(); },
+    onShow() { this.visible = true; if (this.contentId) return this.reload(); },
     onHide() { this.visible = false; this.sequence++; this.hideFavorite(); this.stopVideos(); }, onUnload() { this.visible = false; this.sequence++; this.destroyFavorite(); this.stopVideos(); },
     async reload() {
-      const seq = ++this.sequence; this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
+      const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
       try {
         const content = await designs.detail(type, this.contentId); if (!this.visible || seq !== this.sequence) return;
         this.setData({ content: { id: content.id, title: content.title, description: content.description }, images: content.images, videos: content.videos, materials: type === 'plans' ? content.materials : [], labels: content.tags.filter(row => row.kind === 'label'), scenes: content.tags.filter(row => row.kind === 'scene'), styles: content.tags.filter(row => row.kind === 'style') });
+        this.loadFavorite();
       } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.status === 404 ? '内容不存在或已下架' : e.message || '内容加载失败', unavailable: e.status === 404 }); }
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
     },

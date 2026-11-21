@@ -42,10 +42,17 @@ function ensure() {
       try {await validate();return session.getSession();}
       catch(e) {if(e.status!==401)throw e;}
     }
+    // 真实数据预览默认游客浏览；启动、收藏读取和失效会话均不得自动新建客户或会话。
+    if(getConfig().manualLogin)throw Object.assign(new Error('请先点击“微信登录”主动登录后继续'),{code:'LOGIN_REQUIRED',status:401});
     return login();
   })().finally(()=>{initializing=null;});
   return initializing;
 }
-function initialize() { signedOut=false; return ensure(); }
+function initialize() {
+  signedOut=false;
+  try { if(getConfig().manualLogin&&!session.getSession())return Promise.resolve(null); }
+  catch(e) { return Promise.reject(e); }
+  return ensure();
+}
 module.exports = { login, validate, logout, ensure, initialize, isSignedOut: () => signedOut };
 
