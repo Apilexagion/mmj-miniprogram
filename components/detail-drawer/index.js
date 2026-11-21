@@ -292,9 +292,30 @@ Component({
       const pictures = this.data.gallery.filter(row => row.kind === 'image');
       const current = pictures.indexOf(this.data.gallery[i]);
       this.stopVideos();
-      this.setData({imageViewer:{photos:pictures.map(media.viewerPhoto),current}});
+      this.viewerSequence=(this.viewerSequence||0)+1;
+      const viewerKey='drawer-'+this.viewerSequence;
+      this.viewerContext={key:viewerKey,sequence:this.sequence,type:this.data.type,targetId:this.data.targetId};
+      this.setData({imageViewer:{photos:pictures.map(media.viewerPhoto),current,viewerKey}});
     },
-    closeImageViewer() { if (this.data.imageViewer) this.setData({imageViewer:null},()=>this.prepareImages()); },
+    imageViewerSelection(event) {
+      const detail=event?.detail,viewer=this.data.imageViewer,context=this.viewerContext;
+      if(!this.opened||!this.data.hostVisible||!viewer||!context||!detail||detail.viewerKey!==context.key||viewer.viewerKey!==context.key||context.sequence!==this.sequence||context.type!==this.data.type||context.targetId!==this.data.targetId)return null;
+      const position=detail.position;
+      if(!Number.isInteger(position)||position<0||position>=viewer.photos.length||viewer.photos[position].id!==detail.id)return null;
+      const index=this.data.gallery.findIndex(row=>row.kind==='image'&&row.id===detail.id);
+      return index<0?null:index;
+    },
+    onImageViewerChange(event) {
+      const index=this.imageViewerSelection(event);
+      if(index!==null)this.setData({mediaIndex:index});
+    },
+    closeImageViewer(event) {
+      if(!this.data.imageViewer)return;
+      const index=event?this.imageViewerSelection(event):null;
+      if(event&&index===null)return;
+      this.viewerContext=null;
+      this.setData({imageViewer:null,...(index===null?{}:{mediaIndex:index})},()=>this.prepareImages());
+    },
     suspend() {
       this.sequence++;
       this.favoriteSequence++;

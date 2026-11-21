@@ -31,3 +31,7 @@
 
 .video-cover{position:relative;width:100%;height:100%;background:#191919;display:flex;align-items:center;justify-content:center;}.video-cover-image{position:absolute;top:0;left:0;display:block;width:100%;height:100%;}.video-play-control{position:relative;width:96rpx;height:96rpx;border-radius:50%;background:#0008;border:3rpx solid #ffffffdd;display:flex;align-items:center;justify-content:center;box-sizing:border-box;}.video-play-triangle{width:0;height:0;border-top:20rpx solid transparent;border-bottom:20rpx solid transparent;border-left:30rpx solid #fff;margin-left:8rpx;}
 .detail-controls>text{flex:none;margin:0 auto;white-space:nowrap}.detail-controls>button{flex:none;margin:0}.detail-dots{overflow-x:auto;justify-content:flex-start}.detail-dots .detail-dot{flex:none;margin:0}.detail-controls button::after{border:0}
+.detail-dots .detail-dot{transition:width 220ms ease-out,background-color 220ms ease-out;}
+.drawer-header button,.drawer-actions button,.detail-controls>button,.related-card{transition:transform 150ms ease-out,opacity 150ms ease-out,background-color 180ms ease-out;}
+.drawer-header button:active,.detail-controls>button:active{transform:scale(.9);opacity:.75;}
+.drawer-actions button:active,.related-card:active{transform:scale(.985);opacity:.85;}

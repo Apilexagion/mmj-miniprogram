@@ -2,7 +2,7 @@
   <view wx:if="{{loading}}" class="status">正在加载材料详情…</view>
   <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><button wx:if="{{!unavailable}}" bindtap="onRetry">重试</button></view>
   <block wx:elif="{{material}}">
-    <swiper wx:if="{{images.length}}" class="gallery" current="{{mediaIndex}}" circular="{{images.length > 1}}" indicator-dots="{{false}}" bindchange="onMediaChange">
+    <swiper wx:if="{{images.length}}" class="gallery" current="{{mediaIndex}}" circular="{{images.length > 1}}" duration="320" easing-function="easeOutCubic" indicator-dots="{{false}}" bindchange="onMediaChange">
       <swiper-item wx:for="{{images}}" wx:key="id">
         <image wx:if="{{!item.failed && (index === mediaIndex || index === (mediaIndex + 1) % images.length || index === (mediaIndex + images.length - 1) % images.length)}}" src="{{item.usingOriginal ? item.url : (item.previewUrl || item.url)}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/>
         <view wx:elif="{{item.failed}}" class="placeholder" data-id="{{item.id}}" bindtap="onRetryImage">图片加载失败，点击重试</view>
@@ -27,5 +27,5 @@
       </view>
     </view>
   </block>
-  <image-viewer wx:if="{{imageViewer}}" id="image-viewer" photos="{{imageViewer.photos}}" current="{{imageViewer.current}}" standalone="{{true}}" safe-bottom="{{safeBottom}}" bindclose="closeImageViewer"/>
+  <image-viewer wx:if="{{imageViewer}}" id="image-viewer" photos="{{imageViewer.photos}}" current="{{imageViewer.current}}" viewer-key="{{imageViewer.viewerKey}}" standalone="{{true}}" safe-bottom="{{safeBottom}}" bindchange="onImageViewerChange" bindclose="closeImageViewer"/>
 </view>

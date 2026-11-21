@@ -47,9 +47,27 @@ Page({
     const current = this.data.images.findIndex(file => file.id === event.currentTarget.dataset.id);
     if (current < 0) return;
     this.stopVideos();
-    this.setData({imageViewer:{photos:this.data.images.map(media.viewerPhoto),current}});
+    this.viewerSequence=(this.viewerSequence||0)+1;
+    const viewerKey='material-'+this.viewerSequence;
+    this.viewerContext={key:viewerKey,sequence:this.sequence,materialId:this.materialId};
+    this.setData({imageViewer:{photos:this.data.images.map(media.viewerPhoto),current,viewerKey}});
   },
-  closeImageViewer() { if(this.data.imageViewer)this.setData({imageViewer:null}); },
+  imageViewerSelection(event) {
+    const detail=event?.detail,viewer=this.data.imageViewer,context=this.viewerContext;
+    if(!this.visible||!viewer||!context||!detail||detail.viewerKey!==context.key||viewer.viewerKey!==context.key||context.sequence!==this.sequence||context.materialId!==this.materialId)return null;
+    const position=detail.position;
+    if(!Number.isInteger(position)||position<0||position>=viewer.photos.length||viewer.photos[position].id!==detail.id)return null;
+    const index=this.data.images.findIndex(row=>row.id===detail.id);
+    return index<0?null:index;
+  },
+  onImageViewerChange(event) { const index=this.imageViewerSelection(event);if(index!==null)this.setData({mediaIndex:index}); },
+  closeImageViewer(event) {
+    if(!this.data.imageViewer)return;
+    const index=event?this.imageViewerSelection(event):null;
+    if(event&&index===null)return;
+    this.viewerContext=null;
+    this.setData({imageViewer:null,...(index===null?{}:{mediaIndex:index})});
+  },
   onImageError(event) {
     if (!this.visible) return;
     const i = this.data.images.findIndex(file => file.id === event.currentTarget.dataset.id);

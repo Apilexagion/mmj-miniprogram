@@ -6,12 +6,18 @@ const TAP_MAX_MS = 240;
 const DOUBLE_TAP_MS = 320;
 const DOUBLE_TAP_DISTANCE = 28;
 const DOUBLE_TAP_SCALE = 2.5;
+const SLIDE_MS = 260;
+const RETURN_MS = 220;
+const ROTATE_MS = 300;
+const ZOOM_MS = 260;
+const CLOSE_MS = 180;
+const MOTION_GRACE_MS = 80;
 const wrap = (value, length) => (value + length) % length;
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const point = touch => ({x:touch.pageX??touch.clientX,y:touch.pageY??touch.clientY});
 const distance = (a,b) => Math.hypot(b.x-a.x,b.y-a.y);
 const midpoint = (a,b) => ({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
-const initialFrame = {x:0,y:0,scale:MIN_SCALE,angle:0,drag:0,dragSide:1};
+const initialFrame = {x:0,y:0,scale:MIN_SCALE,angle:0,renderAngle:0,drag:0,dragSide:1};
 const emptyDetail = {detailState:'',detailFile:'',detailProgress:null,detailBytes:0,detailTotal:0,detailBytesLabel:''};
 const direction = angle => ({vertical:angle%180!==0,axisSign:angle===180||angle===270?-1:1});
 const byteLabel = value => value>=1024*1024?(value/(1024*1024)).toFixed(1)+' MB':value>=1024?(value/1024).toFixed(1)+' KB':value+' 字节';
@@ -22,14 +28,19 @@ Component({
     photos:{type:Array,value:[]},
     current:{type:Number,value:0},
     standalone:{type:Boolean,value:false},
+    viewerKey:{type:String,value:''},
     safeBottom:{type:Number,value:0}
   },
-  data: {...initialFrame,...emptyDetail,...direction(0),detailGeneration:0,position:0,previous:-1,next:-1,stageWidth:0,stageHeight:0,topInset:0,states:[]},
+  data: {...initialFrame,...emptyDetail,...direction(0),closing:false,motion:'',motionMs:0,detailGeneration:0,position:0,previous:-1,next:-1,stageWidth:0,stageHeight:0,topInset:0,states:[]},
   lifetimes: {
     attached() {
       this.photoSizes = new Map();
       this.originalSequence = 0;
       this.original = null;
+      this.closingOriginal = null;
+      this.disposed = false;
+      this.closed = false;
+      this.motionSequence = 0;
       const w = wx.getWindowInfo(), capsule = wx.getMenuButtonBoundingClientRect?.();
       this.setData({topInset:Math.max(w.statusBarHeight||0,capsule?.bottom||0)+6});
       this.select(this.data.current);
@@ -42,35 +53,108 @@ Component({
         this.setData({stageWidth:rect.width,stageHeight:rect.height});
       }).exec();
     },
-    detached() { this.gesture=null; this.lastTap=null; this.cancelDetail(false); }
+    detached() { this.disposed=true; this.gesture=null; this.cancelTap(); this.cancelClose(); this.clearMotion(false,false); this.cancelDetail(false); }
   },
-  pageLifetimes: { hide() { this.gesture=null; this.lastTap=null; this.cancelDetail(); } },
+  pageLifetimes: { hide() { this.gesture=null; this.cancelTap(); this.cancelClose(true); this.clearMotion(true); this.cancelDetail(); } },
   methods: {
-    select(position) {
+    cancelClose(reset=false) {
+      if(this.closeTimer)clearTimeout(this.closeTimer);
+      this.closeTimer=null;
+      if(reset&&!this.disposed&&this.data.closing){this.closed=false;this.setData({closing:false});}
+    },
+    cancelTap() {
+      if (this.tapTimer) clearTimeout(this.tapTimer);
+      this.tapTimer=null;
+      this.lastTap=null;
+    },
+    startMotion(kind,patch,duration,commitPosition) {
+      if (this.activeMotion || this.disposed || this.closed) return false;
+      const id=this.motionSequence=(this.motionSequence||0)+1;
+      this.activeMotion={id,kind,duration,started:Date.now(),commitPosition};
+      this.setData({...patch,motion:kind,motionMs:duration});
+      this.motionTimer=setTimeout(()=>this.finishMotion(id),duration+MOTION_GRACE_MS);
+      return true;
+    },
+    finishMotion(id) {
+      const motion=this.activeMotion;
+      if (!motion || (id!==undefined&&id!==motion.id) || this.disposed) return;
+      this.activeMotion=null;
+      if (this.motionTimer) clearTimeout(this.motionTimer);
+      this.motionTimer=null;
+      if (Number.isInteger(motion.commitPosition)) this.select(motion.commitPosition,true);
+      else this.setData({motion:'',motionMs:0,renderAngle:this.data.angle});
+    },
+    clearMotion(settle=true,write=true) {
+      const motion=this.activeMotion;
+      this.activeMotion=null;
+      this.motionSequence=(this.motionSequence||0)+1;
+      if (this.motionTimer) clearTimeout(this.motionTimer);
+      this.motionTimer=null;
+      if (!write || this.disposed) return;
+      if (settle&&Number.isInteger(motion?.commitPosition)) this.select(motion.commitPosition,true);
+      else this.setData({motion:'',motionMs:0,renderAngle:this.data.angle,drag:0});
+    },
+    onMotionEnd(event) {
+      const motion=this.activeMotion, target=event.target?.dataset?.motionTarget;
+      if (!motion || (event.detail?.propertyName&&event.detail.propertyName!=='transform')) return;
+      if(Number(event.target?.dataset?.motionIndex)!==this.data.position)return;
+      if ((motion.kind==='slide'||motion.kind==='return') ? target!=='slide' : target!=='frame') return;
+      if (Date.now()-motion.started<motion.duration-40) return;
+      this.finishMotion(motion.id);
+    },
+    returnToRest() {
+      if (!this.activeMotion&&this.data.drag) this.startMotion('return',{drag:0},RETURN_MS);
+    },
+    positionDetail() {
+      const {position,photos,viewerKey}=this.data;
+      return {position,id:photos[position]?.id,viewerKey};
+    },
+    select(position,notify=false) {
       const {photos} = this.data, count = photos.length;
       if (!Number.isInteger(position) || !photos[position]) return;
       this.gesture = null;
-      this.lastTap = null;
+      this.cancelTap();
+      this.clearMotion(false,false);
       this.touchTapUntil=0;
       this.cancelDetail();
       const angle=this.data.angle;
-      this.setData({...initialFrame,angle,...direction(angle),position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1});
+      this.setData({...initialFrame,angle,renderAngle:angle,...direction(angle),motion:'',motionMs:0,position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1});
+      if(notify&&!this.disposed)this.triggerEvent('change',this.positionDetail());
     },
     step(delta) {
       const {photos,position} = this.data;
-      if (photos.length > 1 && (delta === -1 || delta === 1)) this.select(wrap(position+delta,photos.length));
+      if (this.activeMotion||photos.length<2||(delta!==-1&&delta!==1)) return;
+      this.gesture=null;
+      this.cancelTap();
+      this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
+      const span=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
+      this.startMotion('slide',{drag:-delta*span,dragSide:delta},SLIDE_MS,wrap(position+delta,photos.length));
     },
     onStep(event) { this.step(Number(event.currentTarget.dataset.step)); },
     onRotate(event) {
       const delta = Number(event.currentTarget.dataset.step);
-      if (delta !== 90 && delta !== -90) return;
+      if (this.activeMotion||(delta !== 90 && delta !== -90)) return;
       this.gesture = null;
-      this.lastTap = null;
-      this.touchTapUntil=0;
+      this.cancelTap();
+      this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
       const angle=(this.data.angle+delta+360)%360;
-      this.setData({...initialFrame,angle,...direction(angle)});
+      this.startMotion('rotate',{...initialFrame,angle,renderAngle:this.data.angle+delta,...direction(angle)},ROTATE_MS);
     },
-    onClose() { this.gesture=null; this.lastTap=null; this.cancelDetail(); this.triggerEvent('close'); },
+    onClose() {
+      if(this.closed||this.disposed)return;
+      this.gesture=null;
+      this.cancelTap();
+      this.clearMotion(true);
+      this.cancelDetail(false,true);
+      this.closed=true;
+      const detail=this.positionDetail();
+      this.setData({closing:true});
+      this.closeTimer=setTimeout(()=>{
+        this.closeTimer=null;
+        this.releaseClosingOriginal();
+        if(!this.disposed&&this.closed&&this.data.viewerKey===detail.viewerKey)this.triggerEvent('close',detail);
+      },CLOSE_MS);
+    },
     photoFromEvent(event) {
       const {index,id} = event.currentTarget.dataset;
       const i = Number(index), photo = this.data.photos[i];
@@ -87,8 +171,10 @@ Component({
       const i = this.photoFromEvent(event);
       if (i >= 0) this.setData({['states['+i+']']:'error'});
     },
-    onPhotoRetry() { this.lastTap=null; this.setData({['states['+this.data.position+']']:''}); },
+    onPhotoRetry() { this.cancelTap(); this.setData({['states['+this.data.position+']']:''}); },
     onDetail() {
+      this.cancelTap();
+      if(this.closed||this.disposed||this.activeMotion)return;
       const {detailState,photos,position} = this.data;
       const photo=photos[position];
       if (!photo?.detailSrc || ['loading','decoding','ready'].includes(detailState)) return;
@@ -138,7 +224,13 @@ Component({
       try { wx.getFileSystemManager().unlink({filePath,fail(){}}); } catch (_) {}
     },
     releaseOriginalFile(request) {
+      if(request&&this.closingOriginal===request)return;
       this.deleteOriginalFile(request?.filePath);
+    },
+    releaseClosingOriginal() {
+      const request=this.closingOriginal;
+      this.closingOriginal=null;
+      this.releaseOriginalFile(request);
     },
     failOriginal(request) {
       if (!this.originalCurrent(request)) return;
@@ -146,18 +238,20 @@ Component({
       this.releaseOriginalFile(request);
       this.setData({...emptyDetail,detailState:'error'});
     },
-    cancelDetail(reset=true) {
+    cancelDetail(reset=true,preserveDisplay=false) {
+      if(!preserveDisplay)this.releaseClosingOriginal();
       const request=this.original;
       this.original=null;
       this.originalSequence=(this.originalSequence||0)+1;
       if (request) {
+        if(preserveDisplay&&request.finished&&this.data.detailState==='ready')this.closingOriginal=request;
         if (!request.finished) { try { request.task?.abort(); } catch (_) {} }
         this.releaseOriginalFile(request);
       }
       if (reset) this.setData({...emptyDetail,detailGeneration:this.originalSequence});
     },
     onCancelDetail() { this.cancelDetail(); },
-    onDownloadTouch() { this.gesture=null; this.lastTap=null; this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; if(this.data.drag)this.setData({drag:0}); },
+    onDownloadTouch() { this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; this.returnToRest(); },
     detailFromEvent(event) {
       const request=this.original;
       return !!request&&this.originalCurrent(request)&&this.photoFromEvent(event)===this.data.position&&Number(event.currentTarget.dataset.generation)===request.generation&&event.currentTarget.dataset.file===request.filePath;
@@ -182,7 +276,7 @@ Component({
       return {x:clamp(x,-maxX,maxX),y:clamp(y,-maxY,maxY)};
     },
     beginPinch(touches) {
-      this.lastTap=null;
+      this.cancelTap();
       const a=point(touches[0]),b=point(touches[1]), center=midpoint(a,b), stage=this.stage;
       const {x,y,scale} = this.data;
       const originX = stage ? stage.left+stage.width/2 : center.x;
@@ -192,35 +286,48 @@ Component({
       if (this.data.drag) this.setData({drag:0});
     },
     beginSingle(touch, allowSwipe) {
+      if(!allowSwipe)this.cancelTap();
       const {x,y,scale} = this.data;
       this.gesture={kind:scale>MIN_SCALE?'pan':allowSwipe?'swipe':'ignored',point:point(touch),x,y,started:Date.now(),aligned:false,tapCandidate:allowSwipe};
     },
-    finishTap(tap, now) {
+    finishTap(tap, now, started=now) {
+      if(this.activeMotion||this.closed||this.disposed)return;
       const previous=this.lastTap, {position,scale,x,y}=this.data;
-      if (this.data.states[position]!=='ready' && this.data.detailState!=='ready') { this.lastTap=null; return; }
-      if (!previous || previous.position!==position || now-previous.at>DOUBLE_TAP_MS || distance(previous.point,tap)>DOUBLE_TAP_DISTANCE) {
+      if (this.tapTimer)clearTimeout(this.tapTimer);
+      this.tapTimer=null;
+      if (!previous || previous.position!==position || started-previous.at>DOUBLE_TAP_MS || distance(previous.point,tap)>DOUBLE_TAP_DISTANCE) {
         this.lastTap={point:tap,at:now,position};
+        const pending=this.lastTap;
+        this.tapTimer=setTimeout(()=>{
+          this.tapTimer=null;
+          if(this.lastTap===pending&&!this.gesture&&!this.activeMotion&&!this.closed&&!this.disposed&&this.data.position===position)this.onClose();
+        },DOUBLE_TAP_MS+10);
         return;
       }
-      this.lastTap=null;
+      this.cancelTap();
+      if (this.data.states[position]!=='ready' && this.data.detailState!=='ready') return;
       const nextScale=scale>MIN_SCALE?MIN_SCALE:DOUBLE_TAP_SCALE, stage=this.stage;
       const originX=stage?stage.left+stage.width/2:tap.x, originY=stage?stage.top+stage.height/2:tap.y;
       const translation=this.constrain(tap.x-originX-(tap.x-originX-x)*nextScale/scale,
         tap.y-originY-(tap.y-originY-y)*nextScale/scale,nextScale);
-      this.setData({...translation,scale:nextScale,drag:0});
+      this.startMotion('zoom',{...translation,scale:nextScale,drag:0},ZOOM_MS);
     },
     onStageTap(event) {
-      if (event.target?.dataset?.control || Date.now()<(this.touchTapUntil||0)) return;
+      if (this.activeMotion||this.closed||this.disposed||event.target?.dataset?.control || Date.now()<(this.touchTapUntil||0)) return;
       const x=event.detail?.x, y=event.detail?.y;
       if (Number.isFinite(x) && Number.isFinite(y)) this.finishTap({x,y},Date.now());
     },
     onTouchStart(event) {
-      if (event.target?.dataset?.control) { this.gesture=null; this.lastTap=null; return; }
+      if (this.closed||this.disposed||this.activeMotion) { this.gesture=null; this.cancelTap(); return; }
+      if (event.target?.dataset?.control) { this.gesture=null; this.cancelTap(); return; }
+      if(this.tapTimer)clearTimeout(this.tapTimer);
+      this.tapTimer=null;
       const touches=event.touches||[];
       if (touches.length >= 2) this.beginPinch(touches);
       else if (touches.length === 1) this.beginSingle(touches[0],true);
     },
     onTouchMove(event) {
+      if(this.activeMotion||this.closed||this.disposed)return;
       const touches=event.touches||[];
       let gesture=this.gesture;
       if (touches.length >= 2) {
@@ -232,7 +339,7 @@ Component({
       } else if (touches.length === 1 && gesture) {
         if (gesture.kind === 'pinch') { this.beginSingle(touches[0],false); return; }
         const current=point(touches[0]), dx=current.x-gesture.point.x, dy=current.y-gesture.point.y;
-        if (Math.hypot(dx,dy)>SWIPE_SLOP) { gesture.tapCandidate=false; this.lastTap=null; }
+        if (Math.hypot(dx,dy)>SWIPE_SLOP) { gesture.tapCandidate=false; this.cancelTap(); }
         if (gesture.kind === 'pan') this.setData(this.constrain(gesture.x+dx,gesture.y+dy,this.data.scale));
         if (gesture.kind === 'swipe' && this.data.photos.length > 1) {
           const along=(this.data.vertical?dy:dx)*this.data.axisSign,across=this.data.vertical?dx:dy;
@@ -249,6 +356,7 @@ Component({
     },
     onTouchEnd(event) {
       this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
+      if(this.activeMotion||this.closed||this.disposed)return;
       const touches=event.touches||[];
       if (touches.length >= 2) { this.beginPinch(touches); return; }
       if (touches.length === 1) { this.beginSingle(touches[0],false); return; }
@@ -258,16 +366,16 @@ Component({
         const tap=event.changedTouches?.[0]?point(event.changedTouches[0]):gesture.point;
         if (distance(tap,gesture.point)<=SWIPE_SLOP) {
           if (drag) this.setData({drag:0});
-          this.finishTap(tap,Date.now()); return;
+          this.finishTap(tap,Date.now(),gesture.started); return;
         }
       }
-      this.lastTap=null;
+      this.cancelTap();
       if (gesture?.kind === 'swipe' && gesture.aligned) {
         const threshold=Date.now()-gesture.started<240?36:Math.max(56,(vertical?stageHeight:stageWidth)*.18);
         if (Math.abs(drag) >= threshold) { this.step(drag>0?-1:1); return; }
       }
-      if (drag) this.setData({drag:0});
+      this.returnToRest();
     },
-    onTouchCancel() { this.gesture=null; this.lastTap=null; this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; if (this.data.drag) this.setData({drag:0}); }
+    onTouchCancel() { this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; this.returnToRest(); }
   }
 });

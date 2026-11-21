@@ -5,7 +5,7 @@
       <view wx:if="{{loading}}" class="drawer-skeleton"><view class="skeleton-cover"/><text class="detail-title">{{title === '正在加载详情' ? '' : title}}</text><view class="skeleton-line"/><view class="skeleton-line short"/></view>
       <view wx:elif="{{error}}" class="drawer-error"><text>{{error}}</text><button class="drawer-retry" bindtap="onRetry">重试</button></view>
       <block wx:else>
-        <swiper wx:if="{{gallery.length}}" id="detail-media" class="detail-media-carousel" current="{{mediaIndex}}" circular="{{gallery.length > 1}}" indicator-dots="{{false}}" bindchange="onMediaChange" bindanimationfinish="onMediaSettled">
+        <swiper wx:if="{{gallery.length}}" id="detail-media" class="detail-media-carousel" current="{{mediaIndex}}" circular="{{gallery.length > 1}}" duration="320" easing-function="easeOutCubic" indicator-dots="{{false}}" bindchange="onMediaChange" bindanimationfinish="onMediaSettled">
           <swiper-item wx:for="{{gallery}}" wx:key="id"><view class="detail-media-frame">
             <block wx:if="{{item.kind === 'image'}}">
               <image wx:if="{{item.src && !item.failed && (index === mediaIndex || index === (mediaIndex + 1) % gallery.length || index === (mediaIndex + gallery.length - 1) % gallery.length)}}" class="detail-image" src="{{item.src}}" mode="aspectFit" data-index="{{index}}" data-id="{{item.id}}" bindload="onImageLoad" binderror="onMediaError" bindtap="onPreview"/>
@@ -36,5 +36,5 @@
     </view>
   </scroll-view>
   <view class="drawer-actions" style="padding-bottom:calc(20rpx + {{safeBottom}}px)"><text wx:if="{{favoriteError}}" class="favorite-error">{{favoriteError}}</text><view class="drawer-action-row"><button class="drawer-save {{favoriteKnown ? 'saved' : ''}}" bindtap="onFavorite" disabled="{{loading || !!error || favoriteBusy}}"><view class="drawer-action-content"><text wx:if="{{loggedIn && !favoriteBusy && favoriteKnown !== null}}" class="drawer-action-icon">{{favoriteKnown ? '♥' : '♡'}}</text><text class="drawer-action-label">{{!loggedIn ? '登录后收藏' : favoriteBusy ? '正在处理…' : favoriteKnown === null ? '确认收藏状态' : favoriteKnown ? '取消收藏' : '加入收藏'}}</text></view></button><button class="drawer-done" bindtap="onClose"><text class="drawer-action-label">关闭详情</text></button></view></view>
-  <image-viewer wx:if="{{imageViewer}}" id="image-viewer" photos="{{imageViewer.photos}}" current="{{imageViewer.current}}" safe-bottom="{{safeBottom}}" bindclose="closeImageViewer"/>
+  <image-viewer wx:if="{{imageViewer}}" id="image-viewer" photos="{{imageViewer.photos}}" current="{{imageViewer.current}}" viewer-key="{{imageViewer.viewerKey}}" safe-bottom="{{safeBottom}}" bindchange="onImageViewerChange" bindclose="closeImageViewer"/>
 </view>

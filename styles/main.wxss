@@ -56,3 +56,20 @@ page { background: #FBFAF8; color: #242220; }
 .main-page .secondary-button { background: #F0ECE7; color: #8F8983; }
 .main-page .primary-button { background: #C4181F; color: #FFFFFF; }
 .main-page .primary-button[disabled] { background: #E3DCD4; color: #9B938B; }
+
+/* 弹层入场与离场只动合成属性，不给手指拖动、输入或滚动增加延迟。 */
+.main-page .sheet-mask { animation:mmj-mask-enter 180ms ease-out both; }
+.main-page .sheet { position:relative; animation:mmj-sheet-enter 260ms cubic-bezier(.2,.75,.25,1) both; }
+.main-page .sheet-mask.motion-closing { animation:mmj-mask-exit 200ms ease-in both; }
+.main-page .sheet-mask.motion-closing .sheet { animation:mmj-sheet-exit 200ms ease-in both; }
+.sheet-closing-shield { position:absolute;inset:0;z-index:20; }
+@keyframes mmj-mask-enter { from { opacity:0; } to { opacity:1; } }
+@keyframes mmj-mask-exit { from { opacity:1; } to { opacity:0; } }
+@keyframes mmj-sheet-enter { from { transform:translate3d(0,48px,0);opacity:.7; } to { transform:translate3d(0,0,0);opacity:1; } }
+@keyframes mmj-sheet-exit { from { transform:translate3d(0,0,0);opacity:1; } to { transform:translate3d(0,36px,0);opacity:.7; } }
+.main-page .chip,.main-page .spec-option { transition:background-color 180ms ease,color 180ms ease,border-color 180ms ease; }
+.main-page .favorite-toggle,.main-page .home-favorite,.main-page .sheet-close,.main-page .primary-button,.main-page .secondary-button { transition:transform 150ms ease-out,opacity 150ms ease-out,background-color 180ms ease; }
+.main-page .favorite-toggle:active,.main-page .home-favorite:active,.main-page .sheet-close:active { transform:scale(.9); }
+.main-page .primary-button:active,.main-page .secondary-button:active { transform:scale(.98);opacity:.85; }
+.main-page .favorite-toggle image,.main-page .home-favorite image { transition:transform 220ms cubic-bezier(.2,.8,.3,1); }
+.main-page .favorite-toggle.saved image,.main-page .home-favorite.saved image { transform:scale(1.08); }

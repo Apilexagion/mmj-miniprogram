@@ -19,3 +19,6 @@
 .controls button { width: 44rpx; height: 44rpx; min-height: 0; line-height: 44rpx; margin: 0; padding: 0; border-radius: 50%; background: rgba(255,255,255,.15); color: #FFFFFF; font-size: 22rpx; }
 .ranking-plans .controls button { background: transparent; }
 .rank-heading{display:flex;justify-content:space-between;align-items:center}.rank-heading .rank-note{font-size:18rpx;color:#8F8983;font-weight:400}.rank-placeholder{background:#8F8983;height:100%;display:flex;align-items:center;justify-content:center;color:#fff}.rank-slide{position:relative}.controls button{line-height:1.6}
+.controls button,.caption button{transition:transform 150ms ease-out,opacity 150ms ease-out;}
+.controls button:active{transform:scale(.88);opacity:.7;}
+.caption button:active{transform:scale(.97);opacity:.8;}

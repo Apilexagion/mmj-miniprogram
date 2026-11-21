@@ -1,5 +1,6 @@
 const { createMainView } = require('../../../utils/main-view');
 const profile=require('../../../services/profile');
+const overlayMotion=require('../../../utils/overlay-motion');
 const contacts=require('../../../utils/contact-details');
 const form=require('../../../utils/profile-form');
 const historyStore=require('../../../utils/browse-history');
@@ -21,15 +22,15 @@ function getAppVersion() {
 const guest = { loggedIn: false, verified: false, checking: false, userLabel: '', userId: '', accountCode:'', counts: null, total: null, error: '', requestId: '',region:[],gender:'undisclosed',maskedPhone:'',phoneProvided:false,contactPhoneValid:false,contactCompleted:false,profileCompleted:false,draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false };
 const token = () => session.getSession()?.token || '';
 const definition = {
-  data: { ...guest, mainTop: 88, safeBottom: 0, appVersion: '', authBusy: false, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
+  data: { ...guest, mainTop: 88, safeBottom: 0, appVersion: '', authBusy: false, message: '', editorOpen: false, editorMounted:false,editorClosing:false,menuMounted:false,menuClosing:false,menuView:'', draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
   onLoad() {
     updateMainLayout(this); this.avatarSequence = 0; this.setData({ appVersion: getAppVersion(), avatarSupported: !!(wx.canIUse && wx.canIUse('button.open-type.chooseAvatar')) });
     this.sequence = 0; this.authWorking = false; this.identityToken = token();
-    this.unsubscribe = session.subscribe(() => { const next = token(); if (next === this.identityToken) return; this.identityToken = next; this.sequence++; this.avatarSequence++; this.resumeEditor=false; this.editorIdentity=''; this.setData({ ...guest, loggedIn: !!next, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false, avatarUrl:'',profileNickname:'', menuPanel:'', historyItems:[], profileLoaded:false }); if (this.visible && next && !this.authWorking) this.refresh(); });
+    this.unsubscribe = session.subscribe(() => { const next = token(); if (next === this.identityToken) return; this.identityToken = next; const overlayReset=overlayMotion.reset(this,['editor','menu']); this.sequence++; this.avatarSequence++; this.resumeEditor=false; this.editorIdentity=''; this.setData({ ...guest, ...overlayReset, menuView:'', loggedIn: !!next, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false, avatarUrl:'',profileNickname:'', menuPanel:'', historyItems:[], profileLoaded:false }); if (this.visible && next && !this.authWorking) this.refresh(); });
   },
   onShow() { this.visible = true; this.identityToken = token(); if(this.resumeEditor && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=false;return;} this.resumeEditor=false;this.setData({ authBusy: this.authWorking, message: '' }); return this.refresh(); },
-  onHide() { this.visible = false; this.sequence++; if(this.data.active && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=true;return;} this.resumeEditor=false;this.avatarSequence++; this.setData({ ...guest, avatarUrl:'',profileNickname:'',profileLoaded:false, menuPanel:'', historyItems:[], message: '', editorOpen: false, draftAvatar: '', draftNickname: '', avatarBusy: false }); },
-  onUnload() { this.visible = false; this.sequence++; this.avatarSequence++; if (this.unsubscribe) this.unsubscribe(); },
+  onHide() { this.visible = false; this.sequence++; if(this.data.active && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=true;return;} this.resumeEditor=false;this.avatarSequence++; this.setData({ ...guest, ...overlayMotion.reset(this,['editor','menu']),menuView:'', avatarUrl:'',profileNickname:'',profileLoaded:false, menuPanel:'', historyItems:[], message: '', editorOpen: false, draftAvatar: '', draftNickname: '', avatarBusy: false }); },
+  onUnload() { overlayMotion.reset(this,['editor','menu']); this.visible = false; this.sequence++; this.avatarSequence++; if (this.unsubscribe) this.unsubscribe(); },
   onResize() { updateMainLayout(this); },
   async refresh() {
     // 系统选择器返回或收藏通知不能覆盖尚未提交的自愿资料草稿。
@@ -65,7 +66,7 @@ const definition = {
   async loadSceneCount(){try{const r=await designs.catalog('plans');if(this.visible)this.setData({sceneCount:r.scenes.length});}catch(_){if(this.visible)this.setData({sceneCount:null});}},
   onScenes(){this.emitSection('plans');},
   onConsultError(){this.setData({message:'微信客服暂未可用，请稍后再试'});},
-  onMenu(e){const name=e.currentTarget.dataset.panel;if(!['history','privacy','about'].includes(name))return;this.setData({menuPanel:name,historyItems:name==='history'?historyStore.list().map(row=>({...row,key:row.type+':'+row.id,coverUrl:'',coverFailed:false,coverLoading:true})):[]});if(name==='history')this.loadHistoryCovers();},
+  onMenu(e){const name=e.currentTarget.dataset.panel;if(!['history','privacy','about'].includes(name))return;overlayMotion.open(this,'menu',{menuPanel:name,menuView:name,historyItems:name==='history'?historyStore.list().map(row=>({...row,key:row.type+':'+row.id,coverUrl:'',coverFailed:false,coverLoading:true})):[]});if(name==='history')this.loadHistoryCovers();},
   async loadHistoryCovers(){
     const saved=token(),seq=this.historySequence=(this.historySequence||0)+1,rows=this.data.historyItems.slice();
     if(this.historyCoverIdentity!==saved){this.historyCoverIdentity=saved;this.historyCoverCache=new Map();}
@@ -92,7 +93,7 @@ const definition = {
     }));
   },
   onHistoryImageError(e){const index=this.data.historyItems.findIndex(row=>row.type===e.currentTarget.dataset.type&&row.id===e.currentTarget.dataset.id);if(index>=0)this.setData({['historyItems['+index+'].coverFailed']:true});},
-  onCloseMenu(){this.historySequence=(this.historySequence||0)+1;this.setData({menuPanel:'',historyItems:[]});},
+  onCloseMenu(){this.historySequence=(this.historySequence||0)+1;overlayMotion.close(this,'menu',{menuPanel:''},{menuView:'',historyItems:[]});},
   onAboutSection(e){const section=e.currentTarget.dataset.section;if(!['materials','plans'].includes(section))return;this.onCloseMenu();this.emitSection(section);},
   onHistoryOpen(e){const row=this.data.historyItems.find(x=>x.type===e.currentTarget.dataset.type&&x.id===e.currentTarget.dataset.id);if(row){this.onCloseMenu();this.emitDetail(row.type,row.id,row.title);}},
   onHistoryRemove(e){const {type,id}=e.currentTarget.dataset;historyStore.remove(type,id);if(this.historyCoverCache)this.historyCoverCache.delete(type+':'+id);this.setData({historyItems:this.data.historyItems.filter(row=>row.type!==type||row.id!==id)});},
@@ -111,7 +112,7 @@ const definition = {
     else this.setData({formError:error.message||'资料未保存，请重试'});
   },
   async onSaveProfile(){
-    if(this.data.saveBusy||this.data.avatarBusy)return;
+    if(!this.data.editorOpen||this.data.editorClosing||this.data.saveBusy||this.data.avatarBusy)return;
     const errors=form.validate(this.data),first=Object.keys(errors).find(field=>errors[field]);
     this.setData({fieldErrors:errors,formError:''});
     if(first){wx.hideKeyboard({fail(){}});this.locateField(first);return;}
@@ -131,10 +132,10 @@ const definition = {
     if (!this.data.verified) { this.setData({ error: '个人资料暂未加载，请稍后重试' }); return; }
     if(!this.data.profileLoaded){this.setData({error:'个人资料暂未加载，请重试'});return;}
     this.editorIdentity=token();
-    this.setData({ editorOpen: true, draftAvatar: '', draftNickname:this.data.profileNickname, draftRegion:[...this.data.region],draftGenderIndex:Math.max(0,['undisclosed','male','female'].indexOf(this.data.gender)),draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'' });
+    overlayMotion.open(this,'editor',{ editorOpen: true, draftAvatar: '', draftNickname:this.data.profileNickname, draftRegion:[...this.data.region],draftGenderIndex:Math.max(0,['undisclosed','male','female'].indexOf(this.data.gender)),draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'' });
     this.triggerEvent('profileediting');
   },
-  onCloseEditor() { if(this.data.saveBusy)return;this.avatarSequence++; this.setData({ editorOpen: false, draftAvatar: '', draftNickname: '',draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false }); },
+  onCloseEditor() { if(this.data.saveBusy||!this.data.editorOpen)return;this.avatarSequence++; overlayMotion.close(this,'editor',{editorOpen:false,avatarBusy:false},{draftAvatar:'',draftNickname:'',draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:''}); },
   onSheetTap() {},
   onNicknameInput(event) { const value=String(event.detail.value||''),changed=value!==this.data.draftNickname;this.setData({draftNickname:value,nicknameRejected:changed?false:this.data.nicknameRejected,'fieldErrors.nickname':!changed&&this.data.nicknameRejected?'请修改昵称后再试':form.nicknameError(value),formError:''}); },
   onNicknameReview(event) { if(event.detail.pass===false)this.setData({nicknameRejected:true,'fieldErrors.nickname':'请修改昵称后再试'}); },

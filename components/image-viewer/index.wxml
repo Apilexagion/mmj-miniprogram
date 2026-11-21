@@ -1,13 +1,12 @@
-<view class="viewer {{standalone ? 'viewer-fixed' : ''}}" role="dialog" aria-label="图片预览">
+<view class="viewer {{standalone ? 'viewer-fixed' : ''}} {{closing ? 'viewer-closing' : ''}}" role="dialog" aria-label="图片预览">
   <view class="viewer-header" style="padding-top:{{topInset}}px">
     <text>图片 {{position + 1}} / {{photos.length}}</text>
-    <button bindtap="onClose">关闭预览</button>
   </view>
   <view class="viewer-stage" bindtouchstart="onTouchStart" catchtouchmove="onTouchMove" bindtouchend="onTouchEnd" bindtouchcancel="onTouchCancel" bindtap="onStageTap">
     <block wx:for="{{photos}}" wx:key="id">
-      <view wx:if="{{index === position || index === previous || index === next}}" class="viewer-slide"
-        style="left:{{vertical ? 0 : (index === position ? 0 : index === previous && index === next ? dragSide : index === next ? 1 : -1) * axisSign * 100}}%;top:{{vertical ? (index === position ? 0 : index === previous && index === next ? dragSide : index === next ? 1 : -1) * axisSign * 100 : 0}}%;transform:translate({{vertical ? 0 : drag * axisSign}}px,{{vertical ? drag * axisSign : 0}}px)">
-        <view class="viewer-image-frame" style="transform:translate(-50%, -50%) translate({{index === position ? x : 0}}px, {{index === position ? y : 0}}px) scale({{index === position ? scale : 1}}) rotate({{angle}}deg);width:{{angle % 180 && stageHeight ? stageHeight + 'px' : '100%'}};height:{{angle % 180 && stageWidth ? stageWidth + 'px' : '100%'}}">
+      <view wx:if="{{index === position || index === previous || index === next}}" class="viewer-slide {{motion === 'slide' || motion === 'return' ? 'viewer-slide-motion' : ''}}" data-motion-target="slide" data-motion-index="{{index}}" bindtransitionend="onMotionEnd"
+        style="left:{{vertical ? 0 : (index === position ? 0 : index === previous && index === next ? dragSide : index === next ? 1 : -1) * axisSign * 100}}%;top:{{vertical ? (index === position ? 0 : index === previous && index === next ? dragSide : index === next ? 1 : -1) * axisSign * 100 : 0}}%;transform:translate3d({{vertical ? 0 : drag * axisSign}}px,{{vertical ? drag * axisSign : 0}}px,0);transition-duration:{{motionMs}}ms">
+        <view class="viewer-image-frame {{index === position && (motion === 'rotate' || motion === 'zoom') ? 'viewer-frame-motion' : ''}}" data-motion-target="frame" data-motion-index="{{index}}" bindtransitionend="onMotionEnd" style="transform:translate(-50%, -50%) translate3d({{index === position ? x : 0}}px, {{index === position ? y : 0}}px,0) scale({{index === position ? scale : 1}}) rotate({{renderAngle}}deg);width:{{stageWidth ? (angle % 180 ? stageHeight : stageWidth) + 'px' : '100%'}};height:{{stageHeight ? (angle % 180 ? stageWidth : stageHeight) + 'px' : '100%'}};transition-duration:{{motionMs}}ms">
           <image wx:if="{{states[index] !== 'error'}}" class="viewer-image" src="{{item.src}}" mode="aspectFit" data-index="{{index}}" data-id="{{item.id}}" bindload="onPhotoLoad" binderror="onPhotoError"/>
           <image wx:if="{{index === position && detailFile && (detailState === 'decoding' || detailState === 'ready')}}" class="viewer-image viewer-detail {{detailState === 'ready' ? 'visible' : ''}}" src="{{detailFile}}" mode="aspectFit" data-index="{{index}}" data-id="{{item.id}}" data-generation="{{detailGeneration}}" data-file="{{detailFile}}" bindload="onDetailLoad" binderror="onDetailError"/>
         </view>
@@ -22,13 +21,13 @@
     <text wx:elif="{{detailState === 'error'}}" class="viewer-download-error">原图加载失败，当前图片仍可查看</text>
   </view>
   <view class="viewer-footer" style="padding-bottom:calc(16rpx + {{safeBottom}}px)">
-    <text class="viewer-hint">{{photos.length > 1 ? vertical ? '上下滑动切换 · ' : '左右滑动切换 · ' : ''}}双指缩放 · 双击放大/还原</text>
+    <text class="viewer-hint">{{photos.length > 1 ? vertical ? '上下滑动切换 · ' : '左右滑动切换 · ' : ''}}双指缩放 · 双击放大/还原 · 单击关闭</text>
     <view class="viewer-toolbar">
-      <button wx:if="{{photos.length > 1}}" data-step="-1" bindtap="onStep" aria-label="上一张">上一张</button>
-      <button data-step="-90" bindtap="onRotate" aria-label="向左旋转">↶</button>
-      <button data-step="90" bindtap="onRotate" aria-label="向右旋转">↷</button>
-      <button wx:if="{{photos[position].detailSrc && detailState !== 'ready'}}" bindtap="onDetail" disabled="{{detailState === 'loading' || detailState === 'decoding'}}">{{detailState === 'loading' ? '下载原图中…' : detailState === 'decoding' ? '正在处理…' : detailState === 'error' ? '重试原图' : '查看原图'}}</button>
-      <button wx:if="{{photos.length > 1}}" data-step="1" bindtap="onStep" aria-label="下一张">下一张</button>
+      <button wx:if="{{photos.length > 1}}" data-step="-1" bindtap="onStep" disabled="{{motion}}" aria-label="上一张">上一张</button>
+      <button data-step="-90" bindtap="onRotate" disabled="{{motion}}" aria-label="向左旋转">↶</button>
+      <button data-step="90" bindtap="onRotate" disabled="{{motion}}" aria-label="向右旋转">↷</button>
+      <button wx:if="{{photos[position].detailSrc && detailState !== 'ready'}}" bindtap="onDetail" disabled="{{motion || detailState === 'loading' || detailState === 'decoding'}}">{{detailState === 'loading' ? '下载原图中…' : detailState === 'decoding' ? '正在处理…' : detailState === 'error' ? '重试原图' : '查看原图'}}</button>
+      <button wx:if="{{photos.length > 1}}" data-step="1" bindtap="onStep" disabled="{{motion}}" aria-label="下一张">下一张</button>
     </view>
   </view>
 </view>
