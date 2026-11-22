@@ -25,7 +25,7 @@ function materialPreview(row) {
   return !row.previewUrl && row.sizeBytes > MATERIAL_SCREEN_MIN_BYTES ? {...row,previewUrl:row.url+'&size=screen'} : row;
 }
 function viewerPhoto(row) {
-  return { id:row.id, src:row.src||(row.usingOriginal?row.url:row.previewUrl||row.url), detailSrc:!row.usingOriginal&&row.previewUrl&&row.previewUrl!==row.url?row.url:'' };
+  return { id:row.id, src:row.src||(row.usingOriginal?row.url:row.previewUrl||row.url), detailSrc:!row.usingOriginal&&row.previewUrl&&row.previewUrl!==row.url?row.url:'', sizeBytes:Number.isSafeInteger(row.sizeBytes)&&row.sizeBytes>0?row.sizeBytes:null };
 }
 const methods = {
   stopVideos() { for (const file of this.data.videos || []) { try { wx.createVideoContext('video-' + file.id, this).stop(); } catch (_) {} } },

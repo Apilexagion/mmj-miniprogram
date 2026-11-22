@@ -24,6 +24,8 @@
 .viewer button::after{border:0;}
 .viewer-download{position:absolute;left:18rpx;right:18rpx;bottom:18rpx;z-index:1;margin:0 auto;max-width:560rpx;padding:12rpx 20rpx;border-radius:14rpx;background:rgba(21,20,20,.92);animation:viewer-panel-enter 180ms ease-out;}
 .viewer-download-info{display:flex;align-items:center;justify-content:space-between;margin-bottom:8rpx;font-size:23rpx;color:#edeeef;}
+.viewer-download-note{display:block;margin-top:8rpx;color:#c7c2bd;font-size:21rpx;}
+.viewer-original-ready{padding:0 10rpx;font-size:22rpx;color:#F1B08A;white-space:nowrap;}
 .viewer .viewer-download-info button{min-height:44rpx;line-height:44rpx;font-size:21rpx;padding:0 12rpx;}
 .viewer-download-error{position:absolute;left:18rpx;right:18rpx;bottom:18rpx;display:block;text-align:center;color:#F1B08A;font-size:22rpx;}
 @keyframes viewer-panel-enter{from{opacity:0;transform:translateY(6px);}to{opacity:1;transform:translateY(0);}}

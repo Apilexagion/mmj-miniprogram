@@ -19,7 +19,7 @@ const distance = (a,b) => Math.hypot(b.x-a.x,b.y-a.y);
 const midpoint = (a,b) => ({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
 const initialFrame = {x:0,y:0,scale:MIN_SCALE,pinchCarryScale:1,angle:0,renderAngle:0,drag:0,dragSide:1};
 const emptyDismiss = {dismissX:0,dismissY:0,dismissProgress:0};
-const emptyDetail = {detailState:'',detailFile:'',detailProgress:null,detailBytes:0,detailTotal:0,detailBytesLabel:''};
+const emptyDetail = {detailState:'',detailFile:'',detailProgress:null,detailBytes:0,detailTotal:0,detailBytesLabel:'',detailQueued:false,detailWaiting:false,detailError:''};
 const direction = angle => ({vertical:angle%180!==0,axisSign:angle===180||angle===270?-1:1});
 const byteLabel = value => value>=1024*1024?(value/(1024*1024)).toFixed(1)+' MB':value>=1024?(value/1024).toFixed(1)+' KB':value+' 字节';
 let originalFileSequence = 0;
@@ -81,11 +81,18 @@ Component({
     finishMotion(id) {
       const motion=this.activeMotion;
       if (!motion || (id!==undefined&&id!==motion.id) || this.disposed) return;
+      const queued=this.queuedDetail;
       this.activeMotion=null;
       if (this.motionTimer) clearTimeout(this.motionTimer);
       this.motionTimer=null;
       if (Number.isInteger(motion.commitPosition)) this.select(motion.commitPosition,true);
       else this.setData({motion:'',motionMs:0,renderAngle:this.data.angle});
+      if(queued&&!this.closed&&!this.disposed){
+        this.queuedDetail=null;
+        this.setData({detailQueued:false});
+        const photo=this.data.photos[this.data.position];
+        if(photo?.id===queued.id&&photo.detailSrc===queued.url)this.onDetail();
+      }
     },
     clearMotion(settle=true,write=true) {
       const motion=this.activeMotion;
@@ -197,15 +204,27 @@ Component({
     onPhotoRetry() { if(this.closed||this.disposed)return; this.cancelTap(); this.setData({['states['+this.data.position+']']:''}); },
     onDetail() {
       this.cancelTap();
-      if(this.closed||this.disposed||this.activeMotion||this.gesture?.kind==='pinch'||this.pinchHandoff)return;
+      if(this.closed||this.disposed)return;
       const {detailState,photos,position} = this.data;
-      const photo=photos[position];
-      if (!photo?.detailSrc || ['loading','decoding','ready'].includes(detailState)) return;
+      if(['loading','decoding','ready'].includes(detailState)||this.queuedDetail)return;
+      this.gesture=null;
+      this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
+      this.returnToRest();
+      const target=Number.isInteger(this.activeMotion?.commitPosition)?this.activeMotion.commitPosition:position;
+      const photo=photos[target];
+      if (!photo?.detailSrc) return;
+      if(this.activeMotion){
+        this.queuedDetail={id:photo.id,url:photo.detailSrc};
+        this.setData({detailQueued:true,detailError:''});
+        return;
+      }
       this.cancelDetail();
       const generation=this.originalSequence=(this.originalSequence||0)+1;
-      const request={generation,position,id:photo.id,url:photo.detailSrc,task:null,filePath:'',finished:false};
+      const total=Number.isSafeInteger(photo.sizeBytes)&&photo.sizeBytes>0?photo.sizeBytes:0;
+      const request={generation,position,id:photo.id,url:photo.detailSrc,task:null,filePath:'',finished:false,total,lastBytes:0};
       this.original=request;
-      this.setData({...emptyDetail,detailState:'loading',detailGeneration:generation});
+      this.setData({...emptyDetail,detailState:'loading',detailProgress:0,detailTotal:total,detailGeneration:generation});
+      this.armOriginalWait(request);
       try {
         const origin=getConfig().origin;
         if (typeof request.url!=='string'||!request.url.startsWith(origin)||!/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(request.url.slice(origin.length))) throw new Error('原图地址无效');
@@ -216,24 +235,43 @@ Component({
           success:result=>{
             request.finished=true;
             if (!this.originalCurrent(request)) { this.releaseOriginalFile(request); return; }
-            if (result.statusCode!==200||result.filePath!==request.filePath) { this.failOriginal(request); return; }
-            this.setData({detailState:'decoding',detailFile:request.filePath,detailProgress:100});
+            if (result.statusCode!==200||result.filePath!==request.filePath) { this.failOriginal(request,result.statusCode===200?'原图保存失败，请重试':'原图下载失败，请重试'); return; }
+            this.clearOriginalWait();
+            this.setData({detailState:'decoding',detailFile:request.filePath,detailProgress:100,detailWaiting:false});
+            this.originalWaitTimer=setTimeout(()=>{
+              this.originalWaitTimer=null;
+              if(this.originalCurrent(request)&&this.data.detailState==='decoding')this.failOriginal(request,'原图显示超时，请重试');
+            },20000);
           },
-          fail:()=>{ request.finished=true; if(this.originalCurrent(request))this.failOriginal(request);else this.releaseOriginalFile(request); },
+          fail:error=>{ request.finished=true; if(this.originalCurrent(request))this.failOriginal(request,/timeout/i.test(error?.errMsg||'')?'原图下载超时，请检查网络后重试':'原图下载失败，请重试');else this.releaseOriginalFile(request); },
           complete:()=>{ if(!this.originalCurrent(request))this.releaseOriginalFile(request); }
         });
         request.task?.onProgressUpdate?.(progress=>{
           if (!this.originalCurrent(request)||this.data.detailState!=='loading') return;
           const bytes=Number(progress.totalBytesWritten),total=Number(progress.totalBytesExpectedToWrite);
-          if (!Number.isSafeInteger(bytes)||bytes<0||bytes<this.data.detailBytes) return;
-          const known=Number.isSafeInteger(total)&&total>0;
-          const percent=known?clamp(Math.floor(bytes/total*100),0,100):null,now=Date.now();
-          if (bytes===this.data.detailBytes&&percent===this.data.detailProgress&&(!known||total===this.data.detailTotal)) return;
-          if (percent===this.data.detailProgress&&request.progressAt!==undefined&&now-request.progressAt<100) return;
+          if (!Number.isSafeInteger(bytes)||bytes<0||bytes<request.lastBytes) return;
+          const received=bytes>request.lastBytes;
+          if(received){request.lastBytes=bytes;this.armOriginalWait(request);}
+          if(Number.isSafeInteger(total)&&total>0)request.total=total;
+          const expected=request.total,known=expected>0;
+          const percent=known?clamp(Math.floor(bytes/expected*100),0,100):null,now=Date.now();
+          if (bytes===this.data.detailBytes&&percent===this.data.detailProgress&&(!known||expected===this.data.detailTotal)) return;
+          if (percent===this.data.detailProgress&&expected===this.data.detailTotal&&request.progressAt!==undefined&&now-request.progressAt<100&&!this.data.detailWaiting) return;
           request.progressAt=now;
-          this.setData({detailBytes:bytes,detailTotal:known?total:0,detailBytesLabel:byteLabel(bytes),detailProgress:percent});
+          this.setData({detailBytes:bytes,detailTotal:known?expected:0,detailBytesLabel:byteLabel(bytes),detailProgress:percent,detailWaiting:received?false:this.data.detailWaiting});
         });
-      } catch (_) { this.failOriginal(request); }
+      } catch (_) { this.failOriginal(request,'原图无法开始下载，请重试'); }
+    },
+    clearOriginalWait() {
+      if(this.originalWaitTimer)clearTimeout(this.originalWaitTimer);
+      this.originalWaitTimer=null;
+    },
+    armOriginalWait(request) {
+      this.clearOriginalWait();
+      this.originalWaitTimer=setTimeout(()=>{
+        this.originalWaitTimer=null;
+        if(this.originalCurrent(request)&&this.data.detailState==='loading')this.setData({detailWaiting:true});
+      },8000);
     },
     originalCurrent(request) {
       const photo=this.data.photos[this.data.position];
@@ -255,13 +293,16 @@ Component({
       this.closingOriginal=null;
       this.releaseOriginalFile(request);
     },
-    failOriginal(request) {
+    failOriginal(request,message='原图加载失败，请重试') {
       if (!this.originalCurrent(request)) return;
+      this.clearOriginalWait();
       this.original=null;
       this.releaseOriginalFile(request);
-      this.setData({...emptyDetail,detailState:'error'});
+      this.setData({...emptyDetail,detailState:'error',detailError:message});
     },
     cancelDetail(reset=true,preserveDisplay=false) {
+      this.clearOriginalWait();
+      this.queuedDetail=null;
       if(!preserveDisplay)this.releaseClosingOriginal();
       const request=this.original;
       this.original=null;
@@ -282,12 +323,13 @@ Component({
     },
     onDetailLoad(event) {
       if (this.data.detailState!=='decoding'||!this.detailFromEvent(event)) return;
+      this.clearOriginalWait();
       const {width,height}=event.detail;
       if (width>0&&height>0) this.photoSizes.set(this.data.position,{width,height});
       this.setData({detailState:'ready'});
     },
     onDetailError(event) {
-      if (this.data.detailState==='decoding'&&this.detailFromEvent(event)) this.failOriginal(this.original);
+      if (this.data.detailState==='decoding'&&this.detailFromEvent(event)) this.failOriginal(this.original,'原图显示失败，请重试');
     },
     constrain(x,y,scale) {
       const {stageWidth:w,stageHeight:h,position,angle} = this.data;

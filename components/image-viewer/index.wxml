@@ -17,19 +17,21 @@
       </view>
     </block>
     </view>
-    <view wx:if="{{detailState === 'loading' || detailState === 'decoding'}}" class="viewer-download {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms" aria-live="polite" catchtouchstart="onDownloadTouch" catchtouchmove="onDownloadTouch" catchtouchend="onDownloadTouch" catchtouchcancel="onDownloadTouch" catchtap="onDownloadTouch">
-      <view class="viewer-download-info"><text>{{detailState === 'decoding' ? '下载完成，正在处理…' : detailProgress !== null ? '原图下载 ' + detailProgress + '%' : detailBytes ? '已下载 ' + detailBytesLabel : '正在下载原图…'}}</text><button data-control="cancel-original" bindtap="onCancelDetail" disabled="{{closing}}">取消</button></view>
-      <progress wx:if="{{detailProgress !== null}}" percent="{{detailProgress}}" stroke-width="3" activeColor="#F1B08A" backgroundColor="#383432"/>
+    <view wx:if="{{detailQueued || detailState === 'loading' || detailState === 'decoding'}}" class="viewer-download {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms" aria-live="polite" catchtouchstart="onDownloadTouch" catchtouchmove="onDownloadTouch" catchtouchend="onDownloadTouch" catchtouchcancel="onDownloadTouch" catchtap="onDownloadTouch">
+      <view class="viewer-download-info"><text>{{detailQueued ? '正在准备原图…' : detailState === 'decoding' ? '原图下载 100% · 正在显示…' : detailProgress !== null ? '原图下载 ' + detailProgress + '%' : '原图下载中 · ' + detailBytesLabel}}</text><button data-control="cancel-original" catchtap="onCancelDetail" disabled="{{closing}}">取消</button></view>
+      <progress wx:if="{{!detailQueued && detailProgress !== null}}" percent="{{detailProgress}}" stroke-width="3" activeColor="#F1B08A" backgroundColor="#383432"/>
+      <text wx:if="{{!detailQueued && detailState === 'loading'}}" class="viewer-download-note">{{detailWaiting ? '网络响应较慢，正在等待…' : detailBytes ? '已下载 ' + detailBytesLabel : '正在连接，大图需要一点时间…'}}</text>
     </view>
-    <text wx:elif="{{detailState === 'error'}}" class="viewer-download-error {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms">原图加载失败，当前图片仍可查看</text>
+    <text wx:elif="{{detailState === 'error'}}" class="viewer-download-error {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms">{{detailError}}，当前图片仍可查看</text>
   </view>
   <view class="viewer-footer {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="padding-bottom:calc(16rpx + {{safeBottom}}px);opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms">
     <text class="viewer-hint">{{photos.length > 1 ? vertical ? '上下切换 · ' : '左右切换 · ' : ''}}{{vertical ? '左右拖动关闭' : '上下拖动关闭'}} · 双指缩放 · 双击放大/还原 · 单击关闭</text>
-    <view class="viewer-toolbar">
+    <view class="viewer-toolbar" catchtouchstart="onDownloadTouch" catchtouchmove="onDownloadTouch" catchtouchend="onDownloadTouch" catchtouchcancel="onDownloadTouch">
       <button wx:if="{{photos.length > 1}}" data-step="-1" bindtap="onStep" disabled="{{closing || motion}}" aria-label="上一张">上一张</button>
       <button data-step="-90" bindtap="onRotate" disabled="{{closing || motion}}" aria-label="向左旋转">↶</button>
       <button data-step="90" bindtap="onRotate" disabled="{{closing || motion}}" aria-label="向右旋转">↷</button>
-      <button wx:if="{{photos[position].detailSrc && detailState !== 'ready'}}" bindtap="onDetail" disabled="{{closing || motion || detailState === 'loading' || detailState === 'decoding'}}">{{detailState === 'loading' ? '下载原图中…' : detailState === 'decoding' ? '正在处理…' : detailState === 'error' ? '重试原图' : '查看原图'}}</button>
+      <button wx:if="{{photos[position].detailSrc && detailState !== 'ready'}}" data-control="original" catchtap="onDetail" disabled="{{closing || detailQueued || detailState === 'loading' || detailState === 'decoding'}}">{{detailQueued ? '准备原图…' : detailState === 'loading' ? detailProgress !== null ? '下载 ' + detailProgress + '%' : '下载中…' : detailState === 'decoding' ? '显示原图…' : detailState === 'error' ? '重试原图' : '查看原图'}}</button>
+      <text wx:elif="{{detailState === 'ready'}}" class="viewer-original-ready">原图已显示</text>
       <button wx:if="{{photos.length > 1}}" data-step="1" bindtap="onStep" disabled="{{closing || motion}}" aria-label="下一张">下一张</button>
     </view>
   </view>
