@@ -5,7 +5,7 @@
     <swiper wx:if="{{images.length}}" class="gallery" current="{{mediaIndex}}" circular="{{images.length > 1}}" duration="320" easing-function="easeOutCubic" indicator-dots="{{false}}" bindchange="onMediaChange">
       <swiper-item wx:for="{{images}}" wx:key="id">
         <image wx:if="{{!item.failed && (index === mediaIndex || index === (mediaIndex + 1) % images.length || index === (mediaIndex + images.length - 1) % images.length)}}" src="{{item.usingOriginal ? item.url : (item.previewUrl || item.url)}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/>
-        <view wx:elif="{{item.failed}}" class="placeholder" data-id="{{item.id}}" bindtap="onRetryImage">图片加载失败，点击重试</view>
+        <view wx:elif="{{item.failed}}" class="placeholder" data-id="{{item.id}}" bindtap="onPreview">图片暂未加载，打开预览</view>
       </swiper-item>
     </swiper>
     <view wx:else class="placeholder empty-image">暂无图片</view>

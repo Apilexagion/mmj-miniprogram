@@ -211,7 +211,7 @@ Component({
       const seq=this.sequence, job={task:null,index:i};
       this.imageJob=job;
       const current=()=>this.opened&&this.sequence===seq&&this.imageJob===job;
-      const useRemote=()=>{ if (current()) this.setData({['gallery['+i+'].src']:row.url,['gallery['+i+'].usingOriginal']:true}); };
+      const useRemote=()=>{ if (current()) this.setData({['gallery['+i+'].src']:url,['gallery['+i+'].usingOriginal']:false}); };
       job.task=wx.downloadFile({url,timeout:15000,
         success:res=>{
           if (!current()) { removeTemporary(res.tempFilePath); return; }
@@ -266,7 +266,7 @@ Component({
       if (row.kind==='image'&&this.imageFiles.has(i)) {
         removeTemporary(this.imageFiles.get(i));
         this.imageFiles.delete(i);
-        this.setData({['gallery['+i+'].src']:row.url,['gallery['+i+'].usingOriginal']:true});
+        this.setData({['gallery['+i+'].src']:row.previewUrl||row.url,['gallery['+i+'].usingOriginal']:false});
         return;
       }
       this.setData({['gallery['+i+'].failed']:true,['gallery['+i+'].playing']:false});

@@ -75,8 +75,7 @@ Page({
     const i = this.data.images.findIndex(file => file.id === event.currentTarget.dataset.id);
     const image = this.data.images[i];
     if (!image) return;
-    if (image.previewUrl && !image.usingOriginal) this.setData({['images['+i+'].usingOriginal']:true});
-    else this.setData({['images['+i+'].failed']:true});
+    this.setData({['images['+i+'].failed']:true,['images['+i+'].usingOriginal']:false});
   },
   onRetryImage(event) {
     const i = this.data.images.findIndex(file => file.id === event.currentTarget.dataset.id);

@@ -9,7 +9,7 @@
           <swiper-item wx:for="{{gallery}}" wx:key="id"><view class="detail-media-frame">
             <block wx:if="{{item.kind === 'image'}}">
               <image wx:if="{{item.src && !item.failed && (index === mediaIndex || index === (mediaIndex + 1) % gallery.length || index === (mediaIndex + gallery.length - 1) % gallery.length)}}" class="detail-image" src="{{item.src}}" mode="aspectFit" data-index="{{index}}" data-id="{{item.id}}" bindload="onImageLoad" binderror="onMediaError" bindtap="onPreview"/>
-              <button wx:elif="{{item.failed}}" class="media-retry" data-index="{{index}}" data-id="{{item.id}}" bindtap="onRetryMedia">图片加载失败，点击重试</button>
+              <button wx:elif="{{item.failed}}" class="media-retry" data-index="{{index}}" data-id="{{item.id}}" bindtap="onPreview">图片暂未加载，打开预览</button>
               <view wx:else class="media-skeleton"/>
             </block>
             <block wx:else>

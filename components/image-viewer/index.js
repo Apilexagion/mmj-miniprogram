@@ -1,4 +1,5 @@
 const { getConfig } = require('../../config/public');
+const originalCache = require('../../utils/original-image-cache');
 const MIN_SCALE = 1;
 const MAX_SCALE = 4;
 const SWIPE_SLOP = 8;
@@ -228,6 +229,15 @@ Component({
       try {
         const origin=getConfig().origin;
         if (typeof request.url!=='string'||!request.url.startsWith(origin)||!/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(request.url.slice(origin.length))) throw new Error('原图地址无效');
+        const lease=originalCache.acquire(request.url);
+        if(lease){
+          request.cacheLease=lease;
+          request.cacheManaged=true;
+          request.filePath=lease.filePath;
+          request.finished=true;
+          this.showOriginal(request,lease.bytes);
+          return;
+        }
         const directory=wx.env?.USER_DATA_PATH;
         if (typeof directory!=='string'||!directory) throw new Error('原图存储目录不可用');
         request.filePath=directory.replace(/\/$/,'')+'/mmj-gallery-original-'+Date.now()+'-'+(++originalFileSequence)+'.png';
@@ -236,12 +246,7 @@ Component({
             request.finished=true;
             if (!this.originalCurrent(request)) { this.releaseOriginalFile(request); return; }
             if (result.statusCode!==200||result.filePath!==request.filePath) { this.failOriginal(request,result.statusCode===200?'原图保存失败，请重试':'原图下载失败，请重试'); return; }
-            this.clearOriginalWait();
-            this.setData({detailState:'decoding',detailFile:request.filePath,detailProgress:100,detailWaiting:false});
-            this.originalWaitTimer=setTimeout(()=>{
-              this.originalWaitTimer=null;
-              if(this.originalCurrent(request)&&this.data.detailState==='decoding')this.failOriginal(request,'原图显示超时，请重试');
-            },20000);
+            this.showOriginal(request);
           },
           fail:error=>{ request.finished=true; if(this.originalCurrent(request))this.failOriginal(request,/timeout/i.test(error?.errMsg||'')?'原图下载超时，请检查网络后重试':'原图下载失败，请重试');else this.releaseOriginalFile(request); },
           complete:()=>{ if(!this.originalCurrent(request))this.releaseOriginalFile(request); }
@@ -261,6 +266,29 @@ Component({
           this.setData({detailBytes:bytes,detailTotal:known?expected:0,detailBytesLabel:byteLabel(bytes),detailProgress:percent,detailWaiting:received?false:this.data.detailWaiting});
         });
       } catch (_) { this.failOriginal(request,'原图无法开始下载，请重试'); }
+    },
+    showOriginal(request,bytes) {
+      if(!this.originalCurrent(request)||this.closed||this.disposed)return;
+      this.clearOriginalWait();
+      const size=Number.isSafeInteger(bytes)&&bytes>0?{detailBytes:bytes,detailTotal:bytes,detailBytesLabel:byteLabel(bytes)}:{};
+      this.setData({...size,detailState:'decoding',detailFile:request.filePath,detailProgress:100,detailWaiting:false});
+      this.originalWaitTimer=setTimeout(()=>{
+        this.originalWaitTimer=null;
+        if(this.originalCurrent(request)&&this.data.detailState==='decoding')this.failOriginal(request,'原图显示超时，请重试');
+      },20000);
+    },
+    cacheOriginal(request) {
+      if(request.cacheManaged||!this.originalCurrent(request)||this.closed||this.disposed)return;
+      try{
+        const fs=wx.getFileSystemManager();
+        if(typeof fs.stat!=='function')return;
+        fs.stat({path:request.filePath,recursive:false,success:result=>{
+          if(!this.originalCurrent(request)||this.closed||this.disposed||this.data.detailState!=='ready'||request.cacheManaged)return;
+          const bytes=result.stats?.size;
+          const lease=originalCache.retain(request.url,request.filePath,bytes);
+          if(lease){request.cacheLease=lease;request.cacheManaged=true;}
+        },fail(){}});
+      }catch(_){}
     },
     clearOriginalWait() {
       if(this.originalWaitTimer)clearTimeout(this.originalWaitTimer);
@@ -286,6 +314,10 @@ Component({
     },
     releaseOriginalFile(request) {
       if(request&&this.closingOriginal===request)return;
+      if(request?.cacheManaged){
+        if(request.cacheLease){originalCache.release(request.cacheLease);request.cacheLease=null;}
+        return;
+      }
       this.deleteOriginalFile(request?.filePath);
     },
     releaseClosingOriginal() {
@@ -297,6 +329,7 @@ Component({
       if (!this.originalCurrent(request)) return;
       this.clearOriginalWait();
       this.original=null;
+      if(request.cacheLease)originalCache.invalidate(request.cacheLease);
       this.releaseOriginalFile(request);
       this.setData({...emptyDetail,detailState:'error',detailError:message});
     },
@@ -309,12 +342,18 @@ Component({
       this.originalSequence=(this.originalSequence||0)+1;
       if (request) {
         if(preserveDisplay&&request.finished&&this.data.detailState==='ready')this.closingOriginal=request;
+        try{request.task?.offProgressUpdate?.();}catch(_){}
         if (!request.finished) { try { request.task?.abort(); } catch (_) {} }
         this.releaseOriginalFile(request);
       }
       if (reset) this.setData({...emptyDetail,detailGeneration:this.originalSequence});
     },
-    onCancelDetail() { if(!this.closed&&!this.disposed)this.cancelDetail(); },
+    onCancelDetail() {
+      if(this.closed||this.disposed)return;
+      this.onControlTouch();
+      this.cancelDetail();
+      this.returnToRest();
+    },
     onControlTouch() { if(this.closed||this.disposed)return; this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; },
     onDownloadTouch() { if(this.closed||this.disposed)return; this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; this.returnToRest(); },
     onViewerTouch() {},
@@ -328,9 +367,14 @@ Component({
       const {width,height}=event.detail;
       if (width>0&&height>0) this.photoSizes.set(this.data.position,{width,height});
       this.setData({detailState:'ready'});
+      this.cacheOriginal(this.original);
     },
     onDetailError(event) {
-      if (this.data.detailState==='decoding'&&this.detailFromEvent(event)) this.failOriginal(this.original,'原图显示失败，请重试');
+      if (this.data.detailState==='decoding'&&this.detailFromEvent(event)) {
+        const cached=!!this.original.cacheManaged;
+        this.failOriginal(this.original,'原图显示失败，请重试');
+        if(cached)this.onDetail();
+      }
     },
     constrain(x,y,scale) {
       const {stageWidth:w,stageHeight:h,position,angle} = this.data;
