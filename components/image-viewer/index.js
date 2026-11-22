@@ -161,7 +161,7 @@ Component({
       this.startMotion('rotate',{...initialFrame,...emptyDismiss,angle,renderAngle:this.data.angle+delta,...direction(angle)},ROTATE_MS);
     },
     onClose() {this.closePreview(false);},
-    closePreview(dismiss=false) {
+    closePreview(dismiss=false,dismissVertical=!this.data.vertical) {
       if(this.closed||this.disposed)return;
       const preserveFrame=this.pinchHandoff||this.data.pinchCarryScale!==1;
       this.gesture=null;
@@ -172,9 +172,9 @@ Component({
       const detail=this.positionDetail();
       const patch={closing:true};
       if(dismiss){
-        const {vertical,dismissX,dismissY,stageWidth,stageHeight}=this.data;
-        const offset=vertical?dismissX:dismissY,span=(vertical?stageWidth:stageHeight)||600;
-        Object.assign(patch,{dismissX:vertical?(offset<0?-span:span):0,dismissY:vertical?0:(offset<0?-span:span),dismissProgress:1,motion:'dismiss-exit',motionMs:CLOSE_MS});
+        const {dismissX,dismissY,stageWidth,stageHeight}=this.data;
+        const offset=dismissVertical?dismissY:dismissX,span=(dismissVertical?stageHeight:stageWidth)||600;
+        Object.assign(patch,{dismissX:dismissVertical?0:(offset<0?-span:span),dismissY:dismissVertical?(offset<0?-span:span):0,dismissProgress:1,motion:'dismiss-exit',motionMs:CLOSE_MS});
       }
       this.setData(patch);
       this.closeTimer=setTimeout(()=>{
@@ -315,6 +315,7 @@ Component({
       if (reset) this.setData({...emptyDetail,detailGeneration:this.originalSequence});
     },
     onCancelDetail() { if(!this.closed&&!this.disposed)this.cancelDetail(); },
+    onControlTouch() { if(this.closed||this.disposed)return; this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; },
     onDownloadTouch() { if(this.closed||this.disposed)return; this.gesture=null; this.cancelTap(); this.touchTapUntil=Date.now()+DOUBLE_TAP_MS; this.returnToRest(); },
     onViewerTouch() {},
     detailFromEvent(event) {
@@ -372,7 +373,7 @@ Component({
     beginSingle(touch, allowSwipe) {
       if(!allowSwipe)this.cancelTap();
       const {x,y,scale,pinchCarryScale} = this.data, handoff=this.pinchHandoff;
-      this.gesture={kind:handoff||scale>MIN_SCALE?'pan':allowSwipe?'swipe':'ignored',handoff,carry:pinchCarryScale,point:point(touch),x,y,started:Date.now(),aligned:false,tapCandidate:allowSwipe&&!handoff};
+      this.gesture={kind:handoff||scale>MIN_SCALE?'pan':allowSwipe?'swipe':'ignored',handoff,carry:pinchCarryScale,point:point(touch),x,y,started:Date.now(),aligned:false,zoomDismiss:allowSwipe&&scale>MIN_SCALE&&!handoff,tapCandidate:allowSwipe&&!handoff};
     },
     finishTap(tap, now, started=now) {
       if(this.activeMotion||this.closed||this.disposed)return;
@@ -429,10 +430,20 @@ Component({
       } else if (touches.length === 1 && gesture) {
         if (gesture.kind === 'pinch') { this.beginSingle(touches[0],false); return; }
         const current=point(touches[0]), dx=current.x-gesture.point.x, dy=current.y-gesture.point.y;
-        if (Math.hypot(dx,dy)>SWIPE_SLOP) { gesture.tapCandidate=false; this.cancelTap(); }
+        const moved=Math.hypot(dx,dy)>SWIPE_SLOP;
+        if (moved) { gesture.tapCandidate=false; this.cancelTap(); }
+        if(gesture.kind==='pan'&&gesture.zoomDismiss&&!gesture.aligned&&moved){
+          gesture.aligned=true;
+          if(Math.abs(dy)>=Math.abs(dx)*1.2){
+            gesture.kind='dismiss';
+            gesture.dismissVertical=true;
+            this.setData({x:gesture.x,y:gesture.y});
+          }
+        }
         if (gesture.kind === 'pan') this.setData(gesture.handoff?{x:gesture.x+dx/gesture.carry,y:gesture.y+dy/gesture.carry}:this.constrain(gesture.x+dx,gesture.y+dy,this.data.scale));
         if (gesture.kind === 'swipe' || gesture.kind === 'dismiss') {
-          const along=(this.data.vertical?dy:dx)*this.data.axisSign,across=this.data.vertical?dx:dy;
+          const dismissVertical=gesture.dismissVertical??!this.data.vertical;
+          const along=(this.data.vertical?dy:dx)*this.data.axisSign,across=dismissVertical?dy:dx;
           if (!gesture.aligned && Math.max(Math.abs(along),Math.abs(across)) >= SWIPE_SLOP) {
             if(Math.abs(across)>=Math.abs(along)*1.2)gesture.kind='dismiss';
             else if(Math.abs(along)>=Math.abs(across)*1.2){if(this.data.photos.length<2){gesture.kind='ignored';return;}}
@@ -441,9 +452,9 @@ Component({
           }
           if (gesture.aligned) {
             if(gesture.kind==='dismiss'){
-              const span=(this.data.vertical?this.data.stageWidth:this.data.stageHeight)||600;
+              const span=(dismissVertical?this.data.stageHeight:this.data.stageWidth)||600;
               const offset=clamp(across,-span,span);
-              this.setData({dismissX:this.data.vertical?offset:0,dismissY:this.data.vertical?0:offset,dismissProgress:Math.abs(offset)/span});
+              this.setData({dismissX:dismissVertical?0:offset,dismissY:dismissVertical?offset:0,dismissProgress:Math.abs(offset)/span});
             }else{
               const limit=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
               this.setData({drag:clamp(along,-limit,limit),dragSide:along>0?-1:1});
@@ -470,9 +481,10 @@ Component({
       }
       this.cancelTap();
       if(gesture?.kind==='dismiss'&&gesture.aligned){
-        const span=(vertical?stageWidth:stageHeight)||600,offset=vertical?this.data.dismissX:this.data.dismissY;
+        const dismissVertical=gesture.dismissVertical??!vertical;
+        const span=(dismissVertical?stageHeight:stageWidth)||600,offset=dismissVertical?this.data.dismissY:this.data.dismissX;
         const threshold=Date.now()-gesture.started<240?Math.max(52,span*.12):Math.max(80,span*.22);
-        if(Math.abs(offset)>=threshold){this.closePreview(true);return;}
+        if(Math.abs(offset)>=threshold){this.closePreview(true,dismissVertical);return;}
       }
       if (gesture?.kind === 'swipe' && gesture.aligned) {
         const threshold=Date.now()-gesture.started<240?36:Math.max(56,(vertical?stageHeight:stageWidth)*.18);
