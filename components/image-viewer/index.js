@@ -140,6 +140,7 @@ Component({
       this.cancelDetail();
       const angle=this.data.angle;
       this.setData({...initialFrame,...emptyDismiss,angle,renderAngle:angle,...direction(angle),motion:'',motionMs:0,position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1});
+      this.restoreOriginalCache();
       if(notify&&!this.disposed)this.triggerEvent('change',this.positionDetail());
     },
     step(delta) {
@@ -203,6 +204,24 @@ Component({
       if (i >= 0) this.setData({['states['+i+']']:'error'});
     },
     onPhotoRetry() { if(this.closed||this.disposed)return; this.cancelTap(); this.setData({['states['+this.data.position+']']:''}); },
+    originalUrlAllowed(url) {
+      const origin=getConfig().origin;
+      return typeof url==='string'&&url.startsWith(origin)&&/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(url.slice(origin.length));
+    },
+    restoreOriginalCache() {
+      if(this.closed||this.disposed)return;
+      const {photos,position}=this.data,photo=photos[position];
+      try{
+        if(!this.originalUrlAllowed(photo?.detailSrc))return;
+        const lease=originalCache.acquire(photo.detailSrc);
+        if(!lease)return;
+        const generation=this.originalSequence=(this.originalSequence||0)+1;
+        const request={generation,position,id:photo.id,url:photo.detailSrc,task:null,filePath:lease.filePath,finished:true,total:lease.bytes,lastBytes:lease.bytes,cacheLease:lease,cacheManaged:true,restored:true};
+        this.original=request;
+        this.setData({...emptyDetail,detailGeneration:generation});
+        this.showOriginal(request,lease.bytes);
+      }catch(_){}
+    },
     onDetail() {
       this.cancelTap();
       if(this.closed||this.disposed)return;
@@ -227,8 +246,7 @@ Component({
       this.setData({...emptyDetail,detailState:'loading',detailProgress:0,detailTotal:total,detailGeneration:generation});
       this.armOriginalWait(request);
       try {
-        const origin=getConfig().origin;
-        if (typeof request.url!=='string'||!request.url.startsWith(origin)||!/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(request.url.slice(origin.length))) throw new Error('原图地址无效');
+        if (!this.originalUrlAllowed(request.url)) throw new Error('原图地址无效');
         const lease=originalCache.acquire(request.url);
         if(lease){
           request.cacheLease=lease;
@@ -280,6 +298,8 @@ Component({
     cacheOriginal(request) {
       if(request.cacheManaged||!this.originalCurrent(request)||this.closed||this.disposed)return;
       try{
+        const remembered=originalCache.remember(request.url,request.filePath);
+        if(remembered){request.cacheLease=remembered;request.cacheManaged=true;return;}
         const fs=wx.getFileSystemManager();
         if(typeof fs.stat!=='function')return;
         fs.stat({path:request.filePath,recursive:false,success:result=>{
@@ -371,9 +391,9 @@ Component({
     },
     onDetailError(event) {
       if (this.data.detailState==='decoding'&&this.detailFromEvent(event)) {
-        const cached=!!this.original.cacheManaged;
+        const retry=!!this.original.cacheManaged&&!this.original.restored;
         this.failOriginal(this.original,'原图显示失败，请重试');
-        if(cached)this.onDetail();
+        if(retry)this.onDetail();
       }
     },
     constrain(x,y,scale) {
@@ -389,10 +409,10 @@ Component({
     beginPinch(touches) {
       this.cancelTap();
       const a=point(touches[0]),b=point(touches[1]), center=midpoint(a,b), stage=this.stage;
-      const {x,y,scale,dismissX,dismissY,dismissProgress,pinchCarryScale} = this.data;
+      const {x,y,scale,dismissX,dismissY,dismissProgress,pinchCarryScale,drag,vertical,axisSign} = this.data;
       const canvasScale=(1-dismissProgress*.12)*pinchCarryScale;
-      const visualScale=scale*canvasScale,physicalX=dismissX+canvasScale*x,physicalY=dismissY+canvasScale*y;
-      const handoff=this.pinchHandoff||!!(dismissX||dismissY||dismissProgress)||pinchCarryScale!==1;
+      const visualScale=scale*canvasScale,physicalX=dismissX+canvasScale*(x+(vertical?0:drag*axisSign)),physicalY=dismissY+canvasScale*(y+(vertical?drag*axisSign:0));
+      const handoff=this.pinchHandoff||!!(dismissX||dismissY||dismissProgress||drag)||pinchCarryScale!==1;
       const originX = stage ? stage.left+stage.width/2 : center.x;
       const originY = stage ? stage.top+stage.height/2 : center.y;
       const minimum=handoff?(this.pinchHandoff?this.pinchMinimum:clamp(canvasScale,.88,1)):MIN_SCALE;
@@ -478,18 +498,32 @@ Component({
         if (moved) { gesture.tapCandidate=false; this.cancelTap(); }
         if(gesture.kind==='pan'&&gesture.zoomDismiss&&!gesture.aligned&&moved){
           gesture.aligned=true;
-          const {vertical,photos}=this.data;
+          const {vertical}=this.data;
           const along=vertical?dy:dx,across=vertical?dx:dy;
-          if(Math.abs(across)>=Math.abs(along)*1.2){
-            gesture.kind='dismiss';
-            gesture.dismissVertical=!vertical;
-            this.setData({x:gesture.x,y:gesture.y});
-          }else if(vertical&&photos.length>1&&Math.abs(along)>=Math.abs(across)*1.2){
-            gesture.kind='swipe';
-            this.setData({x:gesture.x,y:gesture.y});
+          if(Math.abs(across)>=Math.abs(along)*1.2)gesture.edgeAxis='across';
+          else if(Math.abs(along)>=Math.abs(across)*1.2)gesture.edgeAxis='along';
+        }
+        if (gesture.kind === 'pan') {
+          if(gesture.handoff)this.setData({x:gesture.x+dx/gesture.carry,y:gesture.y+dy/gesture.carry});
+          else{
+            const rawX=gesture.x+dx,rawY=gesture.y+dy,bounded=this.constrain(rawX,rawY,this.data.scale);
+            const {vertical,axisSign,photos}=this.data;
+            const along=(vertical?rawY-bounded.y:rawX-bounded.x)*axisSign,across=vertical?rawX-bounded.x:rawY-bounded.y;
+            const patch={...bounded,...emptyDismiss,drag:0};
+            gesture.edgeKind='';
+            if(gesture.zoomDismiss&&gesture.edgeAxis==='along'&&photos.length>1&&Math.abs(along)>SWIPE_SLOP){
+              const span=(vertical?this.data.stageHeight:this.data.stageWidth)||360;
+              gesture.edgeKind='swipe';
+              Object.assign(patch,{drag:clamp(along,-span,span),dragSide:along>0?-1:1});
+            }else if(gesture.zoomDismiss&&gesture.edgeAxis==='across'&&Math.abs(across)>SWIPE_SLOP){
+              const span=(vertical?this.data.stageWidth:this.data.stageHeight)||600,offset=clamp(across,-span,span);
+              gesture.edgeKind='dismiss';
+              gesture.dismissVertical=!vertical;
+              Object.assign(patch,{dismissX:vertical?offset:0,dismissY:vertical?0:offset,dismissProgress:Math.abs(offset)/span});
+            }
+            this.setData(patch);
           }
         }
-        if (gesture.kind === 'pan') this.setData(gesture.handoff?{x:gesture.x+dx/gesture.carry,y:gesture.y+dy/gesture.carry}:this.constrain(gesture.x+dx,gesture.y+dy,this.data.scale));
         if (gesture.kind === 'swipe' || gesture.kind === 'dismiss') {
           const dismissVertical=gesture.dismissVertical??!this.data.vertical;
           const along=(this.data.vertical?dy:dx)*this.data.axisSign,across=dismissVertical?dy:dx;
@@ -529,13 +563,13 @@ Component({
         }
       }
       this.cancelTap();
-      if(gesture?.kind==='dismiss'&&gesture.aligned){
+      if((gesture?.kind==='dismiss'||gesture?.edgeKind==='dismiss')&&gesture.aligned){
         const dismissVertical=gesture.dismissVertical??!vertical;
         const span=(dismissVertical?stageHeight:stageWidth)||600,offset=dismissVertical?this.data.dismissY:this.data.dismissX;
         const threshold=Date.now()-gesture.started<240?Math.max(52,span*.12):Math.max(80,span*.22);
         if(Math.abs(offset)>=threshold){this.closePreview(true,dismissVertical);return;}
       }
-      if (gesture?.kind === 'swipe' && gesture.aligned) {
+      if ((gesture?.kind === 'swipe'||gesture?.edgeKind==='swipe') && gesture.aligned) {
         const threshold=Date.now()-gesture.started<240?36:Math.max(56,(vertical?stageHeight:stageWidth)*.18);
         if (Math.abs(drag) >= threshold) { this.step(drag>0?-1:1); return; }
       }
