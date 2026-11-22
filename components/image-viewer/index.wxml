@@ -25,7 +25,7 @@
     <text wx:elif="{{detailState === 'error'}}" class="viewer-download-error {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms">{{detailError}}，当前图片仍可查看</text>
   </view>
   <view class="viewer-footer {{motion === 'dismiss-return' || motion === 'dismiss-exit' || motion === 'pinch-settle' ? 'viewer-chrome-motion' : ''}}" style="padding-bottom:calc(16rpx + {{safeBottom}}px);opacity:{{dismissProgress + (1 - pinchCarryScale) / 0.12 < 0.5 ? 1 - (dismissProgress + (1 - pinchCarryScale) / 0.12) * 2 : 0}};transition-duration:{{motionMs}}ms">
-    <text class="viewer-hint">{{scale > 1 ? '左右拖动查看 · 上下拖动关闭' : (photos.length > 1 ? (vertical ? '上下切换 · ' : '左右切换 · ') : '') + (vertical ? '左右拖动关闭' : '上下拖动关闭')}} · 双指缩放 · 双击放大/还原 · 单击关闭</text>
+    <text class="viewer-hint">{{scale > 1 ? (vertical ? (photos.length > 1 ? '上下切换' : '上下拖动查看') + ' · 左右拖动关闭' : '左右拖动查看 · 上下拖动关闭') : (photos.length > 1 ? (vertical ? '上下切换 · ' : '左右切换 · ') : '') + (vertical ? '左右拖动关闭' : '上下拖动关闭')}} · 双指缩放 · 双击放大/还原 · 单击关闭</text>
     <view class="viewer-toolbar" bindtouchstart="onControlTouch">
       <button wx:if="{{photos.length > 1}}" data-control="previous" data-step="-1" catchtap="onStep" disabled="{{closing || motion}}" aria-label="上一张">上一张</button>
       <button data-control="rotate-left" data-step="-90" catchtap="onRotate" disabled="{{closing || motion}}" aria-label="向左旋转">↶</button>

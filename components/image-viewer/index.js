@@ -478,9 +478,14 @@ Component({
         if (moved) { gesture.tapCandidate=false; this.cancelTap(); }
         if(gesture.kind==='pan'&&gesture.zoomDismiss&&!gesture.aligned&&moved){
           gesture.aligned=true;
-          if(Math.abs(dy)>=Math.abs(dx)*1.2){
+          const {vertical,photos}=this.data;
+          const along=vertical?dy:dx,across=vertical?dx:dy;
+          if(Math.abs(across)>=Math.abs(along)*1.2){
             gesture.kind='dismiss';
-            gesture.dismissVertical=true;
+            gesture.dismissVertical=!vertical;
+            this.setData({x:gesture.x,y:gesture.y});
+          }else if(vertical&&photos.length>1&&Math.abs(along)>=Math.abs(across)*1.2){
+            gesture.kind='swipe';
             this.setData({x:gesture.x,y:gesture.y});
           }
         }
