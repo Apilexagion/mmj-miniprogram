@@ -27,12 +27,12 @@ async function save(){
  try{data=dictionaryChanges(form,kind.value,original.value);if(original.value&&form.parentId===original.value.id)throw new Error('分类不能以自己作为上级');if(!Object.keys(data).length){notice.value='没有实际修改，未发送写请求';dialog.value=false;return;}}
  catch(e){error.value=e.message;return;}
  const rev=identityRevision();busy.value=true;error.value='';
- try{if(original.value)await updateDictionary(kind.value,original.value.id,data);else await createDictionary(kind.value,data);if(task.isCurrent(rev)){notice.value='字典已保存';dialog.value=false;load();}}
+ try{if(original.value)await updateDictionary(kind.value,original.value.id,data,original.value.etag);else await createDictionary(kind.value,data);if(task.isCurrent(rev)){notice.value='字典已保存';dialog.value=false;load();}}
  catch(e){if(task.isCurrent(rev)){error.value=e.message;requestId.value=e.requestId||'';}}
  finally{if(task.isCurrent(rev))busy.value=false;}
 }
 async function remove(row){if(busy.value||!managing.value)return;try{await ElMessageBox.confirm(`删除未引用的${title.value}“${row.name}”？存在历史内容或子分类引用时，服务端会拒绝；可选择改为停用。`,'确认删除字典',{confirmButtonText:'确认删除未引用字典',cancelButtonText:'取消',type:'warning'});}catch{return;}
- const rev=identityRevision();busy.value=true;error.value='';try{await deleteDictionary(kind.value,row.id);if(task.isCurrent(rev)){notice.value='未引用字典已删除';load();}}catch(e){if(task.isCurrent(rev)){error.value=e.message;requestId.value=e.requestId||'';}}finally{if(task.isCurrent(rev))busy.value=false;}}
+ const rev=identityRevision();busy.value=true;error.value='';try{await deleteDictionary(kind.value,row.id,row.etag);if(task.isCurrent(rev)){notice.value='未引用字典已删除';load();}}catch(e){if(task.isCurrent(rev)){error.value=e.message;requestId.value=e.requestId||'';}}finally{if(task.isCurrent(rev))busy.value=false;}}
 watch(kind,()=>{candidateCategory.value=null;selectedParent.value=null;q.value='';enabled.value='';tagKind.value='';page.value=1;dialog.value=false;error.value='';notice.value='';load();});load();
 </script>
 <template><AdminLayout><div class="page-title"><h1>{{title}}管理</h1><ManualOrder v-if="managing" :kind="kind" :scope="kind==='categories'?{parentId:selectedParent?.id||'null'}:{}" :disabled="busy" @changed="load"/><el-button v-if="managing" type="primary" :disabled="busy||kind==='categories'&&selectedParent?.enabled===false" @click="open()">新增{{kind==='categories'?(selectedParent?'二级分类':'一级分类'):title}}</el-button></div>

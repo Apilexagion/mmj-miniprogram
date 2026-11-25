@@ -12,8 +12,8 @@ export async function listDictionary(kind,query={},signal){
  return request(path(kind),{query,signal});
 }
 export const createDictionary=(kind,data)=>request(path(kind),{method:'POST',data});
-export const updateDictionary=(kind,id,data)=>request(path(kind)+'/'+requireId(id),{method:'PATCH',data});
-export const deleteDictionary=(kind,id)=>request(path(kind)+'/'+requireId(id),{method:'DELETE'});
+export const updateDictionary=(kind,id,data,etag)=>request(path(kind)+'/'+requireId(id),{method:'PATCH',data,ifMatch:etag});
+export const deleteDictionary=(kind,id,etag)=>request(path(kind)+'/'+requireId(id),{method:'DELETE',ifMatch:etag});
 export const updateMaterialOption=(row,data)=>request(path('material-options')+'/'+requireId(row.id),{method:'PATCH',data,ifMatch:`"material-option-${row.id}-v${row.version}"`});
 // 只查找当前引用的元信息，不把第一页当完整字典。最多1000个候选，超出时明确失败。
 export async function findDictionary(kind,id,name,query={},signal){
