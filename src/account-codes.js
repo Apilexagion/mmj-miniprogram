@@ -6,7 +6,7 @@ export const codeCollision=e=>e?.code==='ER_DUP_ENTRY'&&/uq_accounts_code/.test(
 const unavailable=(code,message)=>new AuthError(503,code,message);
 // 最终唯一性由数据库保证；write必须是同一事务中的单条INSERT或UPDATE，不能使用广义upsert。
 export async function allocateAccountCode(tx,role,write,{random=randomInt,maxAttempts=32}={}){
- if(!['customer','employee','admin','super_admin'].includes(role))throw unavailable('ACCOUNT_CODE_ROLE_INVALID','编号角色无效');
+ if(!['customer','employee','admin','super_admin','designer'].includes(role))throw unavailable('ACCOUNT_CODE_ROLE_INVALID','编号角色无效');
  for(let attempt=0;attempt<maxAttempts;attempt++){
   let code;
   if(role==='customer')code=String(random(100000,1000000));

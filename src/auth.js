@@ -8,7 +8,7 @@ export class AuthError extends Error {
   constructor(status,code,message){super(message);this.status=status;this.code=code;}
 }
 const error=(status,code,message)=>new AuthError(status,code,message);
-const backendRoles=['employee','admin','super_admin'];
+const backendRoles=['employee','admin','super_admin','designer'];
 const digest=token=>createHash('sha256').update(token).digest();
 const cookieName='__Host-mmj_session';
 const lanCookieName='mmj_lan_session';
@@ -233,10 +233,12 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
      await audit(tx,req,'auth.password.change','success',a.id);return true;
    });
    if(!changed)throw error(401,'UNAUTHORIZED','原密码无效');
+    authMediaRevoke(req.identity.account.id);
    const cookie=webCookie(req);res.clearCookie(cookie.name,cookie.flags);res.status(204).end();
  });
  router.post('/auth/logout',async(req,res)=>{
    const c=credential(req);
+    let revokedAccount=null;
    if(c?.channel==='web')webRequest(req,true);
    if(c)await database.transaction(async tx=>{
      const a=await session(tx,c,true);
@@ -245,7 +247,9 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
      if(c.channel==='web')csrf(req,a);
      await tx.query('DELETE FROM auth_sessions WHERE token_hash=?',[digest(c.token)]);
      await audit(tx,req,'auth.logout','success',a.id);
+      revokedAccount=String(a.id);
    });
+    if(revokedAccount!==null)authMediaRevoke(revokedAccount);
    if(c?.channel==='web'){const cookie=webCookie(req);res.clearCookie(cookie.name,cookie.flags);}
    res.status(204).end();
  });
@@ -277,5 +281,8 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    if(a.channel!=='web'||!roles.includes(a.role))throw error(403,'FORBIDDEN','无权访问');
    webRequest(req,false);if(a.must_change_password)throw error(403,'PASSWORD_CHANGE_REQUIRED','请先修改密码');return a;
  }
- return {router,requireIdentity,recheckWrite,recheckCustomer,recheckWeb};
+  // 媒体模块在createApp装配后挂到返回对象，避免闭包持有过期引用。
+  const api={router,requireIdentity,recheckWrite,recheckCustomer,recheckWeb};
+  function authMediaRevoke(accountId){api.media?.revokeAccount(String(accountId));}
+  return api;
 }

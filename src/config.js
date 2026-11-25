@@ -27,6 +27,7 @@ export function loadConfig(env = process.env) {
     port: integer('API_PORT', 13102, env.NODE_ENV === 'test' ? 0 : 1, 65535),
     logDir,
     storageVerified: verified,
+    designerWorkflowEnabled: env.DESIGNER_WORKFLOW_ENABLED === 'true',
     // Compose显式提供两个挂载路径后启用媒体存储就绪检查；保留基础API的独立健康契约。
     media:env.MEDIA_CONTAINER_DIR&&env.UPLOAD_CONTAINER_DIR?Object.freeze({
       dir:env.MEDIA_CONTAINER_DIR??'/srv/mmj/media',uploadDir:env.UPLOAD_CONTAINER_DIR??'/srv/mmj/uploads',

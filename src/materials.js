@@ -1,3 +1,4 @@
+import {assertWorkResourceUnused} from './designer-media-access.js';
 import { Router } from 'express';
 import {W,M,failure,invalid,conflict,missing,own,keys,id,text,integer,ids,like,stamp,expected,checkVersion,mapped,createContentTools} from './content-common.js';
 import {contentMediaDTO,parseMediaBody,replaceMedia} from './media.js';
@@ -220,7 +221,7 @@ export function createMaterials(config,database,auth){
   const data=await write(req,M,'dictionary.update',table,target,async(tx,actor)=>{
    const rows=kind==='categories'?await categories(tx,true):await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);const row=rows.find(r=>String(r.id)===target);if(!row)throw missing();
    if(kind==='categories')await validateCategory(tx,value,row,rows);
-   if(kind==='tags'&&own(value,'kind')&&value.kind!==row.kind){const [used]=await tx.query('SELECT id FROM content_tags WHERE tag_id=? LIMIT 1 FOR UPDATE',[target]);if(used)throw conflict('已引用标签不能直接改变类型');}
+   if(kind==='tags'&&own(value,'kind')&&value.kind!==row.kind){await assertWorkResourceUnused(tx,'tag',target);const [used]=await tx.query('SELECT id FROM content_tags WHERE tag_id=? LIMIT 1 FOR UPDATE',[target]);if(used)throw conflict('已引用标签不能直接改变类型');}
    const changed=Object.keys(value).filter(k=>String(value[k])!==String(row[k]));
    if(changed.length){await tx.query('UPDATE '+table+' SET '+changed.map(k=>k+'=?').join(',')+' WHERE id=?',[...changed.map(k=>value[k]),target]);await audit(tx,req,actor,'dictionary.update',table,target,{fields:Object.keys(req.body)});}
    return dictDTO({...row,...value});
@@ -230,6 +231,7 @@ export function createMaterials(config,database,auth){
   const kind=dictionaryKind(req),target=id(req.params.id),table=tableFor(kind);keys(req.body??{},[]);
   await write(req,M,'dictionary.delete',table,target,async(tx,actor)=>{
    const rows=kind==='categories'?await categories(tx,true):await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);const row=rows.find(r=>String(r.id)===target);if(!row)throw missing();
+   if(kind==='tags')await assertWorkResourceUnused(tx,'tag',target);
    if(kind==='categories'){const [option]=await tx.query('SELECT id FROM material_filter_options WHERE category_id=? LIMIT 1 FOR UPDATE',[target]);if(option)throw conflict('规格存在属性候选，请停用保留历史，不能删除');}
    if(kind==='categories'&&rows.some(r=>String(r.parent_id)===target))throw conflict('分类含有子分类，不能删除');
    const [used]=await tx.query(kind==='tags'?'SELECT id FROM content_tags WHERE tag_id=? LIMIT 1 FOR UPDATE':'SELECT id FROM materials WHERE '+(kind==='categories'?'category_id':'brand_id')+'=? LIMIT 1 FOR UPDATE',[target]);if(used)throw conflict('字典仍被内容引用，不能删除');

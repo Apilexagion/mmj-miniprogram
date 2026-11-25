@@ -12,9 +12,10 @@ export function slidingLimit(clock=Date.now,capacity=10000){
 }
 export function adminRequestClass(method,path){
  if(/^\/media\/[1-9]\d*\/content$/.test(path))return 'media';
+ if(/^\/admin\/contents\/plans\/[1-9]\d*(?:\/materials\/[1-9]\d*)?\/media\/[1-9]\d*\/preview$/.test(path))return 'media';
  if(path.startsWith('/admin/auth/')||path==='/auth/logout')return 'security';
  if(/^\/admin\/excel-imports(?:\/|$)/.test(path)||/^\/admin\/(?:import-limits|import-templates|import-examples)(?:\/|$)/.test(path))return 'transfer';
- if(method==='POST'&&path==='/admin/media'||/^\/admin\/media\/[1-9]\d*\/(?:preview|content)$/.test(path))return 'media';
+ if(method==='POST'&&['/admin/media','/admin/designer/media'].includes(path)||/^\/admin\/(?:designer\/)?media\/[1-9]\d*\/(?:preview|content)$/.test(path))return 'media';
  if((method!=='GET')&&(/^\/admin\/(?:accounts|design-access)(?:\/|$)/.test(path)))return 'security';
  return 'business';
 }

@@ -6,8 +6,20 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const version = '001';
-export const filename = '001_initial_business.sql';
+// 表结构摘要使用截至对应版本的新增表，保留原台账哈希算法。
+export const migrations = Object.freeze([
+  { filename: '001_initial_business.sql' },
+  { filename: '002_customer_profile.sql' },
+  { filename: '003_media_purpose.sql' },
+  { filename: '004_material_filter_options.sql', newTable: 'material_filter_options' },
+  { filename: '005_home_banner_types.sql' },
+  { filename: '006_account_codes.sql' },
+  { filename: '007_plan_access.sql', newTable: 'customer_design_access' },
+  { filename: '008_home_display.sql' },
+  { filename: '009_designer_workflow.sql', newTables: Object.freeze(['design_plan_drafts','design_plan_submissions','design_plan_work_refs']) },
+].map(entry => Object.freeze({ ...entry, version: entry.filename.slice(0, 3) })));
+export const {version, filename} = migrations[0];
+export const migrationTables = appliedCount => migrations.slice(0, appliedCount).flatMap(({newTable,newTables}) => newTables ?? (newTable ? [newTable] : []));
 export const businessTables = ['accounts','auth_sessions','material_categories','brands','tags','materials','design_plans','renovation_cases','content_tags','plan_materials','favorites','media_files','home_items','media_refs','audit_logs'];
 export const hash = value => createHash('sha256').update(value).digest('hex');
 const literal = value => "'" + String(value).replaceAll("'", "''") + "'";
@@ -28,7 +40,7 @@ function docker(args) {
   return p.stdout.trim();
 }
 export function validateTarget(database) {
-  if (database !== 'mmj_renovation' && !/^mmj_task31_(test|failure)_[a-f0-9]{12}$/.test(database)) throw new Error('TARGET_NOT_ALLOWED');
+  if (database !== 'mmj_renovation' && !/^mmj_task31_(test|failure)_[a-f0-9]{12}$/.test(database) && !/^mmj_designer_[a-f0-9]{12}$/.test(database)) throw new Error('TARGET_NOT_ALLOWED');
 }
 
 // 一个持久mysql客户端会话：GET_LOCK跨所有DDL保持；批处理遇错退出，不启用--force。
@@ -114,8 +126,9 @@ export function verifyBackup(directory, expected) {
 
 function loadMigration() {
   const directory=path.join(root,'db/migrations');
-  const known=[filename,'002_customer_profile.sql','003_media_purpose.sql','004_material_filter_options.sql','005_home_banner_types.sql','006_account_codes.sql'];
-  if(readdirSync(directory).filter(n=>n.endsWith('.sql')).some(n=>!known.includes(n))) throw new Error('UNKNOWN_MIGRATION_FILES');
+  const known=migrations.map(entry=>entry.filename);
+  const available=readdirSync(directory).filter(n=>n.endsWith('.sql')).sort();
+  if(available.length!==known.length || available.some((name,i)=>name!==known[i])) throw new Error('UNKNOWN_MIGRATION_FILES');
   const bytes=readFileSync(path.join(directory,filename));
   const sql=bytes.toString('utf8').replace(/^--[^\n]*$/gm,'');
   const statements=sql.split(';').map(s=>s.trim()).filter(Boolean);
@@ -152,11 +165,10 @@ export async function migrate({database='mmj_renovation',apply=false,confirm=fal
     if(names.includes('schema_migrations')) {
       const rows=await db.query('SELECT version,filename,checksum,status,COALESCE(schema_hash,\'\') FROM schema_migrations ORDER BY version');
       const entries=rows.split('\n').map(r=>r.split('\t'));
-      const known=[['001',filename],['002','002_customer_profile.sql'],['003','003_media_purpose.sql'],['004','004_material_filter_options.sql'],['005','005_home_banner_types.sql'],['006','006_account_codes.sql']];
-      if(entries.length<1||entries.length>known.length||entries.some((e,i)=>e[0]!==known[i][0]||e[1]!==known[i][1]))throw new Error('UNKNOWN_MIGRATION_STATE');
+      if(entries.length<1||entries.length>migrations.length||entries.some((e,i)=>e[0]!==migrations[i].version||e[1]!==migrations[i].filename))throw new Error('UNKNOWN_MIGRATION_STATE');
       for(const entry of entries){const checksum=entry[0]==='001'?migration.checksum:hash(readFileSync(path.join(root,'db/migrations',entry[1])));if(entry[2]!==checksum)throw new Error('MIGRATION_CHECKSUM_CHANGED');if(entry[3]!=='applied')throw new Error('MIGRATION_INCOMPLETE_REVIEW_REQUIRED');}
       const fields=entries.at(-1);
-      const extras=['004','005','006'].includes(fields[0])?['material_filter_options']:[];
+      const extras=migrationTables(entries.length);
       const allowed=new Set([...businessTables,'schema_migrations',...extras,...(database==='mmj_renovation'?['phase2_probe']:[])]);
       if(names.length!==allowed.size || names.some(n=>!allowed.has(n))) throw new Error('EXISTING_OBJECT_CONFLICT');
       const structure=await snapshot(db,extras);

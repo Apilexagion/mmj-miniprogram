@@ -19,6 +19,7 @@ import { createHome } from './home.js';
 import { createAuditLogs } from './audit-logs.js';
 import {createExcelImport} from './excel-import.js';
 import {createManualOrder} from './manual-order.js';
+import {createDesignerWorkflow} from './designer-workflow.js';
 
 export function createApp(config, database, dependencies = {}) {
 const app = express();
@@ -68,6 +69,7 @@ app.use('/api/v1',createCustomerProfile(config,database,auth,dependencies));
 const materials=createMaterials(config,database,auth),designs=createDesigns(config,database,auth);
 app.use('/api/v1',materials);
 app.use('/api/v1',designs);
+app.use('/api/v1',createDesignerWorkflow(config,database,auth));
 app.use('/api/v1',createExcelImport(config,database,auth,{materials,plans:designs}));
 app.use('/api/v1',createFavorites(config,database,auth));
 app.use('/api/v1',createAccounts(config,database,auth));
@@ -84,7 +86,7 @@ app.use('/admin',(_req,res,next)=>{
 });
 app.use('/admin/assets',express.static(path.join(adminDir,'assets'),{dotfiles:'deny',index:false,redirect:false,fallthrough:true,maxAge:0,setHeaders(res,file){if(/-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');}}));
 app.get(/^\/admin$/,(_req,res)=>res.redirect(308,'/admin/'));
-app.get(['/admin/','/admin/login','/admin/change-password','/admin/media','/admin/home-management','/admin/accounts','/admin/audit-logs','/admin/materials','/admin/materials/new','/admin/plans','/admin/plans/new','/admin/cases','/admin/cases/new','/admin/dictionaries/categories','/admin/dictionaries/brands','/admin/dictionaries/tags',/^\/admin\/(?:materials|plans|cases)\/[1-9]\d{0,19}\/edit$/],(_req,res,next)=>{
+app.get(['/admin/','/admin/login','/admin/change-password','/admin/media','/admin/home-management','/admin/accounts','/admin/audit-logs','/admin/design-work','/admin/design-work/new',/^\/admin\/design-work\/(?:drafts|submissions)\/[1-9]\d{0,19}$/,'/admin/materials','/admin/materials/new','/admin/plans','/admin/plans/new','/admin/plans/works/new',/^\/admin\/plans\/works\/(?:drafts|records)\/[1-9]\d{0,19}$/,'/admin/cases','/admin/cases/new','/admin/dictionaries/categories','/admin/dictionaries/brands','/admin/dictionaries/tags',/^\/admin\/(?:materials|plans|cases)\/[1-9]\d{0,19}\/edit$/],(_req,res,next)=>{
  res.set('Cache-Control','no-store');res.sendFile('index.html',{root:adminDir,dotfiles:'deny'},err=>{if(err){if(err.code==='ENOENT')return next();next(err);}});
 });
 app.use((_request, response) => response.status(404).json({

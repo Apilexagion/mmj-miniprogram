@@ -12,6 +12,17 @@ export function createFavorites(config,database,auth){
   if(req.body===undefined&&(Number(req.get('content-length')||0)>0||req.get('transfer-encoding')))throw invalid();
   keys(req.body??{},[]);
  };
+ router.get('/me/favorites/status',customer,async(req,res)=>{
+  keys(req.query,['type','id']);
+  emptyBody(req);
+  const {column}=typeOf(req.query.type),target=id(req.query.id);
+  const favorited=await database.transaction(async tx=>{
+   const {id:accountId}=await auth.recheckCustomer(tx,req);
+   const [match]=await tx.query('SELECT 1 FROM favorites WHERE account_id=? AND '+column+'=? LIMIT 1',[accountId,target]);
+   return Boolean(match);
+  });
+  ok(res,{favorited});
+ });
  router.get('/me/favorites',customer,async(req,res)=>{
   keys(req.query,['type','page','pageSize']);emptyBody(req);
   const {page,pageSize}=pagination(req.query),selection=own(req.query,'type')?typeOf(req.query.type):null;

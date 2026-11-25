@@ -10,19 +10,31 @@ import {labelNames,resolveContentLabels} from './content-labels.js';
   const items=[];
   for(const link of links){
    const [m]=await tx.query('SELECT * FROM materials WHERE id=?',[link.material_id]);
-   if(m?.state==='normal')items.push({materialId:String(link.material_id),sortOrder:link.sort_order,material:await materialDTO(tx,m,admin),...(admin?{available:true}:{})});
+   if(m?.state==='normal'){
+    const material=await materialDTO(tx,m,admin);
+    if(admin)for(const media of material.media||[])media.adminPreviewUrl='/api/v1/admin/contents/plans/'+planId+'/materials/'+m.id+'/media/'+media.id+'/preview';
+    items.push({materialId:String(link.material_id),sortOrder:link.sort_order,material,...(admin?{available:true}:{})});
+   }
    else if(admin)items.push({materialId:String(link.material_id),sortOrder:link.sort_order,available:false,state:m?.state??'unavailable'});
   }
   return items;
  }
-export async function designDTO(tx,type,row,admin=false,detail=false,authorized=false){
+export async function designDTO(tx,type,row,admin=false,detail=false,authorized=false,completeView=false){
   const {column}=contentType(type);
+  const publicFull=type==='plans'&&detail&&!admin&&!authorized&&completeView;
   const tags=await tx.query('SELECT t.id,t.kind,t.name,t.enabled FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+'=?'+(admin?'':' AND t.enabled=1')+' ORDER BY t.sort_order,t.id',[row.id]);
-  const mediaDTO=await contentMediaDTO(tx,type,row.id,admin||authorized);
-  return {id:String(row.id),type,title:row.title,description:type==='plans'&&!admin&&!authorized?(row.public_description??''):row.description,state:row.state,sortOrder:row.sort_order,version:row.version,
-   ...(type==='plans'?{accessMode:admin||authorized?'full':'public',...(admin?{publicDescription:row.public_description??''}:{})}:{}),
+  const mediaDTO=await contentMediaDTO(tx,type,row.id,admin||authorized||publicFull);
+  if(admin&&type==='plans')for(const media of mediaDTO.media)media.adminPreviewUrl='/api/v1/admin/contents/plans/'+row.id+'/media/'+media.id+'/preview';
+  let mediaComplete;
+  if(type==='plans'&&detail&&admin){
+   const [count]=await tx.query('SELECT COUNT(*) AS total FROM media_refs WHERE plan_id=?',[row.id]);
+   mediaComplete=Number(count.total)===mediaDTO.media.length;
+  }
+  return {id:String(row.id),type,title:row.title,description:type==='plans'&&!admin&&!authorized&&!publicFull?(row.public_description??''):row.description,state:row.state,sortOrder:row.sort_order,version:row.version,
+   ...(type==='plans'?{designerName:row.designer_name??null,accessMode:publicFull?'public-full':admin||authorized?'full':'public',...(admin?{ownerAccountId:row.owner_account_id==null?null:String(row.owner_account_id),publicDescription:row.public_description??''}:{})}:{}),
    tags:tags.map(t=>({id:String(t.id),kind:t.kind,name:t.name,...(admin?{enabled:Boolean(t.enabled)}:{})})),...mediaDTO,
    ...(type==='plans'&&detail?{materials:await linkedMaterials(tx,row.id,admin)}:{}),
+   ...(mediaComplete===undefined?{}:{mediaComplete}),
    ...(admin?{createdBy:String(row.created_by),updatedBy:String(row.updated_by),createdAt:row.created_at,updatedAt:row.updated_at}:{})};
  }
 
@@ -109,21 +121,22 @@ export function createDesigns(config,database,auth){
   async function list(req,res,admin){
    keys(req.query,['q','page','pageSize','tagIds','sceneId','styleId',...(admin?['state']:[])]);
    const {page,pageSize}=pagination(req.query),where=[],params=[];
-   if(admin){if(own(req.query,'state')){if(!['normal','archived'].includes(req.query.state))throw invalid();where.push('c.state=?');params.push(req.query.state);}else where.push("c.state IN ('normal','archived')");}else where.push(type==='plans'?publicPlanSQL('c'):"c.state='normal'");
+   if(admin){if(own(req.query,'state')){if(!['normal','archived',...(type==='plans'?['deleted']:[])].includes(req.query.state))throw invalid();where.push('c.state=?');params.push(req.query.state);}else where.push("c.state IN ('normal','archived')");}else where.push(type==='plans'?publicPlanSQL('c'):"c.state='normal'");
    if(own(req.query,'q')){where.push("(c.title LIKE ? ESCAPE '!' OR "+(type==='plans'&&!admin?'c.public_description':'c.description')+" LIKE ? ESCAPE '!')");const q=like(text(req.query.q,100));params.push(q,q);}
    const filter=(tagId,kind)=>{where.push('EXISTS(SELECT 1 FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+"=c.id AND t.id=? AND t.kind=? AND t.enabled=1)");params.push(tagId,kind);};
    if(own(req.query,'tagIds')){if(typeof req.query.tagIds!=='string')throw invalid();const chosen=ids(req.query.tagIds.split(','));if(!chosen.length)throw invalid();for(const tagId of chosen)filter(tagId,'label');}
    for(const [key,kind] of [['sceneId','scene'],['styleId','style']])if(own(req.query,key))filter(id(req.query[key]),kind);
-   const data=await database.transaction(async tx=>{const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+' c WHERE '+clause,params),rows=await tx.query('SELECT c.* FROM '+table+' c WHERE '+clause+' ORDER BY c.sort_order,c.id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);const items=[];for(const row of rows)items.push(await dto(tx,type,row,admin));return {items,page,pageSize,total:Number(count.n)};});ok(res,data);
+   const data=await database.transaction(async tx=>{if(admin){const actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');if(req.query.state==='deleted'&&!M.includes(actor.role))throw failure(403,'FORBIDDEN','无权查看留档');}const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+' c WHERE '+clause,params),rows=await tx.query('SELECT c.* FROM '+table+' c WHERE '+clause+' ORDER BY c.sort_order,c.id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);const items=[];for(const row of rows)items.push(await dto(tx,type,row,admin));return {items,page,pageSize,total:Number(count.n)};});if(admin)res.set('Cache-Control','private, no-store');ok(res,data);
   }
   async function detail(req,res,admin){
-   keys(req.query,[]);const target=id(req.params.id);
-   const data=await database.transaction(async tx=>{const [row]=await tx.query('SELECT c.* FROM '+table+' c WHERE c.id=? AND '+(admin?"c.state IN ('normal','archived')":type==='plans'?publicPlanSQL('c'):"c.state='normal'"),[target]);if(!row)throw missing();res.set('ETag',stamp(row,type));return dto(tx,type,row,admin,true);});ok(res,data);
+   keys(req.query,!admin&&type==='plans'?['view']:[]);const target=id(req.params.id);
+   const completeView=own(req.query,'view');if(completeView&&req.query.view!=='complete')throw invalid();
+   const data=await database.transaction(async tx=>{let actor;if(admin){actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');}const [row]=await tx.query('SELECT c.* FROM '+table+' c WHERE c.id=? AND '+(admin?type==='plans'&&M.includes(actor.role)?"c.state IN ('normal','archived','deleted')":"c.state IN ('normal','archived')":type==='plans'?publicPlanSQL('c'):"c.state='normal'"),[target]);if(!row)throw missing();res.set('ETag',stamp(row,type));return dto(tx,type,row,admin,true,false,completeView);});if(admin||completeView)res.set('Cache-Control','private, no-store');ok(res,data);
   }
   router.get(publicPath,(req,res)=>list(req,res,false));
   router.get(publicPath+'/:id',(req,res)=>detail(req,res,false));
-  router.get(adminPath,guard(),(req,res)=>list(req,res,true));
-  router.get(adminPath+'/:id',guard(),(req,res)=>detail(req,res,true));
+  router.get(adminPath,guard(type==='plans'?[...W,'designer']:W),(req,res)=>list(req,res,true));
+  router.get(adminPath+'/:id',guard(type==='plans'?[...W,'designer']:W),(req,res)=>detail(req,res,true));
   async function createRecord(tx,actor,input,req){
     await resolveContentLabels(tx,input,req,actor,audit);
     await tx.query('INSERT INTO '+table+'(title,description,sort_order,created_by,updated_by) VALUES (?,?,?,?,?)',[input.title,input.description??null,input.sortOrder??0,actor.id,actor.id]);
@@ -141,6 +154,7 @@ export function createDesigns(config,database,auth){
    const target=id(req.params.id),version=expected(req,target,type),input=body(req.body,false,type);
    const result=await write(req,W,type+'.update',table,target,async(tx,actor)=>{
     const row=await locked(tx,type,target);checkVersion(row,version);if(row.state==='deleted')throw conflict('已删除内容不能普通编辑');
+    if(type==='plans'&&row.owner_account_id!=null)throw conflict('设计师作品必须通过工作台修改并审核发布');
     if(['tagNames','sceneNames','styleNames'].some(field=>own(input,field))&&!own(input,'tagIds'))input.tagIds=(await tx.query('SELECT tag_id FROM content_tags WHERE '+column+'=? ORDER BY tag_id',[target])).map(r=>String(r.tag_id));
     await resolveContentLabels(tx,input,req,actor,audit);
     const columns={title:'title',description:'description',sortOrder:'sort_order',...(type==='plans'?{publicDescription:'public_description'}:{})},changed=Object.keys(columns).filter(k=>own(input,k)&&(input[k]===null?row[columns[k]]!==null:String(input[k])!==String(row[columns[k]])));
@@ -155,7 +169,7 @@ export function createDesigns(config,database,auth){
     const current=await locked(tx,type,target);return {data:await dto(tx,type,current,true,true),etag:stamp(current,type)};
    });res.set('ETag',result.etag);ok(res,result.data);
   });
-  router.delete(adminPath+'/:id',guard(M,true),async(req,res)=>{keys(req.body??{},[]);const target=id(req.params.id),r=await tools.changeState(req,type,target,expected(req,target,type),'delete');res.set('ETag',r.etag).status(204).end();});
+  router.delete(adminPath+'/:id',guard(type==='plans'?[...M,'designer']:M,true),async(req,res)=>{keys(req.body??{},[]);const target=id(req.params.id),r=await tools.changeState(req,type,target,expected(req,target,type),'delete');res.set('ETag',r.etag).status(204).end();});
   router.patch(adminPath+'/:id/state',guard(M,true),async(req,res)=>{keys(req.body,['action']);if(!['archive','restore'].includes(req.body.action))throw invalid();const target=id(req.params.id),r=await tools.changeState(req,type,target,expected(req,target,type),req.body.action);res.set('ETag',r.etag);ok(res,{id:r.id,state:r.state,version:r.version});});
   router.post(adminPath+'/batch-state',guard(M,true),async(req,res)=>ok(res,await tools.batchState(req,type)));
  }
@@ -165,6 +179,7 @@ export function createDesigns(config,database,auth){
   const desired=new Map();for(const item of req.body.items){keys(item,['materialId','sortOrder']);const materialId=id(item.materialId),sortOrder=integer(item.sortOrder);if(desired.has(materialId))throw invalid();desired.set(materialId,sortOrder);}
   const result=await write(req,W,'plans.materials.replace','design_plans',target,async(tx,actor)=>{
    const row=await locked(tx,'plans',target);checkVersion(row,version);if(row.state==='deleted')throw conflict('已删除方案不能维护关联');
+   if(row.owner_account_id!=null)throw conflict('设计师作品关联材料必须通过工作台审核发布');
    const old=await tx.query('SELECT material_id,sort_order FROM plan_materials WHERE plan_id=? ORDER BY material_id FOR UPDATE',[target]),previous=new Map(old.map(r=>[String(r.material_id),r.sort_order]));
    const sorted=[...desired].sort((a,b)=>BigInt(a[0])<BigInt(b[0])?-1:1);
    for(const [materialId] of sorted){const [m]=await tx.query('SELECT id,state FROM materials WHERE id=? FOR UPDATE',[materialId]);if(!m)throw failure(422,'INVALID_MATERIAL','关联材料不存在');if(!previous.has(materialId)&&m.state!=='normal')throw conflict('新增关联仅允许正常材料');}

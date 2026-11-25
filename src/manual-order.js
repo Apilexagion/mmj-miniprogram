@@ -7,6 +7,8 @@ export function createManualOrder(config,database,auth){
  const router=Router(),{guard,ok,audit}=createContentTools(config,database,auth);
  function scope(kind,query){const spec=specs[kind];if(!spec)throw missing();keys(query,['page','pageSize',...(kind==='categories'?['parentId']:kind==='options'?['categoryId','slot']:[])]);const params=[],parts=[];
   if(spec.title==='title')parts.push("state<>'deleted'");
+  // 已归属设计师的正式排序也是公开版本的一部分；只能经审核发布，不走旧全表排序。
+  if(kind==='plans')parts.push('owner_account_id IS NULL');
   if(kind==='categories'){parts.push(query.parentId&&query.parentId!=='null'?'parent_id=?':'parent_id IS NULL');if(query.parentId&&query.parentId!=='null')params.push(id(query.parentId));}
   if(kind==='options'){parts.push('category_id=?','slot=?');params.push(id(query.categoryId));if(!['filter1','filter2'].includes(query.slot))throw failure(400,'INVALID_INPUT','请选择属性槽位');params.push(query.slot);}
   const page=query.page===undefined?1:integer(Number(query.page),1,100000),pageSize=query.pageSize===undefined?20:integer(Number(query.pageSize),1,100);return {spec,params,clause:parts.length?' WHERE '+parts.join(' AND '):'',page,pageSize};

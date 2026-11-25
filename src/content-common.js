@@ -69,9 +69,16 @@ export function createContentTools(config,database,auth){
  function pagination(query){return {page:own(query,'page')?positive(query.page):1,pageSize:own(query,'pageSize')?positive(query.pageSize,pageMax):Math.min(20,pageMax)};}
  async function changeState(req,type,materialId,version,action){
   const {table}=contentType(type);
-  return write(req,M,type+'.'+action,table,materialId,async(tx,actor)=>{
-   const [row]=await tx.query("SELECT * FROM "+table+" WHERE id=? FOR UPDATE",[materialId]);if(!row)throw missing();checkVersion(row,version);
+  const roles=type==='plans'&&action==='delete'?[...M,'designer']:M;
+  return write(req,roles,type+'.'+action,table,materialId,async(tx,actor)=>{
+   const [row]=await tx.query("SELECT * FROM "+table+" WHERE id=? FOR UPDATE",[materialId]);if(!row)throw missing();
+   if(actor.role==='designer'){
+    if(config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');
+    if(row.owner_account_id==null||String(row.owner_account_id)!==String(actor.id))throw missing();
+   }
+   checkVersion(row,version);
    const next=action==='archive'?'archived':action==='restore'?'normal':'deleted';
+   if(type==='materials'&&action==='delete'){const {assertWorkResourceUnused}=await import('./designer-media-access.js');await assertWorkResourceUnused(tx,'material',materialId);}
    if(row.state==='deleted'&&action!=='delete')throw conflict('已删除内容不允许恢复或归档');
    if(row.state!==next){
     if(Number(row.version)===4294967295)throw conflict('内容版本已达上限');
