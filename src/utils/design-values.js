@@ -24,6 +24,13 @@ export function designImage(media,type,ownerId){
  if(!Object.hasOwn(designNames,type)||media?.kind!=='image'||!validId(media.id)||!validId(ownerId)||typeof media.url!=='string'||!media.url.startsWith('/api/v1/media/'))return '';
  try{const url=new URL(media.url,'https://same-origin.invalid');return url.origin==='https://same-origin.invalid'&&url.pathname===`/api/v1/media/${media.id}/content`&&!url.hash&&url.searchParams.size===2&&url.searchParams.get('ownerType')===({plans:'plan',cases:'case'})[type]&&url.searchParams.get('ownerId')===ownerId?url.pathname+url.search:'';}catch{return '';}
 }
+// 对应公开方案列表门槛。后台 cover 只包含正常业务媒体中的图片封面。
+export function planCustomerVisibility(plan){
+ if(!plan)return {visible:false,label:'不可见',reason:'方案尚未保存'};
+ if(plan.state!=='normal')return {visible:false,label:'不可见',reason:plan.state==='archived'?'方案已归档':plan.state==='deleted'?'方案已删除':'方案状态未确认'};
+ if(!designImage(plan.cover,'plans',plan.id))return {visible:false,label:'不可见',reason:'未设置有效图片封面'};
+ return {visible:true,label:'可见',reason:'正常展示'};
+}
 // 完整详情关系才能作为PUT基线；不可用项只保留ID、状态、排序，绝不借缓存补齐标题。
 export function planLinks(value){
  if(!Array.isArray(value)||value.length>100)invalid('未取得完整有效的材料关联集合，禁止整体替换');

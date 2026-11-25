@@ -3,10 +3,10 @@ import {ref,computed} from 'vue';
 import {useRouter,useRoute} from 'vue-router';
 import {session,signOut,menus,roleNames} from '../state/session.js';
 const router=useRouter(),route=useRoute(),error=ref('');
-const activeMenus=computed(()=>[{name:'材料管理',path:'/materials',group:'内容运营'},{name:'设计方案',path:'/plans',group:'内容运营'},{name:'装修案例',path:'/cases',group:'内容运营'},{name:'材料分类',path:'/dictionaries/categories',group:'资源与字典'},{name:'品牌',path:'/dictionaries/brands',group:'资源与字典'},{name:'标签',path:'/dictionaries/tags',group:'资源与字典'},{name:'媒体管理',path:'/media',group:'资源与字典'},...(['admin','super_admin'].includes(session.user?.role)?[{name:'首页轮播与推荐',path:'/home-management',group:'运营管理'},{name:'客户管理',path:'/accounts',group:'运营管理'},{name:'操作日志',path:'/audit-logs',group:'运营管理'}]:[])]);
-const selected=computed(()=>activeMenus.value.find(x=>route.path===x.path||route.path.startsWith(x.path+'/'))?.path||'/');
+const activeMenus=computed(()=>session.user?.role==='designer'?[{name:'设计方案',path:'/plans',group:'内容运营'}]:[{name:'材料管理',path:'/materials',group:'内容运营'},{name:'设计方案',path:'/plans',group:'内容运营'},{name:'装修案例',path:'/cases',group:'内容运营'},{name:'材料分类',path:'/dictionaries/categories',group:'资源与字典'},{name:'品牌',path:'/dictionaries/brands',group:'资源与字典'},{name:'标签',path:'/dictionaries/tags',group:'资源与字典'},{name:'媒体管理',path:'/media',group:'资源与字典'},...(['admin','super_admin'].includes(session.user?.role)?[{name:'首页轮播与推荐',path:'/home-management',group:'运营管理'},{name:'客户管理',path:'/accounts',group:'运营管理'},{name:'操作日志',path:'/audit-logs',group:'运营管理'}]:[])]);
+const selected=computed(()=>route.meta?.work?'/plans':activeMenus.value.find(x=>route.path===x.path||route.path.startsWith(x.path+'/'))?.path||'/');
 const pageName=computed(()=>activeMenus.value.find(x=>x.path===selected.value)?.name||'工作台');
-const future=computed(()=>menus(session.user?.role).filter(x=>!['材料','设计方案','装修案例','分类、品牌和标签','归档恢复','媒体管理','首页轮播与推荐','客户与员工','管理员账号与角色','操作日志'].includes(x)));
+const future=computed(()=>menus(session.user?.role).filter(x=>!['我的作品','材料','设计方案','装修案例','分类、品牌和标签','归档恢复','媒体管理','首页轮播与推荐','客户与员工','管理员账号与角色','操作日志'].includes(x)));
 async function logout(){try{await signOut();await router.replace('/login');}catch(e){error.value=e.message;await router.replace({name:'login',query:{notice:'logout-unconfirmed'}});}}
 </script>
 <template>

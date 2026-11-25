@@ -14,6 +14,17 @@ export function homeItems(items){
 }
 export function readHome(data){if(!data||!Array.isArray(data.items)||data.items.length>100)fail('未取得完整首页集合，禁止替换');const ids=new Set();return data.items.map(r=>{if(!validId(r.id)||ids.has(r.id)||!['banner','recommendation','module'].includes(r.kind)||!['custom',...Object.keys(targetNames)].includes(r.type)||typeof r.enabled!=='boolean'||typeof r.available!=='boolean'||!Array.isArray(r.unavailableReasons)||!Array.isArray(r.warnings))fail('首页响应不完整');ids.add(r.id);signedOrder(r.sortOrder);return {...r};});}
 export const homeSnapshot=items=>JSON.stringify(items);
+// 仅停用已保存且目标未换的失效项；新目标仍交由服务端严格验证。
+export function prepareHomeSave(items,baseline){
+ const old=new Map(baseline.map(row=>[row.id,row]));
+ return homeItems(items.map(row=>{const prior=old.get(row.id);const unchanged=prior&&prior.kind===row.kind&&prior.type===row.type&&prior.targetId===row.targetId&&prior.jumpType===row.jumpType;
+  return unchanged&&['deleted','archived','unavailable'].includes(prior.targetState)?{...row,enabled:false}:row;
+ }));
+}
+export function isBannerSelected(items,draft,row,editIndex=-1){
+ if(draft.kind!=='banner'||!['plans','materials'].includes(row.type))return false;
+ return items.some((item,index)=>item.kind==='banner'&&index!==editIndex&&(item.type==='custom'?{plan:'plans',material:'materials'}[item.jumpType]:item.type)===row.type&&String(item.targetId)===String(row.id));
+}
 export const homeWriteSignature=items=>JSON.stringify(homeItems(items).map(({id,...r})=>r).sort((a,b)=>JSON.stringify(a).localeCompare(JSON.stringify(b))));
 export function homeCover(r){if(r.kind==='module'){const m=r.media||r.cover;return m?.url?.startsWith('/api/v1/media/')?m.url:'';}const m=r.media||r.cover;if(!m)return '';return r.type==='custom'&&r.id?mediaURL(m,'home',r.id):mediaURL(m,r.type,r.targetId);}
 export function redactDeletedTargets(draft,latest){const deleted=new Set(latest.filter(r=>r.targetState==='deleted').map(r=>r.type+':'+r.targetId));for(const r of draft)if(deleted.has(r.type+':'+r.targetId)){r.cover=null;r.media=null;r.targetState='deleted';r.available=false;if(r.type!=='custom'){delete r.title;delete r.description;}}}

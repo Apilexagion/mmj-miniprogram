@@ -7,13 +7,14 @@ export function bindSession(value){hooks=value;}
 export async function request(path,{method='GET',data,query,signal,timeout=10000,ifMatch,onUploadProgress}={}){
  if(!['GET','POST','PATCH','PUT','DELETE'].includes(method)||!/^\/[a-zA-Z0-9_/-]+$/.test(path)||path.includes('..')||path.startsWith('//'))throw new ApiError('INVALID_REQUEST','请求地址或方法无效');
  if(globalThis.location?.protocol!=='https:'&&!localHTTP())throw new ApiError('HTTPS_REQUIRED','管理后台仅支持HTTPS或已配置的内网IP地址');
- if(ifMatch!==undefined&&(typeof ifMatch!=='string'||!/^"[A-Za-z0-9_-]{1,120}"$/.test(ifMatch)||!['PATCH','PUT','DELETE'].includes(method)))throw new ApiError('INVALID_VERSION','版本条件无效，请重新读取详情');
+ const versionedAction=method==='POST'&&/^\/admin\/(designer\/plans\/([1-9][0-9]{0,19}\/(edit|submit|publish|rebase)|from-plan\/[1-9][0-9]{0,19})|design-reviews\/[1-9][0-9]{0,19}\/(return|approve))$/.test(path);
+ if(ifMatch!==undefined&&(typeof ifMatch!=='string'||!/^"[A-Za-z0-9_-]{1,120}"$/.test(ifMatch)||!['PATCH','PUT','DELETE'].includes(method)&&!versionedAction))throw new ApiError('INVALID_VERSION','版本条件无效，请重新读取详情');
  const params=new URLSearchParams();for(const[key,value]of Object.entries(query||{})){if(value!==undefined&&value!==null){if(!(typeof value==='string'||typeof value==='boolean'||Number.isSafeInteger(value)))throw new ApiError('INVALID_QUERY','查询参数无效');params.set(key,String(value));}}
  const generation=hooks.generation(),controller=new AbortController();let timedOut=false;
  const abort=()=>controller.abort();if(signal?.aborted)abort();else signal?.addEventListener('abort',abort,{once:true});
  // 仅单文件媒体multipart允许最长600秒；其他请求继续最多30秒。
  const multipart=typeof FormData!=='undefined'&&data instanceof FormData;
- const mediaUpload=method==='POST'&&path==='/admin/media'&&multipart;
+ const mediaUpload=method==='POST'&&['/admin/media','/admin/designer/media'].includes(path)&&multipart;
  const excelPreview=method==='POST'&&/^\/admin\/excel-imports\/(materials|plans)\/preview$/.test(path)&&multipart;
  const timer=setTimeout(()=>{timedOut=true;abort();},Math.min(mediaUpload?600000:excelPreview?180000:30000,Math.max(1000,Number.isFinite(timeout)?timeout:10000)));
  try{

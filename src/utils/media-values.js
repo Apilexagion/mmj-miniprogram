@@ -16,7 +16,11 @@ export function mediaURL(media,type,id){
 }
 export const unreferencedURL=row=>row?.state==='ready'&&validId(row.id)&&row.references?.total===0?'/api/v1/media/'+row.id+'/content':'';
 // 仅构造同源后台地址；真正的用途/角色/文件状态边界由服务端执行，URL不含令牌或存储路径。
-export const businessPreviewURL=row=>validId(row?.id)&&['image','video'].includes(row.kind)&&(!row.purpose||row.purpose==='business')&&(!row.state||row.state==='ready')?'/api/v1/admin/media/'+row.id+'/preview':'';
+export function businessPreviewURL(row){
+ if(!validId(row?.id)||!['image','video'].includes(row.kind)||(row.purpose&&row.purpose!=='business')||(row.state&&row.state!=='ready'))return '';
+ if(row.adminPreviewUrl!==undefined){const match=/^\/api\/v1\/admin\/contents\/plans\/([1-9]\d{0,19})(?:\/materials\/([1-9]\d{0,19}))?\/media\/([1-9]\d{0,19})\/preview$/.exec(row.adminPreviewUrl);return match&&validId(match[1])&&(!match[2]||validId(match[2]))&&match[3]===row.id?row.adminPreviewUrl:'';}
+ return '/api/v1/admin/media/'+row.id+'/preview';
+}
 export const codecHint=row=>row?.kind==='video'&&(!/^(avc1|avc3)/.test(row.videoCodec||'')||(row.audioCodec&&!/^mp4a\.40\./.test(row.audioCodec)))?'当前编码可能不受浏览器支持；建议H.264/AAC，服务端不转码。':'';
 export function mediaCollection(content,type){
  if(!content||!validId(content.id)||!Array.isArray(content.media)||content.media.length>100)invalid('未取得完整媒体集合，禁止替换');

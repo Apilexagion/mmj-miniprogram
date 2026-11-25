@@ -3,7 +3,7 @@ import {ref,computed,watch,onBeforeUnmount} from 'vue';
 import {session,identityRevision} from '../state/session.js';
 import {request} from '../api/request.js';
 import {usePageRequest} from '../utils/page-request.js';
-const props=defineProps({account:Object,blocked:Boolean});const emit=defineEmits(['busy']);
+const props=defineProps({account:Object,blocked:Boolean});const emit=defineEmits(['busy','access-changed']);
 const task=usePageRequest(),authorized=ref(null),etag=ref(''),busy=ref(false),error=ref(''),notice=ref('');
 const manage=computed(()=>['admin','super_admin'].includes(session.user?.role));
 let sequence=0,controller;
@@ -25,12 +25,16 @@ async function change(value){
   if(value===authorized.value)return;busy.value=true;emit('busy',true);error.value='';notice.value='';
   try{
     const r=await request('/admin/design-access',{method:'PUT',data:{accountCode:account.accountCode,authorized:value},ifMatch:version});
-    if(seq!==sequence||!task.isCurrent(rev))return;accept(r,account);notice.value=authorized.value?'已授权查看全部正常设计方案':'已撤销设计方案查看权限';
+    if(seq!==sequence||!task.isCurrent(rev))return;
+    accept(r,account);emit('access-changed',{id:account.id,authorized:authorized.value});notice.value=authorized.value?'已授权查看全部正常设计方案':'已撤销设计方案查看权限';
   }catch(e){
     if(seq!==sequence||!task.isCurrent(rev))return;
     const message=e.status===412?'授权已被其他人修改，已重新读取':e.message;
     // 不回滚到过期的本地值；失败（含超时）重新查询真实服务端状态，禁止自动重试写入。
-    await read();if(task.isCurrent(rev))error.value=message+(authorized.value===null?'；状态未确认，请重试读取':'');
+    await read();if(task.isCurrent(rev)&&props.account?.id===account.id){
+      emit('access-changed',{id:account.id,authorized:authorized.value});
+      error.value=message+(authorized.value===null?'；状态未确认，请重试读取':'');
+    }
   }finally{if(task.isCurrent(rev)){busy.value=false;emit('busy',false);}}
 }
 watch(()=>[props.account?.id,props.account?.accountCode,props.account?.status,session.user?.id,session.user?.role,session.status],()=>{notice.value='';read();},{immediate:true});
