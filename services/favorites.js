@@ -2,6 +2,7 @@ const { request } = require('../utils/request');
 const auth = require('../utils/auth');
 const { validId, getSession } = require('../utils/session');
 const { gallery } = require('../utils/content-media');
+const { designerName } = require('../utils/designer-name');
 const names = { materials: '装修材料', plans: '设计方案', cases: '装修案例' };
 const PAGE_SIZE = 20;
 const listeners = new Set();
@@ -11,11 +12,11 @@ function item(row) {
   target(row?.type, row?.id);
   const base = { key: row.type + ':' + row.id, type: row.type, typeName: names[row.type], id: row.id, available: row.available === true, coverFailed: false };
   // 不可用记录始终重建占位，不合并旧卡片或原始content字段。
-  if (row.available === false) return { ...base, title: '已下架或不可用', description: '', coverUrl: '' };
+  if (row.available === false) return { ...base, title: '已下架或不可用', description: '', designerName: '', coverUrl: '' };
   const c = row.content;
   if (row.available !== true || !c || c.id !== row.id || c.type !== row.type || c.state !== 'normal' || typeof c.title !== 'string') throw bad();
   const images = gallery(c, row.type).images;
-  return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', coverUrl: images[0]?.url || '' };
+  return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', designerName: row.type === 'plans' ? designerName(c.designerName) : '', coverUrl: images[0]?.url || '' };
 }
 async function list(input = {}, scope) {
   if (Object.keys(input).some(key => !['type', 'page'].includes(key))) throw bad();

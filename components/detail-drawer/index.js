@@ -1,5 +1,6 @@
 const materials = require('../../services/materials');
 const designs = require('../../services/designs');
+const { designerName } = require('../../utils/designer-name');
 const media = require('../../utils/content-media');
 const favorites = require('../../services/favorites');
 const session = require('../../utils/session');
@@ -10,7 +11,7 @@ const identity = () => session.getSession()?.token || '';
 const imageWindow = (index,count) => count ? [...new Set([index,(index+1)%count,(index+count-1)%count])] : [];
 const removeTemporary = file => { if (file) { try { wx.getFileSystemManager().unlink({filePath:file,fail(){}}); } catch (_) {} } };
 const blank = {
-  loading:false, error:'', unavailable:false, errorDiagnostic:'', type:'', targetId:'', title:'正在加载详情', description:'',
+  loading:false, error:'', unavailable:false, errorDiagnostic:'', type:'', targetId:'', title:'正在加载详情', description:'', designerName:'',
   labels:[], attributes:[], gallery:[], related:[], relatedError:'', mediaIndex:0, scrollTop:0,
   favoriteKnown:null, favoriteBusy:false, favoriteError:'', loggedIn:false, hasBack:false, imageViewer:null
 };
@@ -82,7 +83,7 @@ Component({
       const current = () => this.opened && seq === this.sequence && this.data.hostVisible;
       this.stopVideos();
       this.favoriteSequence++;
-      this.setData({loading:true,error:'',unavailable:false,errorDiagnostic:'',relatedError:'',mediaIndex:0,imageViewer:null,favoriteBusy:false});
+      this.setData({loading:true,error:'',unavailable:false,errorDiagnostic:'',designerName:'',relatedError:'',mediaIndex:0,imageViewer:null,favoriteBusy:false});
       try {
         const detail = type === 'plans' ? await designs.detail('plans', id, scope) : await materials.detail(id, scope);
         if (!current()) return;
@@ -93,7 +94,7 @@ Component({
           ...display.videos.map(row => ({...row,kind:'video',playing:false}))
         ];
         const related = type === 'plans' ? detail.materials.map(row => ({...row,type:'materials'})) : [];
-        this.setData({title:detail.title,description:detail.description,labels:[...new Set(labels.filter(Boolean))],attributes:[],related,gallery,loading:false}, () => {
+        this.setData({title:detail.title,description:detail.description,designerName:type === 'plans' ? designerName(detail.designerName) : '',labels:[...new Set(labels.filter(Boolean))],attributes:[],related,gallery,loading:false}, () => {
           if (!current()) return;
           this.detailReadyMs = Date.now() - this.started;
           this.prepareImages();

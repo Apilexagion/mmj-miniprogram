@@ -1,6 +1,7 @@
 const { request } = require('../utils/request');
 const { validId } = require('../utils/session');
 const { gallery } = require('../utils/content-media');
+const { designerName } = require('../utils/designer-name');
 const PAGE_SIZE = 20;
 const invalid = () => new Error('内容数据或查询参数无效');
 function typeName(type) { if (!['plans', 'cases'].includes(type)) throw invalid(); return type; }
@@ -17,7 +18,7 @@ function content(row, type, detail = false) {
   const recognized=type!=='plans'||['public','full','public-full'].includes(row.accessMode);
   const value = { id: row.id, type, title: row.title, description: recognized&&typeof row.description === 'string' ? row.description : '', tags: row.tags.map(row => tag(row)), media:recognized?row.media:[], cover:recognized?row.cover:null, version: row.version };
   const display = gallery(value, type);
-  const result = { id: value.id, type, title: value.title, description: value.description, tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.previewUrl || display.images[0]?.url || '' };
+  const result = { id: value.id, type, title: value.title, description: value.description, designerName: type === 'plans' ? designerName(row.designerName) : '', tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.previewUrl || display.images[0]?.url || '' };
   if (detail && type === 'plans') {
     if (!Array.isArray(row.materials)) throw invalid();
     const seen = new Set();
@@ -42,7 +43,7 @@ async function list(type, input = {}) {
   if (input.tagIds) { if (!Array.isArray(input.tagIds) || input.tagIds.length > 100 || new Set(input.tagIds).size !== input.tagIds.length) throw invalid(); if (input.tagIds.length) query.tagIds = input.tagIds.map(checkId); }
   const response = await request('/contents/' + type, { query }), data = response.data;
   if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
-  return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
+  return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), designerName: item.designerName, coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
 async function detail(type, id, scope) {
   const path = '/contents/' + typeName(type) + '/' + checkId(id);

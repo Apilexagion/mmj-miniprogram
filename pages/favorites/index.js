@@ -45,8 +45,11 @@ Page({
   try{
    const result=await favorites.list({page},scope);
    if(!current())return;
-   const ids=new Set(this.data.items.map(x=>x.key));
-   const items=this.data.items.concat(result.items.filter(x=>!ids.has(x.key)&&ids.add(x.key)));
+   // 收藏变化可能使后页返回同一记录；以新响应完整替换，不能保留已下架项的旧标题或署名。
+   // Map更新既有key不改变其位置，新记录按响应顺序追加；不合并旧卡片字段。
+   const byKey=new Map(this.data.items.map(x=>[x.key,x]));
+   for(const item of result.items)byKey.set(item.key,item);
+   const items=[...byKey.values()];
    this.setData({...this.groups(items),total:result.total,page,hasMore:page*result.pageSize<result.total});
   }catch(e){
    if(current())this.setData({error:e.message});

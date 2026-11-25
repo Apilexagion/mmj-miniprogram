@@ -31,3 +31,6 @@
 .home-page,.main-page { min-height:100%;padding-bottom:32rpx!important; }
 .plan-tags{display:flex;gap:12rpx;flex-wrap:wrap;margin-top:8rpx}.plan-tags text{font-size:20rpx;color:#8F8983}
 .favorite-toggle image{width:30rpx!important;height:30rpx!important}
+.designer-byline{display:flex;align-items:baseline;gap:10rpx;margin:10rpx 0 14rpx;font-size:22rpx;line-height:1.6;}
+.designer-label,.designer-separator{flex:none;color:#8F8983;}.designer-separator{color:#D3C8BD;}
+.designer-name{min-width:0;color:#514C46;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}

@@ -7,3 +7,6 @@ page{background:#FBFAF8;color:#242220}button{margin:0;padding:0;line-height:1.4;
 .favorites-page .favorite-heart[size="mini"]::after{border:0;border-radius:50%}
 .favorites-page .favorite-heart image{display:block;flex:none;flex-shrink:0;width:34rpx;height:34rpx;min-width:0;min-height:0;margin:0;padding:0}
 .favorites-page .favorite-heart[disabled]{opacity:.55}
+.designer-byline{display:flex;align-items:baseline;gap:10rpx;margin:8rpx 0 14rpx;font-size:22rpx;line-height:1.6;}
+.designer-label,.designer-separator{flex:none;color:#8F8983;}.designer-separator{color:#D3C8BD;}
+.designer-name{min-width:0;color:#514C46;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
