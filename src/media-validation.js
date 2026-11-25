@@ -1,9 +1,10 @@
-// 仅解析受限上传文件。工作线程限制恶意容器的CPU时间和堆内存，不执行解码或转码。
+// 受限解析和完整像素解码；线程超时、像素上限及并发共同约束资源。
 import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import {open,readFile,stat} from 'node:fs/promises';
 import {fileTypeFromBuffer} from 'file-type';
 import {imageSize} from 'image-size';
 import {createFile} from 'mp4box';
+import sharp from 'sharp';
 
 export function validateMedia(file,limits){
  return new Promise((resolve,reject)=>{
@@ -61,17 +62,32 @@ async function inspect({file,limits}){
  const detected=await fileTypeFromBuffer(header);requireValue(detected&&['jpg','png','webp','mp4'].includes(detected.ext));
  if(detected.ext==='mp4')return {kind:'video',ext:'mp4',mime:'video/mp4',sizeBytes:size,...await video(file,size)};
  if(size>limits.imageMaxBytes)throw new Error('FILE_TOO_LARGE');const b=await readFile(file),dimensions=imageSize(b);requireValue(Number.isInteger(dimensions.width)&&Number.isInteger(dimensions.height)&&dimensions.width>0&&dimensions.height>0&&dimensions.width<=16384&&dimensions.height<=16384&&dimensions.width*dimensions.height<=64_000_000);imageStructure(b,detected.ext);
+ // stats遍历完整像素，metadata只读头部不能证明图片可解码；保留原始字节。
+ await sharp(b,{limitInputPixels:64_000_000,failOn:'warning',animated:false}).timeout({seconds:5}).stats();
  return {kind:'image',ext:detected.ext,mime:detected.mime,sizeBytes:size,width:dimensions.width,height:dimensions.height};
 }
 // 批量导入复用两个受限工作线程，避免为一万张图片创建一万个线程。
-export function createMediaValidationPool(limits,size=2){
- const workers=Array.from({length:size},()=>({worker:new Worker(new URL(import.meta.url),{workerData:{pool:true},resourceLimits:{maxOldGenerationSizeMb:128,maxYoungGenerationSizeMb:16}}),busy:false}));
- const queue=[];let closed=false;
- function pump(){for(const slot of workers){if(slot.busy||!queue.length||closed)continue;const item=queue.shift();slot.busy=true;let done=false;
-  const finish=(error,value)=>{if(done)return;done=true;clearTimeout(timer);slot.worker.off('message',message);slot.worker.off('error',failed);slot.worker.off('exit',failed);slot.busy=false;error?item.reject(Error('INVALID_MEDIA')):item.resolve(value);if(error){closed=true;for(const q of queue.splice(0))q.reject(Error('INVALID_MEDIA'));}else pump();};
-  const message=m=>finish(!m.ok,m.value),failed=()=>finish(true);const timer=setTimeout(()=>{finish(true);void slot.worker.terminate();},10000);
-  slot.worker.once('message',message);slot.worker.once('error',failed);slot.worker.once('exit',failed);slot.worker.postMessage({file:item.file,limits});
- }}
- return {validate:file=>new Promise((resolve,reject)=>{if(closed){reject(Error('INVALID_MEDIA'));return;}queue.push({file,resolve,reject});pump();}),close:async()=>{closed=true;for(const q of queue.splice(0))q.reject(Error('INVALID_MEDIA'));await Promise.all(workers.map(s=>s.worker.terminate()));}};
+export function createMediaValidationPool(limits,size=2,{workerFactory,timeoutMs=10000,maxRestarts=3}={}){
+ if(!Number.isInteger(size)||size<1||size>4)throw Error('INVALID_POOL_SIZE');
+ const queue=[],slots=Array.from({length:size},()=>({worker:null,item:null,restarts:0,dead:false}));let closed=false;
+ const create=()=>workerFactory?workerFactory():new Worker(new URL(import.meta.url),{workerData:{pool:true},resourceLimits:{maxOldGenerationSizeMb:128,maxYoungGenerationSizeMb:16}});
+ function complete(slot,error,value){const item=slot.item;if(!item)return;clearTimeout(slot.timer);slot.item=null;error?item.reject(Error(error)):item.resolve(value);}
+ function start(slot){
+  const worker=slot.worker=create();
+  worker.on('message',m=>{if(slot.worker!==worker)return;complete(slot,m.ok?null:m.code??'INVALID_MEDIA',m.value);pump();});
+  const failed=()=>{
+   if(slot.worker!==worker)return;slot.worker=null;complete(slot,'INVALID_MEDIA');void worker.terminate();
+   if(!closed&&slot.restarts++<maxRestarts)start(slot);else slot.dead=true;
+   pump();
+  };
+  worker.on('error',failed);worker.on('exit',failed);slot.failed=failed;
+ }
+ function pump(){
+  if(closed)return;
+  for(const slot of slots){if(slot.dead||slot.item||!slot.worker||!queue.length)continue;slot.item=queue.shift();slot.timer=setTimeout(()=>slot.failed(),timeoutMs);slot.worker.postMessage({file:slot.item.file,limits});}
+  if(slots.every(s=>s.dead))for(const item of queue.splice(0))item.reject(Error('VALIDATION_POOL_UNAVAILABLE'));
+ }
+ for(const slot of slots)start(slot);
+ return {validate:file=>new Promise((resolve,reject)=>{if(closed){reject(Error('VALIDATION_POOL_CLOSED'));return;}queue.push({file,resolve,reject});pump();}),close:async()=>{closed=true;for(const item of queue.splice(0))item.reject(Error('VALIDATION_POOL_CLOSED'));for(const slot of slots)complete(slot,'VALIDATION_POOL_CLOSED');await Promise.all(slots.map(slot=>{const worker=slot.worker;slot.worker=null;return worker?.terminate();}));}};
 }
 if(!isMainThread){const run=async data=>{try{parentPort.postMessage({ok:true,value:await inspect(data)});}catch(e){parentPort.postMessage({ok:false,code:e.message==='FILE_TOO_LARGE'?'FILE_TOO_LARGE':'INVALID_MEDIA'});}};if(workerData.pool)parentPort.on('message',run);else await run(workerData);}

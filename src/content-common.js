@@ -1,4 +1,5 @@
 import { AuthError } from './auth.js';
+import {withOperationReceipt} from './operation-receipt.js';
 
 const W=['employee','admin','super_admin'],M=['admin','super_admin'];
 const failure=(status,code,message)=>new AuthError(status,code,message);
@@ -48,14 +49,20 @@ export function createContentTools(config,database,auth){
  }
  async function write(req,roles,action,type,target,work){
   try{
-   const result=await database.transaction(async tx=>work(tx,await auth.recheckWrite(tx,req,roles)));
+   const result=await database.transaction(async tx=>{
+    const actor=await auth.recheckWrite(tx,req,roles);
+    const value=target===null&&['materials.create','plans.create','cases.create','media.upload','dictionary.create'].includes(action)?await withOperationReceipt(tx,req,actor,action,type,()=>work(tx,actor)):await work(tx,actor);
+    const planId=type==='design_plans'?(target||value.data?.id):null;
+    // 后置撤流依赖在提交前收集，读取失败则整笔回滚。
+    const rows=planId&&auth.media?await tx.query('SELECT media_id FROM media_refs WHERE plan_id=?',[planId]):[];
+    return {value,mediaIds:rows.map(r=>String(r.media_id))};
+   },{retries:2});
    // 对象行锁下注册流；写事务提交后撤销该owner的在途流，其他共享owner不受影响。
    const ownerType={materials:'materials',design_plans:'plans',renovation_cases:'cases'}[type];
    if(ownerType&&target)auth.media?.revokeOwner(ownerType,String(target));
    // 方案完整媒体可被其他业务owner复用：权限、预览或引用改变后同时终止这些文件的在途流。
-   const planId=type==='design_plans'?(target||result.data?.id):null;
-   if(planId&&auth.media){const rows=await database.query('SELECT media_id FROM media_refs WHERE plan_id=?',[planId]);auth.media.revokeMedia(rows.map(r=>String(r.media_id)));}
-   return result;
+   if(result.mediaIds.length)auth.media?.revokeMedia(result.mediaIds);
+   return result.value;
   }
   catch(raw){
    const e=mapped(raw);
@@ -78,7 +85,12 @@ export function createContentTools(config,database,auth){
    }
    checkVersion(row,version);
    const next=action==='archive'?'archived':action==='restore'?'normal':'deleted';
-   if(type==='materials'&&action==='delete'){const {assertWorkResourceUnused}=await import('./designer-media-access.js');await assertWorkResourceUnused(tx,'material',materialId);}
+   if(type==='materials'&&action==='delete'){
+    // B10：已获明确同意的逻辑删除门禁；不删除材料、历史引用或媒体。
+    const [current]=await tx.query("SELECT p.id FROM plan_materials r JOIN design_plans p ON p.id=r.plan_id WHERE r.material_id=? AND p.state<>'deleted' LIMIT 1 FOR SHARE",[materialId]);
+    const [draft]=await tx.query("SELECT d.id FROM design_plan_work_refs r JOIN design_plan_drafts d ON d.id=r.draft_id WHERE r.material_id=? AND d.state IN ('draft','returned') LIMIT 1 FOR SHARE",[materialId]);
+    if(current||draft)throw conflict('材料仍被当前方案或可编辑草稿引用，请先移除当前引用');
+   }
    if(row.state==='deleted'&&action!=='delete')throw conflict('已删除内容不允许恢复或归档');
    if(row.state!==next){
     if(Number(row.version)===4294967295)throw conflict('内容版本已达上限');

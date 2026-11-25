@@ -1,3 +1,4 @@
+import {loadContentBatch} from './content-batch.js';
 import {Router} from 'express';
 import {W,M,invalid,conflict,missing,failure,own,keys,id,text,integer,ids,like,stamp,expected,checkVersion,mapped,contentType,createContentTools} from './content-common.js';
 import {materialDTO} from './materials.js';
@@ -7,11 +8,13 @@ import {labelNames,resolveContentLabels} from './content-labels.js';
 
  async function linkedMaterials(tx,planId,admin){
   const links=await tx.query('SELECT material_id,sort_order FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[planId]);
+  const rows=links.length?await tx.query('SELECT * FROM materials WHERE id IN (?)',[links.map(link=>String(link.material_id))]):[],byId=new Map(rows.map(row=>[String(row.id),row]));
+  const batch=await loadContentBatch(tx,'materials',rows.filter(row=>row.state==='normal'),admin);
   const items=[];
   for(const link of links){
-   const [m]=await tx.query('SELECT * FROM materials WHERE id=?',[link.material_id]);
+   const m=byId.get(String(link.material_id));
    if(m?.state==='normal'){
-    const material=await materialDTO(tx,m,admin);
+    const material=await materialDTO(tx,m,admin,batch);
     if(admin)for(const media of material.media||[])media.adminPreviewUrl='/api/v1/admin/contents/plans/'+planId+'/materials/'+m.id+'/media/'+media.id+'/preview';
     items.push({materialId:String(link.material_id),sortOrder:link.sort_order,material,...(admin?{available:true}:{})});
    }
@@ -19,11 +22,11 @@ import {labelNames,resolveContentLabels} from './content-labels.js';
   }
   return items;
  }
-export async function designDTO(tx,type,row,admin=false,detail=false,authorized=false,completeView=false){
+export async function designDTO(tx,type,row,admin=false,detail=false,authorized=false,completeView=false,batch){
   const {column}=contentType(type);
   const publicFull=type==='plans'&&detail&&!admin&&!authorized&&completeView;
-  const tags=await tx.query('SELECT t.id,t.kind,t.name,t.enabled FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+'=?'+(admin?'':' AND t.enabled=1')+' ORDER BY t.sort_order,t.id',[row.id]);
-  const mediaDTO=await contentMediaDTO(tx,type,row.id,admin||authorized||publicFull);
+  const tags=batch?(batch.tags.get(String(row.id))??[]):await tx.query('SELECT t.id,t.kind,t.name,t.enabled FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+'=?'+(admin?'':' AND t.enabled=1')+' ORDER BY t.sort_order,t.id',[row.id]);
+  const mediaDTO=await contentMediaDTO(tx,type,row.id,admin||authorized||publicFull,batch?(batch.media.get(String(row.id))??[]):undefined);
   if(admin&&type==='plans')for(const media of mediaDTO.media)media.adminPreviewUrl='/api/v1/admin/contents/plans/'+row.id+'/media/'+media.id+'/preview';
   let mediaComplete;
   if(type==='plans'&&detail&&admin){
@@ -126,7 +129,7 @@ export function createDesigns(config,database,auth){
    const filter=(tagId,kind)=>{where.push('EXISTS(SELECT 1 FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+"=c.id AND t.id=? AND t.kind=? AND t.enabled=1)");params.push(tagId,kind);};
    if(own(req.query,'tagIds')){if(typeof req.query.tagIds!=='string')throw invalid();const chosen=ids(req.query.tagIds.split(','));if(!chosen.length)throw invalid();for(const tagId of chosen)filter(tagId,'label');}
    for(const [key,kind] of [['sceneId','scene'],['styleId','style']])if(own(req.query,key))filter(id(req.query[key]),kind);
-   const data=await database.transaction(async tx=>{if(admin){const actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');if(req.query.state==='deleted'&&!M.includes(actor.role))throw failure(403,'FORBIDDEN','无权查看留档');}const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+' c WHERE '+clause,params),rows=await tx.query('SELECT c.* FROM '+table+' c WHERE '+clause+' ORDER BY c.sort_order,c.id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);const items=[];for(const row of rows)items.push(await dto(tx,type,row,admin));return {items,page,pageSize,total:Number(count.n)};});if(admin)res.set('Cache-Control','private, no-store');ok(res,data);
+   const data=await database.transaction(async tx=>{if(admin){const actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');if(req.query.state==='deleted'&&!M.includes(actor.role))throw failure(403,'FORBIDDEN','无权查看留档');}const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+' c WHERE '+clause,params),rows=await tx.query('SELECT c.* FROM '+table+' c WHERE '+clause+' ORDER BY c.sort_order,c.id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);const batch=await loadContentBatch(tx,type,rows,admin);const items=[];for(const row of rows)items.push(await dto(tx,type,row,admin,false,false,false,batch));return {items,page,pageSize,total:Number(count.n)};});if(admin)res.set('Cache-Control','private, no-store');ok(res,data);
   }
   async function detail(req,res,admin){
    keys(req.query,!admin&&type==='plans'?['view']:[]);const target=id(req.params.id);

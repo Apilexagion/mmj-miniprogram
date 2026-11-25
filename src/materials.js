@@ -1,3 +1,4 @@
+import {loadContentBatch} from './content-batch.js';
 import {assertWorkResourceUnused} from './designer-media-access.js';
 import { Router } from 'express';
 import {W,M,failure,invalid,conflict,missing,own,keys,id,text,integer,ids,like,stamp,expected,checkVersion,mapped,createContentTools} from './content-common.js';
@@ -5,11 +6,11 @@ import {contentMediaDTO,parseMediaBody,replaceMedia} from './media.js';
 import {createMaterialOptions,validateMaterialOption} from './material-options.js';
 import {labelNames,resolveContentLabels} from './content-labels.js';
 
-export async function materialDTO(tx,row,admin=false){
-  const tags=await tx.query('SELECT t.id,t.name,t.enabled FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.material_id=? AND t.kind=\'label\''+(admin?'':' AND t.enabled=1')+' ORDER BY t.sort_order,t.id',[row.id]);
-  const [category]=await tx.query('SELECT id,name FROM material_categories WHERE id=?',[row.category_id]);
-  const [brand]=row.brand_id===null?[]:await tx.query('SELECT id,name FROM brands WHERE id=?',[row.brand_id]);
-  const mediaDTO=await contentMediaDTO(tx,'materials',row.id,admin);
+export async function materialDTO(tx,row,admin=false,batch){
+  const tags=batch?(batch.tags.get(String(row.id))??[]):await tx.query('SELECT t.id,t.name,t.enabled FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.material_id=? AND t.kind=\'label\''+(admin?'':' AND t.enabled=1')+' ORDER BY t.sort_order,t.id',[row.id]);
+  const [category]=batch?[batch.categories.get(String(row.category_id))]:await tx.query('SELECT id,name FROM material_categories WHERE id=?',[row.category_id]);
+  const [brand]=batch?[batch.brands.get(String(row.brand_id))]:row.brand_id===null?[]:await tx.query('SELECT id,name FROM brands WHERE id=?',[row.brand_id]);
+  const mediaDTO=await contentMediaDTO(tx,'materials',row.id,admin,batch?(batch.media.get(String(row.id))??[]):undefined);
   return {id:String(row.id),type:'materials',title:row.title,description:row.description,state:row.state,sortOrder:row.sort_order,version:row.version,
    categoryId:String(row.category_id),brandId:row.brand_id===null?null:String(row.brand_id),category:category?{id:String(category.id),name:category.name}:null,brand:brand?{id:String(brand.id),name:brand.name}:null,
    filter1Value:row.filter_1_value,filter2Value:row.filter_2_value,tags:tags.map(t=>({id:String(t.id),name:t.name,...(admin?{enabled:Boolean(t.enabled)}:{})})),...mediaDTO,
@@ -17,7 +18,7 @@ export async function materialDTO(tx,row,admin=false){
  }
 
 
-const dictDTO=r=>({id:String(r.id),name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,...(own(r,'kind')?{kind:r.kind}:{}),...(own(r,'parent_id')?{parentId:r.parent_id===null?null:String(r.parent_id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label}:{}),...(own(r,'filter1_controlled')?{filter1Controlled:Number(r.filter1_controlled)>0,filter2Controlled:Number(r.filter2_controlled)>0}:{})});
+const dictDTO=r=>({id:String(r.id),etag:`"dictionary-${r.id}-r${r.revision??0}"`,name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,...(own(r,'kind')?{kind:r.kind}:{}),...(own(r,'parent_id')?{parentId:r.parent_id===null?null:String(r.parent_id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label}:{}),...(own(r,'filter1_controlled')?{filter1Controlled:Number(r.filter1_controlled)>0,filter2Controlled:Number(r.filter2_controlled)>0}:{})});
 const fields=['title','description','categoryId','brandId','filter1Value','filter2Value','sortOrder','tagIds','tagNames','media','coverMediaId'];
 
 export function createMaterials(config,database,auth){
@@ -25,6 +26,12 @@ export function createMaterials(config,database,auth){
  const {guard,ok,audit,write,pagination}=tools;
  router.use(createMaterialOptions(config,database,auth));
  function dictionaryKind(req){if(!['categories','brands','tags'].includes(req.params.kind))throw missing();return req.params.kind;}
+ async function dictionaryRevision(tx,table,rows){
+  if(!rows.length)return rows;
+  const revisions=await tx.query("SELECT target_id,MAX(id) AS revision FROM audit_logs WHERE target_type=? AND target_id IN (?) AND action IN ('dictionary.create','dictionary.update') AND result='success' GROUP BY target_id",[table,rows.map(r=>String(r.id))]);
+  const byId=new Map(revisions.map(r=>[String(r.target_id),String(r.revision)]));return rows.map(r=>({...r,revision:byId.get(String(r.id))??'0'}));
+ }
+ function checkDictionary(req,row){if(!req.get('if-match'))throw failure(428,'PRECONDITION_REQUIRED','请重新读取字典版本');if(req.get('if-match')!==dictDTO(row).etag)throw failure(412,'VERSION_CONFLICT','字典已变化，请重新读取');}
  const tableFor=kind=>({categories:'material_categories',brands:'brands',tags:'tags'})[kind]; // 调用前只允许上述三种字典。
  async function categories(tx,lock=false){return tx.query('SELECT * FROM material_categories ORDER BY id'+(lock?' FOR UPDATE':''));}
  async function categoryScope(tx,categoryId,filter1,filter2){
@@ -127,7 +134,7 @@ export function createMaterials(config,database,auth){
    }
    const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM materials m WHERE '+clause,params);
    const rows=await tx.query('SELECT m.* FROM materials m WHERE '+clause+(req.query.sort==='latest'?' ORDER BY m.created_at DESC,m.id DESC LIMIT ? OFFSET ?':' ORDER BY m.sort_order,m.id LIMIT ? OFFSET ?'),[...params,pageSize,(page-1)*pageSize]);
-   const items=[];for(const row of rows)items.push(await dto(tx,row,admin));return {items,page,pageSize,total:Number(count.n)};
+   const batch=await loadContentBatch(tx,'materials',rows,admin);const items=[];for(const row of rows)items.push(await dto(tx,row,admin,batch));return {items,page,pageSize,total:Number(count.n)};
   });ok(res,data);
  }
  async function detail(req,res,admin){
@@ -185,7 +192,7 @@ export function createMaterials(config,database,auth){
   if(own(req.query,'q')){where.push("name LIKE ? ESCAPE '!'");params.push(like(text(req.query.q,100)));}
   if(own(req.query,'enabled')){if(!['true','false'].includes(req.query.enabled))throw invalid();where.push('enabled=?');params.push(req.query.enabled==='true'?1:0);}
   if(own(req.query,'parentId')){if(req.query.parentId==='null')where.push('parent_id IS NULL');else{where.push('parent_id=?');params.push(id(req.query.parentId));}}
-  const data=await database.transaction(async tx=>{const clause=where.length?' WHERE '+where.join(' AND '):'',table=tableFor(kind),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+clause,params),rows=await tx.query('SELECT '+(kind==='categories'?"material_categories.*,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter1') AS filter1_controlled,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter2') AS filter2_controlled":'*')+' FROM '+table+clause+' ORDER BY sort_order,id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);return {items:rows.map(dictDTO),page,pageSize,total:Number(count.n)};});ok(res,data);
+  const data=await database.transaction(async tx=>{const clause=where.length?' WHERE '+where.join(' AND '):'',table=tableFor(kind),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+clause,params),rows=await tx.query('SELECT '+(kind==='categories'?"material_categories.*,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter1') AS filter1_controlled,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter2') AS filter2_controlled":'*')+' FROM '+table+clause+' ORDER BY sort_order,id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);return {items:(await dictionaryRevision(tx,table,rows)).map(dictDTO),page,pageSize,total:Number(count.n)};});ok(res,data);
  });
  function dictBody(body,kind,creating){
   keys(body,['name','enabled','sortOrder',...(kind==='categories'?['parentId','filter1Label','filter2Label']:[]),...(kind==='tags'?['kind']:[])]);if(!Object.keys(body).length)throw invalid();const out={};
@@ -203,7 +210,7 @@ export function createMaterials(config,database,auth){
   if(old){
    if(parentId!==null&&rows.some(r=>String(r.parent_id)===String(old.id)))throw conflict('含子分类的一级分类不能改为二级');
    const changed=['parent_id','filter_1_label','filter_2_label'].some(k=>own(values,k)&&String(values[k])!==String(old[k]));
-   if(changed){const [option]=await tx.query('SELECT id FROM material_filter_options WHERE category_id=? LIMIT 1 FOR UPDATE',[old.id]);if(option)throw conflict('规格已有属性候选，不能重解释层级或筛选标签');const [used]=await tx.query('SELECT id FROM materials WHERE category_id=? LIMIT 1 FOR UPDATE',[old.id]);if(used)throw conflict('分类已被材料引用，不能重解释层级或筛选标签');}
+   if(changed){const [option]=await tx.query('SELECT id FROM material_filter_options WHERE category_id=? LIMIT 1 FOR UPDATE',[old.id]);if(option)throw conflict('规格已有属性候选，不能重解释层级或筛选标签');const [used]=await tx.query('SELECT id FROM materials WHERE category_id=? LIMIT 1',[old.id]);if(used)throw conflict('分类已被材料引用，不能重解释层级或筛选标签');}
   }
  }
  router.post('/admin/dictionaries/:kind',guard(M,true),async(req,res)=>{
@@ -213,24 +220,24 @@ export function createMaterials(config,database,auth){
    if(kind==='categories')await validateCategory(tx,value,null,await categories(tx,true));
    const cols=Object.keys(value);await tx.query('INSERT INTO '+table+' ('+cols.join(',')+') VALUES ('+cols.map(()=>'?').join(',')+')',cols.map(k=>value[k]));
    const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');const [row]=await tx.query('SELECT * FROM '+table+' WHERE id=?',[inserted.id]);
-   await audit(tx,req,actor,'dictionary.create',table,row.id,{fields:Object.keys(req.body)});return dictDTO(row);
-  });ok(res,data,201);
+   await audit(tx,req,actor,'dictionary.create',table,row.id,{fields:Object.keys(req.body)});return dictDTO((await dictionaryRevision(tx,table,[row]))[0]);
+  });res.set('ETag',data.etag);ok(res,data,201);
  });
  router.patch('/admin/dictionaries/:kind/:id',guard(M,true),async(req,res)=>{
   const kind=dictionaryKind(req),target=id(req.params.id),value=dictBody(req.body,kind,false),table=tableFor(kind);
   const data=await write(req,M,'dictionary.update',table,target,async(tx,actor)=>{
-   const rows=kind==='categories'?await categories(tx,true):await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);const row=rows.find(r=>String(r.id)===target);if(!row)throw missing();
+   const rows=kind==='categories'?await categories(tx,true):await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);const row=rows.find(r=>String(r.id)===target);if(!row)throw missing();checkDictionary(req,(await dictionaryRevision(tx,table,[row]))[0]);
    if(kind==='categories')await validateCategory(tx,value,row,rows);
    if(kind==='tags'&&own(value,'kind')&&value.kind!==row.kind){await assertWorkResourceUnused(tx,'tag',target);const [used]=await tx.query('SELECT id FROM content_tags WHERE tag_id=? LIMIT 1 FOR UPDATE',[target]);if(used)throw conflict('已引用标签不能直接改变类型');}
    const changed=Object.keys(value).filter(k=>String(value[k])!==String(row[k]));
    if(changed.length){await tx.query('UPDATE '+table+' SET '+changed.map(k=>k+'=?').join(',')+' WHERE id=?',[...changed.map(k=>value[k]),target]);await audit(tx,req,actor,'dictionary.update',table,target,{fields:Object.keys(req.body)});}
-   return dictDTO({...row,...value});
-  });ok(res,data);
+   return dictDTO((await dictionaryRevision(tx,table,[{...row,...value}]))[0]);
+  });res.set('ETag',data.etag);ok(res,data);
  });
  router.delete('/admin/dictionaries/:kind/:id',guard(M,true),async(req,res)=>{
   const kind=dictionaryKind(req),target=id(req.params.id),table=tableFor(kind);keys(req.body??{},[]);
   await write(req,M,'dictionary.delete',table,target,async(tx,actor)=>{
-   const rows=kind==='categories'?await categories(tx,true):await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);const row=rows.find(r=>String(r.id)===target);if(!row)throw missing();
+   const rows=kind==='categories'?await categories(tx,true):await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);const row=rows.find(r=>String(r.id)===target);if(!row)throw missing();checkDictionary(req,(await dictionaryRevision(tx,table,[row]))[0]);
    if(kind==='tags')await assertWorkResourceUnused(tx,'tag',target);
    if(kind==='categories'){const [option]=await tx.query('SELECT id FROM material_filter_options WHERE category_id=? LIMIT 1 FOR UPDATE',[target]);if(option)throw conflict('规格存在属性候选，请停用保留历史，不能删除');}
    if(kind==='categories'&&rows.some(r=>String(r.parent_id)===target))throw conflict('分类含有子分类，不能删除');

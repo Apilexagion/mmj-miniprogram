@@ -1,4 +1,5 @@
 import express from 'express';
+import {prepareImportArchive} from './import-archive.js';
 import path from 'node:path';
 import {constants,createReadStream} from 'node:fs';
 import {open,stat,statfs,readdir,lstat,mkdir,readFile,writeFile,rename,copyFile,unlink,rm} from 'node:fs/promises';
@@ -25,7 +26,7 @@ export function registerZipRoutes(c){
  }
  async function refresh(m,req){const a=await actor(req);for(const row of m.rows){m.progress.current=row.values[0];const {body,...check}=await database.transaction(tx=>inspect(tx,m,row,{},false,a));row.check=check;m.progress.businessRecords=(m.progress.businessRecords||0)+1;}await save(m);}
  async function manifest(req){const m=active.get(req.params.sessionId)??await load(req,req.params.sessionId);if(active.has(m.id)){await actor(req);if(m.owner!==String(req.identity.account.id))throw failure(404,'IMPORT_NOT_FOUND','批次不存在');}return m;}
- async function normalize(m,req){if(['prechecking','importing'].includes(m.state)&&!active.has(m.id)){if(locks.has(m.id))throw failure(409,'IMPORT_BUSY','正在核对中断结果，请稍后读取');locks.add(m.id);try{for(const row of m.rows)await recover(m,row);m.state=m.state==='prechecking'?'precheck_failed':'paused';m.error='服务中断，已保留成功记录和原ZIP；可重新预检或继续未完成记录';await save(m);}finally{locks.delete(m.id);}}return m;}
+ async function normalize(m,req){if(m.state==='uploading'&&m.archiveSHA256){await prepareImportArchive(m,folder(m.id),save);m.state='precheck_failed';m.error='上传已完成，可重新预检';await save(m);}if(['prechecking','importing'].includes(m.state)&&!active.has(m.id)){if(locks.has(m.id))throw failure(409,'IMPORT_BUSY','正在核对中断结果，请稍后读取');locks.add(m.id);try{for(const row of m.rows)await recover(m,row);m.state=m.state==='prechecking'?'precheck_failed':'paused';m.error='服务中断，已保留成功记录和原ZIP；可重新预检或继续未完成记录';await save(m);}finally{locks.delete(m.id);}}return m;}
  async function runPrecheck(m,req){
   const started=Date.now();m.timings??={};m.timings.precheckStartedAt=new Date(started).toISOString();
   locks.add(m.id);active.set(m.id,m);m.state='prechecking';m.error='';m.rows=[];m.warnings=[];m.progress={stage:'检查ZIP结构',records:0,images:0,totalRecords:null,totalImages:null};await save(m);
@@ -122,7 +123,7 @@ export function registerZipRoutes(c){
   // 在读取请求体之前准入，防止并发片段各占用4MB缓冲；不改变现有认证限流。
   if(receiving||active.size)throw failure(429,'IMPORT_BUSY','已有上传或导入正在处理');receiving++;req.importReceiveStart=Date.now();let released=false;const release=()=>{if(!released){released=true;receiving--;}};res.once('finish',release);res.once('close',release);next();
  },express.raw({type:'application/octet-stream',limit:4_194_304}),async(req,res)=>{
-  const m=await load(req,req.params.sessionId),offset=Number(req.params.offset);if(!Number.isSafeInteger(offset)||offset<0||!Buffer.isBuffer(req.body)||!req.body.length||req.body.length>4_194_304||offset+req.body.length>m.size||m.state!=='uploading')throw failure(400,'INVALID_CHUNK','上传片段无效');
+  const m=await load(req,req.params.sessionId);await normalize(m,req);const offset=Number(req.params.offset);if(!Number.isSafeInteger(offset)||offset<0||!Buffer.isBuffer(req.body)||!req.body.length||req.body.length>4_194_304||offset+req.body.length>m.size||m.state!=='uploading')throw failure(400,'INVALID_CHUNK','上传片段无效');
   if(locks.has(m.id)||active.size)throw failure(429,'IMPORT_BUSY','已有上传或导入正在处理');locks.add(m.id);
   try{const file=path.join(folder(m.id),'upload.part'),fd=await open(file,'a+',0o600);try{const size=(await fd.stat()).size;if(offset<size){const old=Buffer.alloc(req.body.length);const n=await fd.read(old,0,old.length,offset);if(n.bytesRead!==old.length||!old.equals(req.body))throw failure(409,'CHUNK_CONFLICT','已上传片段不一致，请勿替换文件');}else{if(offset!==size)throw failure(409,'CHUNK_OFFSET','请从已接收位置继续上传');await space(req.body.length);await fd.writeFile(req.body);await fd.sync();}m.received=(await fd.stat()).size;m.timings??={};m.timings.uploadReceiveMs=(m.timings.uploadReceiveMs||0)+Date.now()-req.importReceiveStart;if(m.received===m.size){m.timings.uploadMs=Date.now()-Date.parse(m.created);m.timings.uploadCompletedAt=new Date().toISOString();}await save(m);ok(res,{id:m.id,received:m.received,size:m.size,timings:m.timings});}finally{await fd.close();}}finally{locks.delete(m.id);}
  });
@@ -130,7 +131,7 @@ export function registerZipRoutes(c){
   keys(req.body,[]);const m=await load(req,req.params.sessionId);await normalize(m,req);if(active.size||locks.has(m.id))throw failure(409,'IMPORT_BUSY','已有任务正在处理');if(m.rows.some(r=>r.status==='success'))throw failure(409,'IMPORT_ALREADY_STARTED','已导入记录的批次不能重新预检，请继续剩余记录');
   if(!['uploading','precheck_failed','ready'].includes(m.state))throw failure(409,'IMPORT_STATE','批次状态不允许预检');if(m.state==='uploading'&&m.received!==m.size)throw failure(409,'UPLOAD_INCOMPLETE','ZIP尚未上传完整');
   locks.add(m.id);active.set(m.id,m);
-  try{if(m.state==='uploading')await rename(path.join(folder(m.id),'upload.part'),path.join(folder(m.id),'upload.zip'));m.state='prechecking';await save(m);launch(m,req,()=>runPrecheck(m,req));ok(res,view(m),202);}catch(e){active.delete(m.id);locks.delete(m.id);throw e;}
+  try{if(m.state==='uploading')await prepareImportArchive(m,folder(m.id),save);m.state='prechecking';await save(m);launch(m,req,()=>runPrecheck(m,req));ok(res,view(m),202);}catch(e){active.delete(m.id);locks.delete(m.id);throw e;}
  });
  router.get('/admin/excel-imports/:sessionId',guard(),async(req,res)=>{const m=await manifest(req);await normalize(m,req);ok(res,view(m));});
  router.get('/admin/excel-imports/:sessionId/images/:key',guard(),async(req,res)=>{const m=await manifest(req),f=m.rows.flatMap(r=>r.images).find(f=>f.key===req.params.key);if(!f)throw failure(404,'NOT_FOUND','图片不存在');res.set({'Content-Type':f.info.mime,'Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff'});res.sendFile(path.join(folder(m.id),f.key));});

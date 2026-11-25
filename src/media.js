@@ -2,7 +2,8 @@ import {Router} from 'express';
 import multer from 'multer';
 import path from 'node:path';
 import sharp from 'sharp';
-import {randomUUID} from 'node:crypto';
+import {createDerivedCache} from './derived-cache.js';
+import {randomUUID,createHash} from 'node:crypto';
 import {constants,createReadStream,createWriteStream} from 'node:fs';
 import {open,lstat,realpath,statfs,mkdir,unlink,rename,appendFile} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
@@ -30,9 +31,9 @@ export function parseMediaBody(body,value){
  }
  if(own(body,'coverMediaId'))value.coverMediaId=body.coverMediaId===null?null:id(body.coverMediaId);
 }
-export async function contentMediaDTO(tx,type,target,full=false){
+export async function contentMediaDTO(tx,type,target,full=false,preloaded){
  const {column}=type==='home'?owners.home:contentType(type),owner=ownerFor[type];
- const rows=await tx.query('SELECT f.id,f.kind,f.mime_type,f.size_bytes,f.video_codec,f.audio_codec,r.sort_order,r.is_cover FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE r.'+column+"=? AND f.state='ready' AND f.purpose='business'"+(type==='plans'&&!full?" AND r.is_cover=1 AND f.kind='image'":full?'':' AND NOT '+protectedMediaSQL())+' ORDER BY r.sort_order,r.id',[target]);
+ const rows=preloaded??await tx.query('SELECT f.id,f.kind,f.mime_type,f.size_bytes,f.video_codec,f.audio_codec,r.sort_order,r.is_cover FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE r.'+column+"=? AND f.state='ready' AND f.purpose='business'"+(type==='plans'&&!full?" AND r.is_cover=1 AND f.kind='image'":full?'':' AND NOT '+protectedMediaSQL())+' ORDER BY r.sort_order,r.id',[target]);
  const media=rows.map(r=>({id:String(r.id),kind:r.kind,mimeType:type==='plans'&&!full?'image/jpeg':r.mime_type,...(type==='plans'&&!full?{thumbnail:true}:{sizeBytes:Number(r.size_bytes)}),sortOrder:r.sort_order,url:'/api/v1/media/'+r.id+'/content?ownerType='+owner+'&ownerId='+target,...(r.kind==='video'?{videoCodec:r.video_codec,audioCodec:r.audio_codec}:{})}));
  if(type==='plans'&&full)for(const item of media)if(item.kind==='image'){
   item.previewUrl=item.url+'&size=screen';item.originalUrl=item.url+'&size=original';
@@ -92,7 +93,7 @@ function rangeFor(header,size){
 export function createMedia(config,database,auth){
  const router=Router(),tools=createContentTools(config,database,auth),{guard,ok,write,audit,pagination}=tools;
  const cfg=config.media??{dir:'/srv/mmj/media',uploadDir:'/srv/mmj/uploads',imageMaxBytes:15000000,videoMaxBytes:200000000,maxConcurrent:2,timeoutSeconds:600};
- const streams=new Map();let active=0,coverActive=0;
+ const streams=new Map(),derivedCache=createDerivedCache();let active=0;
  const revoke=predicate=>{for(const entry of streams.values())if(predicate(entry)){entry.cancelled=true;entry.res.destroy();entry.source?.destroy();}};
  const revokeOwner=(type,target)=>{const owner=ownerFor[type];if(owner)revoke(e=>e.owners.includes(owner+':'+target));};
  const revokeCustomer=accountId=>revoke(e=>e.customerId===String(accountId));
@@ -133,7 +134,7 @@ export function createMedia(config,database,auth){
   if(active>=cfg.maxConcurrent)throw failure(429,'UPLOAD_BUSY','上传并发已满');
   if(Number(req.get('content-length')||0)>cfg.videoMaxBytes+65536)throw failure(413,'FILE_TOO_LARGE','文件超出大小限制');
   // 先鉴权再创建临时文件。单次最多消耗两个文件副本并保留64MB余量。
-  active++;let requestDir,temp,final,pending,finalOwned=false,pendingOwned=false,registered=false,timer,abort,timedOut=false;
+  active++;let requestDir,temp,final,pending,finalOwned=false,pendingOwned=false,registered=false,ownMediaId,transactionStarted=false,rollbackConfirmed=false,timer,abort,timedOut=false;
   try{
    const root=await safeRoot(cfg.dir),upload=await safeRoot(cfg.uploadDir);
    for(const dir of [root,upload]){const fs=await statfs(dir);if(Number(fs.bavail)*Number(fs.bsize)<cfg.videoMaxBytes*2+64_000_000)throw failure(507,'INSUFFICIENT_STORAGE','可用存储空间不足');}
@@ -154,16 +155,29 @@ export function createMedia(config,database,auth){
    const handle=await open(pending,constants.O_RDWR|constants.O_NOFOLLOW);try{await handle.sync();}finally{await handle.close();}
    await rename(pending,final);pending=null;
    if(req.aborted||timedOut)throw invalid();
+   const fingerprint=createHash('sha256');for await(const chunk of createReadStream(final))fingerprint.update(chunk);fingerprint.update(uploadName(req.file.originalname));req.operationDigest=fingerprint.digest('hex');
+   transactionStarted=true;
    const output=await write(req,MEDIA_ROLES,'media.upload','media_files',null,async(tx,actor)=>{
     requireDesignerMediaEnabled(config,actor);
     await tx.query("INSERT INTO media_files(storage_key,original_name,kind,mime_type,size_bytes,video_codec,audio_codec,uploaded_by,purpose) VALUES (?,?,?,?,?,?,?,?,'business')",[storageKey,uploadName(req.file.originalname),info.kind,info.mime,info.sizeBytes,info.videoCodec??null,info.audioCodec??null,actor.id]);
-    const [row]=await tx.query('SELECT * FROM media_files WHERE id=LAST_INSERT_ID()');await audit(tx,req,actor,'media.upload','media_files',row.id,{kind:info.kind,sizeBytes:info.sizeBytes});return {mediaId:String(row.id),...dto(row),...(info.compatibility?{compatibility:info.compatibility}:{}),...(info.width?{width:info.width,height:info.height}:{})};
-   });registered=true;ok(res,output,201);
+    const [row]=await tx.query('SELECT * FROM media_files WHERE id=LAST_INSERT_ID()');ownMediaId=String(row.id);await audit(tx,req,actor,'media.upload','media_files',row.id,{kind:info.kind,sizeBytes:info.sizeBytes});return {mediaId:String(row.id),...dto(row),...(info.compatibility?{compatibility:info.compatibility}:{}),...(info.width?{width:info.width,height:info.height}:{})};
+   });registered=true;
+   // 回执重放没有执行本次INSERT；安全清理本次明确未登记的文件副本。
+   if(!ownMediaId)await removeOwn(req,final);
+   ok(res,output,201);
   }catch(e){
+   rollbackConfirmed=e.transactionOutcome==='rolled_back';
+   if(transactionStarted&&!rollbackConfirmed&&finalOwned){
+    try{
+     const [row]=await database.query("SELECT * FROM media_files WHERE storage_key=? AND purpose='business'",[path.basename(final)]);
+     if(row){registered=true;ok(res,{mediaId:String(row.id),...dto(row)},201);return;}
+    }catch{/* 回查失败保留文件，禁止以未知结果触发删除。 */}
+    await note(req,'上传提交结果未知，保留文件待核对','COMMIT_UNKNOWN');
+   }
    if(e instanceof multer.MulterError)throw failure(e.code==='LIMIT_FILE_SIZE'?413:400,e.code==='LIMIT_FILE_SIZE'?'FILE_TOO_LARGE':'INVALID_MULTIPART','上传内容不符合限制');
    throw e;
   }finally{
-   clearTimeout(timer);if(!registered&&finalOwned)await removeOwn(req,final);if(pendingOwned)await removeOwn(req,pending);await removeOwn(req,temp);
+   clearTimeout(timer);if(!registered&&finalOwned&&(!transactionStarted||rollbackConfirmed))await removeOwn(req,final);if(pendingOwned)await removeOwn(req,pending);await removeOwn(req,temp);
    if(requestDir){try{await import('node:fs/promises').then(fs=>fs.rmdir(requestDir));}catch(e){if(e.code!=='ENOENT')await note(req,'本请求临时目录清理失败',e.code??'IO_ERROR');}}
    active--;
   }
@@ -271,21 +285,26 @@ export function createMedia(config,database,auth){
    const {f,s,coverPreview,publicPlanImage}=output;
    const small=coverPreview||screen,fullImage=publicPlanImage&&!small;
    let derived;
+   const variant=coverPreview?'plan-cover-480-v2-':screen?'screen-1280-v2-':fullImage?'plan-full-clean-v2-':'media-';
+   const cacheKey=f.storage_key+':'+s.size+':'+s.mtimeMs+':'+s.ctimeMs+':'+variant;
+   const derivedEtag='"'+variant+target+'-'+s.size+'-'+Math.trunc(s.mtimeMs)+'"';
+   if((small||fullImage)&&req.method==='HEAD'&&!derivedCache.peek(cacheKey)){
+    // 冷HEAD只返回可确定的表示元数据；不伪造衍生长度，不触发解码。
+    res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Content-Type':small?'image/jpeg':f.mime_type,'ETag':derivedEtag,'Last-Modified':s.mtime.toUTCString(),'X-MMJ-Media-Variant':coverPreview?'cover-thumbnail':screen?'screen-thumbnail':'full-resolution'}).status(200).end();return;
+   }
    if(small||fullImage){
-    if(coverActive>=2)throw failure(429,'PREVIEW_BUSY','图片预览繁忙，请稍后重试');
     if(s.size>cfg.imageMaxBytes||f.kind!=='image')throw missing();
-    coverActive++;
-    try{
+    try{derived=await derivedCache.get(cacheKey,async()=>{
      let bitmap=sharp(await handle.readFile(),{limitInputPixels:64000000,failOn:'error',animated:false}).autoOrient();
      if(small){const edge=coverPreview?480:1280;bitmap=bitmap.resize({width:edge,height:edge,fit:'inside',withoutEnlargement:true}).jpeg({quality:coverPreview?65:80});}
      else bitmap=f.mime_type==='image/png'?bitmap.png():bitmap.toFormat(publicImageFormat[f.mime_type],{quality:94});
      // 不调用 keepMetadata/withMetadata，避免将 EXIF、XMP 或 IPTC 附带到公开响应。
-     derived=await bitmap.timeout({seconds:5}).toBuffer();
-    }
-    catch{throw missing();}finally{coverActive--;}
+     return bitmap.timeout({seconds:5}).toBuffer();
+    });}
+    catch(e){if(e.code==='PREVIEW_BUSY')throw failure(429,'PREVIEW_BUSY','图片预览繁忙，请稍后重试');throw missing();}
     if(entry.cancelled||res.destroyed)return;
    }
-   const size=derived?.length??s.size,etag='"'+(coverPreview?'plan-cover-480-v1-':screen?'screen-1280-v1-':fullImage?'plan-full-clean-v1-':'media-')+target+'-'+size+'-'+Math.trunc(s.mtimeMs)+'"';
+   const size=derived?.length??s.size,etag=derivedEtag;
    res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Type':small?'image/jpeg':f.mime_type,'Content-Disposition':'inline','Accept-Ranges':'bytes','ETag':etag,'Last-Modified':s.mtime.toUTCString()});
    let range=req.get('range');if(req.get('if-range')&&req.get('if-range')!==etag&&req.get('if-range')!==s.mtime.toUTCString())range=null;
    if(range?.length>256)range='invalid';const selected=rangeFor(range,size);

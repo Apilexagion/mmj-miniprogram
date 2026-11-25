@@ -1,4 +1,5 @@
 import {Router} from 'express';
+import {withOperationReceipt} from './operation-receipt.js';
 import {createHash} from 'node:crypto';
 import {M,failure,invalid,conflict,missing,own,keys,id,text,integer,ids,like,mapped,stamp,expected,checkVersion,createContentTools} from './content-common.js';
 import {replaceMedia} from './media.js';
@@ -40,7 +41,7 @@ export function createDesignerWorkflow(config,database,auth){
  const enabled=(_req,_res,next)=>config.designerWorkflowEnabled===true?next():next(failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放'));
  const guard=(roles=DESIGNER_ROLES,write=false)=>[enabled,auth.requireIdentity({channel:'web',roles,write})];
  async function actorRead(tx,req,roles=DESIGNER_ROLES){return auth.recheckWeb(tx,req,roles);}
- async function change(req,roles,work){try{return await database.transaction(async tx=>work(tx,await auth.recheckWrite(tx,req,roles)));}catch(e){throw mapped(e);}}
+ async function change(req,roles,work){try{return await database.transaction(async tx=>{const actor=await auth.recheckWrite(tx,req,roles);return req.method==='POST'&&req.path==='/admin/designer/plans'?withOperationReceipt(tx,req,actor,'design.draft.create','design_plan_drafts',()=>work(tx,actor)):work(tx,actor);},{retries:2});}catch(e){throw mapped(e);}}
  async function draftLocked(tx,target,actor){const [row]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=? FOR UPDATE',[target]);if(!row)throw missing();belongs(actor,row);return row;}
  async function reviewLocked(tx,target,actor){
   // 先确定draft，再按所有动作一致的 draft -> submission -> plan -> media/material/tag 顺序加锁。
@@ -62,10 +63,10 @@ export function createDesignerWorkflow(config,database,auth){
    if(complete&&(!auth.media?.businessAvailable||!await auth.media.businessAvailable(file)))throw failure(422,'INVALID_MEDIA_FILE','素材文件未通过可用性检查');
   }
   for(const target of [...new Set([...before.materials.map(x=>x.materialId),...payload.materials.map(x=>x.materialId)])].sort(numeric)){
-   const [row]=await tx.query('SELECT id,state FROM materials WHERE id=? FOR UPDATE',[target]);if(payload.materials.some(x=>x.materialId===target)&&(!row||row.state!=='normal'))throw failure(422,'INVALID_MATERIAL','只能选择当前正常材料');
+   const [row]=await tx.query('SELECT id,state FROM materials WHERE id=? FOR UPDATE',[target]);if(payload.materials.some(x=>x.materialId===target)&&(!row||row.state!=='normal'&&(complete||!before.materials.some(x=>x.materialId===target))))throw failure(422,'INVALID_MATERIAL','只能选择当前正常材料');
   }
   for(const target of [...new Set([...before.tagIds,...payload.tagIds])].sort(numeric)){
-   const [row]=await tx.query('SELECT id,kind,enabled FROM tags WHERE id=? FOR UPDATE',[target]);if(payload.tagIds.includes(target)&&(!row||!row.enabled||!['label','scene','style'].includes(row.kind)))throw failure(422,'INVALID_TAG','只能选择当前有效标签、场景和风格');
+   const [row]=await tx.query('SELECT id,kind,enabled FROM tags WHERE id=? FOR UPDATE',[target]);if(payload.tagIds.includes(target)&&(!row||!['label','scene','style'].includes(row.kind)||!row.enabled&&(complete||!before.tagIds.includes(target))))throw failure(422,'INVALID_TAG','只能选择当前有效标签、场景和风格');
   }
  }
  async function workRefs(tx,kind,target,payload){
@@ -111,7 +112,7 @@ export function createDesignerWorkflow(config,database,auth){
    const [plan]=await tx.query("SELECT * FROM design_plans WHERE id=? AND state='normal' FOR UPDATE",[target]);if(!plan)throw missing();belongs(actor,plan);checkVersion(plan,wanted);
    const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[target]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[target]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[target]);
    const payload=normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
-   await resources(tx,payload,actor);await tx.query('INSERT INTO design_plan_drafts(owner_account_id,plan_id,payload,base_plan_version,created_by,updated_by) VALUES (?,?,?,?,?,?)',[plan.owner_account_id,target,JSON.stringify(payload),plan.version,actor.id,actor.id]);const [draft]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=LAST_INSERT_ID()');await workRefs(tx,'draft',String(draft.id),payload);await audit(tx,req,actor,'design.draft.from_plan','design_plan_drafts',draft.id,{planId:target});return draftDTO(tx,draft,actor);
+   await resources(tx,payload,actor,payload);await tx.query('INSERT INTO design_plan_drafts(owner_account_id,plan_id,payload,base_plan_version,created_by,updated_by) VALUES (?,?,?,?,?,?)',[plan.owner_account_id,target,JSON.stringify(payload),plan.version,actor.id,actor.id]);const [draft]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=LAST_INSERT_ID()');await workRefs(tx,'draft',String(draft.id),payload);await audit(tx,req,actor,'design.draft.from_plan','design_plan_drafts',draft.id,{planId:target});return draftDTO(tx,draft,actor);
   });res.set('ETag',etag(data,'drafts'));ok(res,data,201);
  });
  router.get('/admin/designer/plans/:id',...guard(),async(req,res)=>{
@@ -123,7 +124,7 @@ export function createDesignerWorkflow(config,database,auth){
  });
  router.post('/admin/designer/plans/:id/edit',...guard(DESIGNER_ROLES,true),async(req,res)=>{
   keys(req.body,[]);keys(req.query,[]);const target=id(req.params.id),wanted=version(req,target,'drafts');
-  const data=await change(req,DESIGNER_ROLES,async(tx,actor)=>{const row=await draftLocked(tx,target,actor);check(row,wanted);if(row.state!=='published')throw conflict('仅已发布稿需要开始新的修改');const plan=await planLocked(tx,row);if(!plan||plan.state!=='normal')throw conflict('正式方案当前不可编辑，请联系管理员');increment(row);await tx.query("UPDATE design_plan_drafts SET state='draft',base_plan_version=?,version=version+1,updated_by=? WHERE id=?",[plan.version,actor.id,target]);await audit(tx,req,actor,'design.draft.begin_edit','design_plan_drafts',target,{planId:String(plan.id),baseVersion:Number(plan.version)});const [fresh]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=?',[target]);return draftDTO(tx,fresh,actor);});res.set('ETag',etag(data,'drafts'));ok(res,data);
+  const data=await change(req,DESIGNER_ROLES,async(tx,actor)=>{const row=await draftLocked(tx,target,actor);check(row,wanted);if(row.state!=='published')throw conflict('仅已发布稿需要开始新的修改');const plan=await planLocked(tx,row);if(!plan||plan.state!=='normal')throw conflict('正式方案当前不可编辑，请联系管理员');increment(row);const payload=await planPayload(tx,plan);await workRefs(tx,'draft',target,payload);await tx.query("UPDATE design_plan_drafts SET state='draft',payload=?,base_plan_version=?,version=version+1,updated_by=? WHERE id=?",[JSON.stringify(payload),plan.version,actor.id,target]);await audit(tx,req,actor,'design.draft.begin_edit','design_plan_drafts',target,{planId:String(plan.id),baseVersion:Number(plan.version)});const [fresh]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=?',[target]);return draftDTO(tx,fresh,actor);});res.set('ETag',etag(data,'drafts'));ok(res,data);
  });
  router.post('/admin/designer/plans/:id/rebase',...guard(DESIGNER_ROLES,true),async(req,res)=>{
   keys(req.query,[]);keys(req.body,['planVersion']);const planVersion=integer(req.body.planVersion,1,maxVersion),target=id(req.params.id),wanted=version(req,target,'drafts');

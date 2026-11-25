@@ -10,7 +10,7 @@ const columns='id,account_code,role,status,login_name,display_name,must_change_p
 const forbidden=()=>failure(403,'FORBIDDEN','无权执行此账号操作');
 const absent=()=>failure(404,'NOT_FOUND','账号不存在或不可访问');
 function dto(row){return {id:String(row.id),accountCode:row.account_code,role:row.role,status:row.status,displayName:row.display_name,loginName:row.login_name,mustChangePassword:Boolean(row.must_change_password),createdAt:new Date(row.created_at).toISOString()};}
-// 既定账号表没有version列。可选If-Match比较非敏感管理快照，兼容原A18。
+// 既定账号表没有version列；强制If-Match比较非敏感管理快照。
 const etag=row=>'"account-'+createHash('sha256').update(JSON.stringify([dto(row),new Date(row.updated_at).toISOString()])).digest('hex')+'"';
 const visible=(actor,row)=>actor.role==='super_admin'||['customer','employee','designer'].includes(row.role);
 function enumValue(value,allowed){if(!allowed.includes(value))throw invalid();return value;}
@@ -31,7 +31,7 @@ export function createAccounts(config,database,auth){
   try{
    for(let attempt=0;;attempt++){
     try{return await database.transaction(async tx=>{const context=await locks(tx,req,target);return work(tx,context);});}
-    catch(e){if(attempt===0&&['ER_LOCK_DEADLOCK','ER_LOCK_WAIT_TIMEOUT'].includes(e.code))continue;throw e;}
+    catch(e){if(attempt<2&&e.transactionOutcome==='rolled_back'&&e.code==='ER_LOCK_DEADLOCK'){await new Promise(resolve=>setTimeout(resolve,25*(attempt+1)));continue;}throw e;}
    }
   }catch(raw){
    const e=mapped(raw);
@@ -126,7 +126,8 @@ export function createAccounts(config,database,auth){
    const nextRole=patch.role??current.role,nextStatus=patch.status??current.status;
    if(current.role==='super_admin'&&current.status==='active'&&(nextRole!=='super_admin'||nextStatus!=='active')&&supers.filter(a=>a.status==='active').length<=1)throw conflict('必须保留至少一个启用的超级管理员');
    if(self&&nextStatus==='disabled')throw forbidden();
-   if(req.get('if-match')&&req.get('if-match')!==etag(current))throw failure(412,'VERSION_CONFLICT','账号状态已变化，请重新读取');
+   if(!req.get('if-match'))throw failure(428,'PRECONDITION_REQUIRED','请先读取账号当前版本');
+   if(req.get('if-match')!==etag(current))throw failure(412,'VERSION_CONFLICT','账号状态已变化，请重新读取');
    const changes=Object.entries(patch).filter(([key,value])=>current[key]!==value);
    if(!changes.length&&!passwordHash)return current;
    const setters=changes.map(([key])=>key+'=?'),values=changes.map(([,value])=>value);

@@ -8,8 +8,8 @@ const rollbackSql='ALTER TABLE accounts DROP CHECK ck_accounts_profile_region, D
 export async function migrateProfile({database='mmj_renovation',apply=false,rollback=false,backupDir,backupSha}={}){
  if(apply&&rollback)throw Error('INCOMPATIBLE_ACTIONS');
  const baseline=await migrate({database});
- if(!apply&&!rollback)return {...baseline,profileMigration:['002','003'].includes(baseline.version)?'applied':'pending'};
- if(baseline.version==='003'){if(rollback)throw Error('LATER_MIGRATION_PRESENT');return {status:'applied',version:'002',skipped:true};}
+ if(!apply&&!rollback)return {...baseline,profileMigration:Number(baseline.version)>=2?'applied':'pending'};
+ if(Number(baseline.version)>2){if(rollback)throw Error('LATER_MIGRATION_PRESENT');return {status:'applied',version:'002',skipped:true};}
  if(database==='mmj_renovation')verifyBackup(backupDir,backupSha);
  const bytes=readFileSync(path.join(root,'db/migrations',filename)),checksum=hash(bytes),db=openAdmin(database);let locked=false,running=false;
  try{

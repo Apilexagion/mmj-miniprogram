@@ -7,6 +7,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { loadConfig } from './config.js';
 import { createDatabase } from './database.js';
+import {verifyApplicationPrivileges} from './database-security.js';
 import { createAuth, AuthError } from './auth.js';
 import { fileURLToPath } from 'node:url';
 import { isIP } from 'node:net';
@@ -35,6 +36,7 @@ if(proxies.length){
 }
 
 app.use((_request, response, next) => {
+  response.locals.started=performance.now();
   response.locals.requestId = randomUUID();
   response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', 'X-Request-Id': response.locals.requestId });
   next();
@@ -57,6 +59,12 @@ app.get('/api/v1/health/ready', async (_request, response) => {
     data: { status: ready ? 'ready' : 'not_ready', checks: { database: dbReady, storage: storageReady } },
     requestId: response.locals.requestId
   });
+});
+// 在任何会话SQL和请求体解析前设置全局在途预算；不恢复普通后台频次限制。
+let inFlight=0;
+app.use('/api/v1',(req,res,next)=>{
+ if(inFlight>=32){res.set('Retry-After','1');return res.status(503).json({error:{code:'REQUEST_BUSY',message:'服务繁忙，请稍后重试'},requestId:res.locals.requestId});}
+ inFlight++;let released=false;const release=()=>{if(!released){released=true;inFlight--;}};res.once('finish',release);res.once('close',release);next();
 });
 app.use(express.json({limit:1048576,strict:true}));
 const auth=createAuth(config,database,dependencies);
@@ -93,6 +101,10 @@ app.use((_request, response) => response.status(404).json({
   error: { code: 'NOT_FOUND', message: '接口不存在' }, requestId: response.locals.requestId
 }));
 app.use((failure, _request, response, _next) => {
+  const diagnostic={event:'请求异常',requestId:response.locals.requestId,method:_request.method,elapsedMs:Math.round(performance.now()-response.locals.started),code:/^[A-Z0-9_]{1,64}$/.test(failure.code??'')?failure.code:'INTERNAL_ERROR',transactionOutcome:failure.transactionOutcome??null,
+   // 仅提取模块名和行号；异常消息和堆栈首行可能含SQL及参数。
+   frames:(failure.stack?.split('\n').slice(1).map(line=>line.match(/(?:src[\\/])([a-z0-9-]+\.js:\d+:\d+)/i)?.[1]).filter(Boolean).slice(0,6))??[]};
+  if(dependencies.errorReporter)dependencies.errorReporter(diagnostic);else console.error(JSON.stringify(diagnostic));
   if(response.headersSent||response.destroyed){response.destroy();return;}
   const known=failure instanceof AuthError || ['AUTH_BUSY','INVALID_PASSWORD'].includes(failure.code);
   const status=known?failure.status:failure.type==='entity.too.large'?413:failure.type==='entity.parse.failed'?400:503;
@@ -106,6 +118,7 @@ let config;
 try { config = loadConfig(); }
 catch (error) { console.error(JSON.stringify({ event: '配置校验失败', message: error.message })); process.exit(1); }
 const database=createDatabase(config.database);
+try{await verifyApplicationPrivileges(database);}catch(error){console.error(JSON.stringify({event:'数据库安全门禁失败',code:error.code??'DATABASE_VERIFY_FAILED'}));await database.close();process.exit(1);}
 let app;
 try{app=createApp(config,database);}catch{console.error(JSON.stringify({event:'配置校验失败'}));await database.close();process.exit(1);}
 async function log(event) {

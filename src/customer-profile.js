@@ -44,7 +44,7 @@ export function createCustomerProfile(config,database,auth,{wechatRequest=fetch}
  });
  router.post('/me/profile',guard,async(req,res)=>{
   keys(req.query,[]);if(!req.is('multipart/form-data'))throw invalid();if(active>=2)throw failure(429,'UPLOAD_BUSY','资料保存繁忙，请稍后重试');active++;
-  let saved,temp,savedOwned=false,committed=false,timedOut=false;const timer=setTimeout(()=>{timedOut=true;req.destroy();},40000).unref();
+  let saved,temp,savedOwned=false,committed=false,transactionStarted=false,rollbackConfirmed=false,timedOut=false;const timer=setTimeout(()=>{timedOut=true;req.destroy();},40000).unref();
   try{
    if(Number(req.get('content-length')||0)>1100000)throw failure(413,'FILE_TOO_LARGE','头像不得超过1MB');
    const receiver=multer({storage:multer.memoryStorage(),limits:{fileSize:1048576,files:1,fields:4,parts:5,fieldSize:512,fieldNameSize:32}}).single('avatar');
@@ -64,6 +64,7 @@ export function createCustomerProfile(config,database,auth,{wechatRequest=fetch}
     saved=path.join(root,randomUUID()+'.'+info.ext);const handle=await open(saved,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);savedOwned=true;try{await handle.writeFile(req.file.buffer);await handle.sync();}finally{await handle.close();}await unlink(temp);temp=null;
    }else await check(nickname,null,req.identity.account);
    if(timedOut||req.aborted)throw invalid();
+   transactionStarted=true;
    const value=await database.transaction(async tx=>{const a=await auth.recheckCustomer(tx,req);requireContactPhone(contactPhone===undefined?a.contact_phone:contactPhone);requireContactRegion(region===undefined?a.profile_region:region);const fields=['display_name=?','profile_completed_at=COALESCE(profile_completed_at,UTC_TIMESTAMP(3))'],values=[nickname];
     if(region!==undefined){fields.push('profile_region=?');values.push(region.length?JSON.stringify(region):null);a.profile_region=region;}
     if(gender!==undefined){fields.push('profile_gender=?');values.push(gender);a.profile_gender=gender;}
@@ -71,7 +72,7 @@ export function createCustomerProfile(config,database,auth,{wechatRequest=fetch}
     values.push(a.id);await tx.query('UPDATE accounts SET '+fields.join(',')+' WHERE id=?',values);a.profile_completed_at=true;let row=await avatarRow(tx,a.id);
     if(info){await tx.query("UPDATE media_files SET state='deleted' WHERE uploaded_by=? AND purpose='avatar' AND state='ready'",[a.id]);await tx.query("INSERT INTO media_files(storage_key,original_name,kind,mime_type,size_bytes,uploaded_by,purpose) VALUES (?,'mmj-avatar','image',?,?,?,'avatar')",[path.basename(saved),info.mime,info.sizeBytes,a.id]);row=await avatarRow(tx,a.id);}
     return {id:String(a.id),accountCode:a.account_code,displayName:nickname,avatarVersion:row?String(row.id):null,...details(a)};});committed=true;ok(res,value);
-  }catch(e){if(e instanceof multer.MulterError)throw failure(e.code==='LIMIT_FILE_SIZE'?413:400,'INVALID_PROFILE_UPLOAD','头像或资料超出限制');throw e;}
-  finally{clearTimeout(timer);active--;if(temp)await unlink(temp).catch(()=>{});if(savedOwned&&!committed)await unlink(saved).catch(()=>{});}
+  }catch(e){rollbackConfirmed=e.transactionOutcome==='rolled_back';if(e instanceof multer.MulterError)throw failure(e.code==='LIMIT_FILE_SIZE'?413:400,'INVALID_PROFILE_UPLOAD','头像或资料超出限制');throw e;}
+  finally{clearTimeout(timer);active--;if(temp)await unlink(temp).catch(()=>{});if(savedOwned&&!committed&&(!transactionStarted||rollbackConfirmed))await unlink(saved).catch(()=>{});}
  });return router;
 }

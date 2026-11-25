@@ -20,19 +20,31 @@ export function createDatabase(config) {
   };
   return {
     query,
-    async transaction(work) {
+    async transaction(work,{retries=0,budgetMs=20000}={}) {
+     for(let attempt=0;;attempt++){
       const connection = await pool.getConnection();
+      let committing=false;const deadline=Date.now()+budgetMs;
       try {
         await connection.query("SET SESSION time_zone='+00:00'");
         await connection.beginTransaction();
         const result = await work({ query: async (sql, values = []) => {
-          const [rows] = await connection.query({ sql, values, timeout: queryTimeout });
+          const remaining=deadline-Date.now();if(remaining<=0)throw Object.assign(Error('事务执行期限已到'),{code:'TRANSACTION_TIMEOUT'});
+          const [rows] = await connection.query({ sql, values, timeout: Math.min(queryTimeout??10000,remaining) });
           return rows;
         } });
+        if(Date.now()>=deadline)throw Object.assign(Error('事务执行期限已到'),{code:'TRANSACTION_TIMEOUT'});
+        committing=true;
         await connection.commit();
         return result;
-      } catch (error) { try { await connection.rollback(); } catch { connection.destroy(); } throw error; }
+      } catch (error) {
+        // COMMIT发出后即使ROLLBACK成功，也不能据此断言此前未提交。
+        error.transactionOutcome=committing?'unknown':'rolled_back';
+        try { await connection.rollback(); } catch { error.transactionOutcome='unknown'; connection.destroy(); }
+        if(!committing&&error.transactionOutcome==='rolled_back'&&error.code==='ER_LOCK_DEADLOCK'&&attempt<Math.min(retries,2)){await new Promise(resolve=>setTimeout(resolve,25*(attempt+1)));continue;}
+        throw error;
+      }
       finally { connection.release(); }
+     }
     },
     async check() {
       let connection;
