@@ -8,14 +8,14 @@ const all = name => ({ id: '', name });
 function listPage(type) {
   if (!['plans', 'cases'].includes(type)) throw new Error('内容类型无效');
   return {
-    data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, items: [], loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
+    data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, items: [], windowFull:false, loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
     onLoad() { this.sequence = 0; },
     onShow() { this.visible = true; return this.reload(); },
     onHide() { this.visible = false; this.sequence++; }, onUnload() { this.visible = false; this.sequence++; },
     query(page) { const q = { page }; for (const key of ['q', 'sceneId', 'styleId']) if (this.data[key]) q[key] = this.data[key]; if (this.data.tagId) q.tagIds = [this.data.tagId]; return q; },
     async reload() {
-      const seq = ++this.sequence;
-      this.setData({ loading: true, loadingMore: false, catalogBusy: true, page: 0, total: 0, hasMore: false, items: [], error: '', requestId: '' });
+      this.nextWindow=false;const seq = ++this.sequence;
+      this.setData({ loading: true, loadingMore: false, catalogBusy: true, page: 0, total: 0, hasMore: false, items: [], windowFull:false, error: '', requestId: '' });
       try {
         const directory = await designs.catalog(type);
         if (!this.visible || seq !== this.sequence) return;
@@ -30,16 +30,17 @@ function listPage(type) {
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false, catalogBusy: false }); wx.stopPullDownRefresh(); } }
     },
     async loadMore() {
-      if (!this.visible || this.data.loading || this.data.loadingMore || !this.data.hasMore) return;
+      if (!this.visible || this.data.loading || this.data.loadingMore || !this.data.hasMore || this.data.windowFull&&!this.nextWindow) return;
       const seq = this.sequence, page = this.data.page + 1; this.setData({ loadingMore: true, error: '' });
       try {
         const result = await designs.list(type, this.query(page)); if (!this.visible || seq !== this.sequence) return;
         if (!result.items.length && (page - 1) * result.pageSize < result.total) throw new Error('内容列表发生变化，请刷新后重试');
-        const seen = new Set(this.data.items.map(row => row.id)), update = { page, total: result.total, hasMore: page * result.pageSize < result.total, requestId: result.requestId };
-        const rows = result.items.filter(row => !seen.has(row.id) && seen.add(row.id)); rows.forEach((row, index) => { update['items[' + (this.data.items.length + index) + ']'] = row; }); this.setData(update);
+        const seen = new Set(this.nextWindow?[]:this.data.items.map(row => row.id)), update = { page, total: result.total, hasMore: page * result.pageSize < result.total, requestId: result.requestId };
+        const rows = result.items.filter(row => !seen.has(row.id) && seen.add(row.id));update.windowFull=!this.nextWindow&&this.data.items.length+rows.length>=200; if(this.nextWindow){update.items=rows;if(this.resetCardFavorites)this.resetCardFavorites();if(this.scrollToTop)this.scrollToTop();this.nextWindow=false;}else rows.forEach((row, index) => { update['items[' + (this.data.items.length + index) + ']'] = row; }); this.setData(update);
       } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.message || '加载失败', requestId: e.requestId || '' }); }
       finally { if (this.visible && seq === this.sequence) this.setData({ loadingMore: false }); }
     },
+    async onNextWindow(){if(this.data.loadingMore||!this.data.windowFull)return;this.nextWindow=true;return this.loadMore();},
     onFilterChange(event) {
       const key = event.currentTarget.dataset.kind, raw = event.detail.value;
       if (!['scene', 'style', 'tag'].includes(key) || this.data.catalogBusy || !/^\d+$/.test(String(raw))) return;
@@ -63,7 +64,7 @@ function detailPage(type) {
     onShow() { this.visible = true; if (this.contentId) return this.reload(); },
     onHide() { this.visible = false; this.sequence++; this.hideFavorite(); this.stopVideos(); }, onUnload() { this.visible = false; this.sequence++; this.destroyFavorite(); this.stopVideos(); },
     async reload() {
-      const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
+      this.nextWindow=false;const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
       try {
         const content = await designs.detail(type, this.contentId); if (!this.visible || seq !== this.sequence) return;
         this.setData({ content: { id: content.id, title: content.title, description: content.description }, images: content.images, videos: content.videos, materials: type === 'plans' ? content.materials : [], labels: content.tags.filter(row => row.kind === 'label'), scenes: content.tags.filter(row => row.kind === 'scene'), styles: content.tags.filter(row => row.kind === 'style') });

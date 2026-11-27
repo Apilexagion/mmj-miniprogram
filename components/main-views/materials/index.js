@@ -8,7 +8,7 @@ const definition = {
   data: { ...cardFavorites.initial, draftFieldErrors:{category:"",filter1:"",filter2:""},specScrollTarget:"", filter1Values:[],filter2Values:[],draftFilter1Values:[],draftFilter2Values:[],sort:'default', mainTop: 88, safeBottom: 0, railOpen: true, filterOpen: false, filterMounted:false,filterClosing:false, listMode: false, draftCategoryId: '', draftFilter1: '', draftFilter2: '', draftSecondaryIndex: 0, draftFilter1Index: 0, draftFilter2Index: 0, draftFilter1Label: '', draftFilter2Label: '', draftFilter1Options: ['不限'], draftFilter2Options: ['不限'], draftBusy: false, draftError: '', currentCategory: '全部材料', currentBrand: '', selectedFilters: [], keywordInput: '', q: '', primaryId: '', categoryId: '', brandId: '', filter1: '', filter2: '',
     primaryOptions: [all('全部分类')], secondaryOptions: [all('全部子分类')], brandOptions: [all('全部品牌')], primaryIndex: 0, secondaryIndex: 0, brandIndex: 0,
     filter1Options: ['不限'], filter2Options: ['不限'], filter1Index: 0, filter2Index: 0, filter1Label: '', filter2Label: '', filterHint: '',
-    items: [], page: 0, total: 0, hasMore: false, loading: false, loadingMore: false, catalogBusy: false, error: '', requestId: '' },
+    items: [], windowFull:false, page: 0, total: 0, hasMore: false, loading: false, loadingMore: false, catalogBusy: false, error: '', requestId: '' },
   ...cardFavorites.methods,
   onLoad(options = {}) { this.sequence = 0; this.draftSequence = 0; this.directory = null; this.pendingPage = null; updateMainLayout(this); this.initCardFavorites('materials'); this.initialCategoryId = ''; if (options.categoryId) { try { this.initialCategoryId = materials.checkId(options.categoryId); } catch (_) {} } },
   onShow() { this.visible = true; return this.reload(); },
@@ -44,8 +44,8 @@ const definition = {
   },
   async reload() {
     this.resetCardFavorites();
-    const seq = ++this.sequence; this.pendingPage = null;
-    this.setData({ loading: true, loadingMore: false, catalogBusy: true, items: [], page: 0, total: 0, hasMore: false, error: '', requestId: '' });
+    this.nextWindow=false;const seq = ++this.sequence; this.pendingPage = null;
+    this.setData({ loading: true, loadingMore: false, catalogBusy: true, items: [], windowFull:false, page: 0, total: 0, hasMore: false, error: '', requestId: '' });
     try {
       let directory;
       try { directory = await materials.catalog(this.data.categoryId); }
@@ -67,18 +67,19 @@ const definition = {
     finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false, catalogBusy: false }); wx.stopPullDownRefresh(); } }
   },
   async loadMore() {
-    if (!this.visible || this.data.loading || this.data.loadingMore || this.data.catalogBusy || !this.data.hasMore || this.pendingPage) return;
+    if (!this.visible || this.data.loading || this.data.loadingMore || this.data.catalogBusy || !this.data.hasMore || this.data.windowFull&&!this.nextWindow || this.pendingPage) return;
     const seq = this.sequence, page = this.data.page + 1; const pending = { seq, page }; this.pendingPage = pending;
     this.setData({ loadingMore: true, error: '' });
     try {
       const result = await materials.list(this.query(page)); if (!this.visible || seq !== this.sequence) return;
       if (!result.items.length && (page - 1) * result.pageSize < result.total) throw new Error('材料列表发生变化，请下拉刷新后重试');
-      const seen = new Set(this.data.items.map(row => row.id)); const added = result.items.filter(row => !seen.has(row.id) && seen.add(row.id));
-      const update = { page, total: result.total, hasMore: page * result.pageSize < result.total, requestId: result.requestId };
-      added.forEach((row, index) => { update['items[' + (this.data.items.length + index) + ']'] = materials.card(row, this.directory); }); this.setData(update); this.syncCardFavorites();
+      const seen = new Set(this.nextWindow?[]:this.data.items.map(row => row.id)); const added = result.items.filter(row => !seen.has(row.id) && seen.add(row.id));
+      const update = { page, windowFull:!this.nextWindow&&this.data.items.length+added.length>=200, total: result.total, hasMore: page * result.pageSize < result.total, requestId: result.requestId };
+      if(this.nextWindow){update.items=added.map(row=>materials.card(row,this.directory));this.resetCardFavorites();this.scrollToTop();this.nextWindow=false;}else added.forEach((row, index) => { update['items[' + (this.data.items.length + index) + ']'] = materials.card(row, this.directory); }); this.setData(update); this.syncCardFavorites();
     } catch (e) { if (this.visible && seq === this.sequence) this.showError(e); }
     finally { if (this.pendingPage === pending) this.pendingPage = null; if (this.visible && seq === this.sequence) this.setData({ loadingMore: false }); }
   },
+  async onNextWindow(){if(this.data.loadingMore||!this.data.windowFull)return;this.nextWindow=true;return this.loadMore();},
   showError(e) { this.setData({ error: e.code === 'AMBIGUOUS_FILTER' ? '请选择具体规格后重试' : e.message || '材料加载失败', requestId: e.requestId || '' }); },
   choose(event, options) { const value = event.detail.value; if (!/^\d+$/.test(String(value))) return null; const index = Number(value); return Number.isSafeInteger(index) && index < options.length ? options[index] : null; },
   onPrimaryChange(event) { const row = this.choose(event, this.data.primaryOptions); if (!row) return; this.setData({ primaryId: row.id, categoryId: row.id, filter1: '', filter2: '',filter1Values:[],filter2Values:[] }); return this.reload(); },

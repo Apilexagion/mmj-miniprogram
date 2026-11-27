@@ -13,6 +13,7 @@ function httpFailure(status, body, headerId) {
   const message = status === 404 ? contentUnavailable ? messages[404] : '服务接口异常，请稍后重试' : apiError ? error.message : messages[status] || '请求未成功，请稍后重试';
   return failure(code, message, { status, requestId, kind: 'http', responseKind: apiError ? 'api' : 'unexpected', contentUnavailable });
 }
+function handleUnauthorized(status,token){if(status===401&&token)session.clear(token);}
 function queryString(query) {
   return Object.keys(query || {}).map(key => {
     const value = query[key];
@@ -50,7 +51,7 @@ function execute(path, options = {}) {
               if (!body || !Object.prototype.hasOwnProperty.call(body, 'data') || typeof body.requestId !== 'string') throw failure('INVALID_RESPONSE', '服务响应格式无效', { status, requestId });
               return resolve({ data: body.data, requestId, status, etag: headerValue('etag') });
             }
-            if (status === 401 && saved) session.clear(saved.token);
+            handleUnauthorized(status,saved?.token);
             reject(httpFailure(status, body, headerId));
           } catch (e) { reject(e); }
         },
@@ -78,5 +79,5 @@ function cancelRequestScope(scope) {
   for (const task of scope.tasks) task.abort();
   scope.tasks.clear();
 }
-module.exports = { request, createRequestScope, cancelRequestScope };
+module.exports = { request, createRequestScope, cancelRequestScope, handleUnauthorized };
 

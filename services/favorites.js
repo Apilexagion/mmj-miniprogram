@@ -33,6 +33,11 @@ async function status(type, id, scope) {
   if (typeof response.data?.favorited !== 'boolean') throw bad();
   return response.data.favorited;
 }
+async function statuses(type, ids, scope) {
+  if(!Array.isArray(ids)||!ids.length||ids.length>100||new Set(ids).size!==ids.length)throw bad();ids.forEach(id=>target(type,id));
+  const response=await request('/me/favorites/status',{query:{type,ids:ids.join(',')},auth:true,scope});const values=response.data?.statuses;
+  if(!values||Object.keys(values).length!==ids.length||ids.some(id=>typeof values[id]!=='boolean'))throw bad();return values;
+}
 async function set(type, id, desired) {
   if (typeof desired !== 'boolean') throw bad();
   const saved = getSession()?.token;
@@ -50,4 +55,4 @@ async function me() {
   const total = counts.materials + counts.plans + counts.cases; if (!Number.isSafeInteger(total)) throw bad();
   return { userId: user.id, accountCode:typeof user.accountCode==='string'&&/^\d{6}$/.test(user.accountCode)?user.accountCode:'', userLabel: typeof user.displayName === 'string' && user.displayName ? user.displayName : '微信用户', counts: { materials: counts.materials, plans: counts.plans, cases: counts.cases }, total, requestId: response.requestId };
 }
-module.exports = { list, status, set, me, PAGE_SIZE, target, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };
+module.exports = { list, status, statuses, set, me, PAGE_SIZE, target, subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); } };

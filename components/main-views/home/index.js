@@ -43,7 +43,7 @@ const definition = {
     this.pauseHeroVideos();
     this.resetCardFavorites();
     const seq = ++this.sequence;
-    this.setData({ loading: true, error: '', banners: [], heroSlides: [], recommendations: [], spaces: [], featuredMaterials: [], items: [], categories: [], categoryLoading: true, categoryError: '', heroIndex: 0, heroIndexLabel: '01', heroCountLabel: '00', requestId: '' });
+    const cached=this.data.heroSlides.length||this.data.items.length||this.data.categories.length;this.setData(cached?{loading:false,error:'',categoryLoading:true,categoryError:''}:{ loading: true, error: '', banners: [], heroSlides: [], recommendations: [], spaces: [], featuredMaterials: [], items: [], categories: [], categoryLoading: true, categoryError: '', heroIndex: 0, heroIndexLabel: '01', heroCountLabel: '00', requestId: '' });
     const categoryRequest = materials.catalog().then(directory => {
       if (this.visible && seq === this.sequence) {this.setData({ categories: directory.categories.slice(0, 4).map((row, index) => ({ id: row.id, name: row.name, tone: index % 4,image:'',catalogIndex:index })) });this.applyModuleCovers();}
     }).catch(e => {

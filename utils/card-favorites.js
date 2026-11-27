@@ -17,7 +17,7 @@ const methods = {
     });
     this.unsubscribeCardChanges = favorites.subscribe(({ type: changedType, id, favorited }) => {
       if (this.visible && changedType === type && this.data.items.some(row => row.id === id)) {
-        this.setData({ favoriteMap: { ...this.data.favoriteMap, [id]: favorited } });
+        this.setData({ ['favoriteMap.'+id]: favorited });
       }
     });
   },
@@ -28,7 +28,7 @@ const methods = {
   },
   hideCardFavorites() {
     this.cardFavoriteAction = null;
-    this.resetCardFavorites();
+    this.favoriteDirty=true;this.resetCardFavorites();
     this.setData({ favoriteBusyId: '', favoriteLoggedIn: false });
   },
   destroyCardFavorites() {
@@ -49,22 +49,14 @@ const methods = {
     const scope = createRequestScope();
     this.cardFavoriteScope = scope;
     const current = () => this.visible && !scope.cancelled && token() === identity;
-    let next = 0;
-    let failed = false;
-    this.setData({ favoriteError: '' });
-    const readNext = async () => {
-      while (current() && next < ids.length) {
-        const id = ids[next++];
-        try {
-          const favorited = await favorites.status(this.cardFavoriteType, id, scope);
-          if (current() && this.data.favoriteMap[id] === undefined) {
-            this.setData({ favoriteMap: { ...this.data.favoriteMap, [id]: favorited } });
-          }
-        } catch (_) { failed = true; }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(4, ids.length) }, readNext));
-    if (current() && failed) this.setData({ favoriteError: '部分收藏状态暂未加载，点击收藏图标重试' });
+    let failed=false;this.setData({favoriteError:''});
+    for(let offset=0;current()&&offset<ids.length;offset+=100){
+      const page=ids.slice(offset,offset+100);
+      try{const values=await favorites.statuses(this.cardFavoriteType,page,scope);
+        if(current()){const update={};for(const id of page)if(this.data.favoriteMap[id]===undefined&&this.data.items.some(row=>row.id===id))update['favoriteMap.'+id]=values[id];if(Object.keys(update).length)this.setData(update);}
+      }catch(_){failed=true;}
+    }
+    if(current()&&failed)this.setData({favoriteError:'部分收藏状态暂未加载，点击收藏图标重试'});
     if (this.cardFavoriteScope === scope) this.cardFavoriteScope = null;
   },
   async onCardFavorite(event) {
@@ -80,7 +72,7 @@ const methods = {
       if (known === undefined) {
         const favorited = await favorites.status(this.cardFavoriteType, id);
         if (current() && this.data.favoriteMap[id] === undefined && this.data.items.some(item => item.id === id)) {
-          this.setData({ favoriteMap: { ...this.data.favoriteMap, [id]: favorited } });
+          this.setData({ ['favoriteMap.'+id]: favorited });
         }
       } else {
         await favorites.set(this.cardFavoriteType, id, !known);

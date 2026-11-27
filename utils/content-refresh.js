@@ -1,4 +1,4 @@
-const revisions = { materials: 0, plans: 0, cases: 0 };
+const revisions = { home: 0, materials: 0, plans: 0, cases: 0 };
 const supported = type => Object.prototype.hasOwnProperty.call(revisions, type);
 function version(type) { return supported(type) ? revisions[type] : 0; }
 function mark(type) { if (supported(type)) revisions[type]++; }

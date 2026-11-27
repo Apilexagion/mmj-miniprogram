@@ -13,6 +13,7 @@
     <image wx:if="{{item.coverUrl && !item.coverFailed}}" src="{{item.coverUrl}}" mode="aspectFill" data-id="{{item.id}}" binderror="onCoverError"/><view wx:else class="cover-placeholder">暂无封面</view>
     <view class="copy"><text class="card-title">{{item.title}}</text><text class="summary">{{item.description}}</text></view>
   </view>
+  <button wx:if="{{windowFull && hasMore}}" bindtap="onNextWindow">查看下一组（本组最多200条）</button>
   <view wx:if="{{error}}" class="status"><text class="error">{{error}}</text><text wx:if="{{requestId}}" class="trace">请求编号：{{requestId}}</text><button bindtap="onRetry">重试</button></view>
   <view wx:elif="{{loadingMore}}" class="status">正在加载更多…</view>
   <view wx:elif="{{items.length && !hasMore && !loading}}" class="status">没有更多内容了</view>

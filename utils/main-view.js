@@ -33,14 +33,14 @@ function createMainView(key, definition) {
         this.viewActive = active;
         if (!active) { if (onHide) onHide.call(this); this.setData({ refreshing: false }); return; }
         this.visible = true;
-        const expired = ['materials','plans'].includes(key) && Date.now() - (this.contentLoadedAt || 0) >= PUBLIC_CONTENT_TTL_MS;
+        const now=Date.now(),day=Math.floor((now+8*3600000)/86400000);const expired = ['home','materials','plans'].includes(key) && (now - (this.contentLoadedAt || 0) >= PUBLIC_CONTENT_TTL_MS || key==='home'&&this.contentDay!==day);
         if (!this.viewLoaded || this.data.error || expired || this.contentRevision !== contentRefresh.version(key) || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || key === 'profile') this.loadView(onShow);
         else {
           if (Object.prototype.hasOwnProperty.call(data, 'authBusy')) this.setData({ authBusy: !!this.authWorking });
           if (this.refreshIdentity) this.refreshIdentity();
           if (this.updateNavigationColor) this.updateNavigationColor(this.data.navSolid);
           if (this.loadFeatured && this.data.featuredLoading) this.loadFeatured();
-          if (this.favoriteDirty) this.syncPrivateState();
+          this.syncPrivateState();
           this.triggerEvent('viewready', { key, cached: true, instance: this.viewInstanceId });
         }
       },
@@ -52,7 +52,7 @@ function createMainView(key, definition) {
         const finish = () => {
           if (!current()) return;
           this.viewLoaded = !this.data.error && !this.data.loading && !this.data.categoryLoading && !this.data.catalogBusy;
-          if(this.viewLoaded){this.contentRevision = revision;this.contentLoadedAt = Date.now();}
+          if(this.viewLoaded){this.contentRevision = revision;this.contentLoadedAt = Date.now();this.contentDay=Math.floor((this.contentLoadedAt+8*3600000)/86400000);}
           this.setData({ refreshing: false });
           this.triggerEvent('viewready', { key, cached: false, error: !!this.data.error, instance: this.viewInstanceId });
         };

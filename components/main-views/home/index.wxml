@@ -1,4 +1,5 @@
 <scroll-view class="view-scroll" style="height:{{viewportHeight}}px" scroll-y="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}" scroll-top="{{retainedScrollTop}}" bindscroll="onViewScroll" bindscrolltolower="onViewReachBottom" lower-threshold="120" refresher-enabled="{{active && hostVisible}}" refresher-triggered="{{refreshing}}" bindrefresherrefresh="onViewRefresh">
+<view wx:if="{{error && recommendations.length}}" class="request-state"><text>刷新失败，继续显示已加载内容</text><button bindtap="onRetry">重试刷新</button></view>
 <view class="home-page" style="padding-bottom:calc(150rpx + {{safeBottom}}px)">
   <view class="brand-nav {{navSolid ? 'is-solid' : ''}}" style="padding-top:{{statusBarHeight}}px">
     <view class="brand-nav-row" style="height:{{navHeight}}px"><image class="brand-logo" src="/assets/首页/美美佳透明标志.png" mode="aspectFit"/><text class="brand-name">美 美 佳</text></view>
@@ -29,13 +30,13 @@
       <button wx:if="{{hotPlanVisible}}" class="discovery-card discovery-plans" bindtap="onBrowsePlans" hover-class="button-pressed"><image class="discovery-image" src="{{hotPlanCover || '/assets/首页/电竞双人空间示意.svg'}}" data-key="hot_plans" binderror="onModuleImageError" mode="aspectFill"/><view class="discovery-shade"/><text class="discovery-title">爆款方案</text><view class="discovery-arrow">→</view></button>
     </view>
     <view wx:if="{{categoryLoading}}" class="category-status">正在加载材料分类…</view>
-    <view wx:elif="{{categoryError}}" class="category-status category-error"><text>{{categoryError}}</text><button bindtap="onRetry">重新加载</button></view>
+    <view wx:elif="{{categoryError && !categories.length}}" class="category-status category-error"><text>{{categoryError}}</text><button bindtap="onRetry">重新加载</button></view>
     <view wx:elif="{{categories.length}}" class="cat-shortcuts">
       <button wx:for="{{categories}}" wx:key="id" wx:if="{{!item.hidden}}" class="cat-item" data-id="{{item.id}}" bindtap="onCategory" hover-class="button-pressed"><view class="cat-art tone-{{item.tone}}"><image wx:if="{{item.image}}" class="cat-cover" src="{{item.image}}" mode="aspectFill" data-key="{{item.id}}" binderror="onModuleImageError"/><view wx:else class="texture-line"/></view><text class="cat-name">{{item.name}}</text></button>
     </view>
     <text wx:else class="discovery-note">暂无分类 · 配图为示意</text>
     <view wx:if="{{loading}}" class="request-state"><view class="loading-dot"/><text>加载中…</text></view>
-    <view wx:elif="{{error}}" class="request-state error-state"><text class="state-heading">加载失败</text><text class="error">{{error}}</text><button class="small-primary" bindtap="onRetry">重新加载</button></view>
+    <view wx:elif="{{error && !recommendations.length}}" class="request-state error-state"><text class="state-heading">加载失败</text><text class="error">{{error}}</text><button class="small-primary" bindtap="onRetry">重新加载</button></view>
     <block wx:else>
       <view class="section-heading"><text class="section-title">电竞空间灵感</text><button class="all-link" bindtap="onBrowsePlans">查看全部<text>›</text></button></view>
       <view wx:if="{{spaces.length}}" class="space-list">
