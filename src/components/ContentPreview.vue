@@ -21,7 +21,7 @@ const url=item=>businessPreviewURL(item);
  <h3 class="editor-preview-title">{{title?.trim()||'请填写内容名称'}}</h3><p v-if="designerName" class="designer-credit">设计师 · {{designerName}}</p><p class="preview-description">{{description||'尚未填写内容说明'}}</p>
  <div class="preview-tags"><span v-for="tag in tags" :key="tag.id" class="content-chip">{{tag.name}}</span><span v-if="!tags.length" class="muted small">未选择标签</span></div>
  <dl class="editor-summary"><div><dt>内容类型</dt><dd>{{label}}</dd></div><div><dt>{{visibility?'当前客户可见性':'可见状态'}}</dt><dd>{{visibility?.label||(content?stateNames[content.state]:'尚未创建')}}</dd></div><div v-if="category"><dt>分类</dt><dd>{{category}}</dd></div><div v-if="brand"><dt>品牌</dt><dd>{{brand}}</dd></div><div><dt>图片 / 视频</dt><dd>{{items.filter(x=>x.kind==='image').length}} / {{items.filter(x=>x.kind==='video').length}}</dd></div><div v-if="relationCount!==null"><dt>关联材料</dt><dd>{{relationCount}}项（服务器已确认）</dd></div></dl>
- <p class="editor-slim-note">预览使用当前表单。{{visibility?.reason||(content?'仅正常状态内容可公开读取。':'先保存基本信息取得真实ID，再维护媒体。')}}</p>
+ <p class="editor-slim-note">预览使用当前表单。{{visibility?.reason||(content?'仅正常状态内容可公开读取。':'文字、媒体与封面将在页面保存时一并提交。')}}</p>
  <el-button class="wide" @click="expanded=true">预览详情</el-button>
  <el-dialog v-model="expanded" title="内容详情预览" width="760px" destroy-on-close append-to-body>
   <h2>{{title?.trim()||'未填写标题'}}</h2><p v-if="designerName" class="designer-credit">设计师 · {{designerName}}</p><div class="preview-tags"><span v-for="tag in tags" :key="tag.id" class="content-chip">{{tag.name}}</span></div><p class="preview-full-description">{{description||'暂无内容说明'}}</p>
