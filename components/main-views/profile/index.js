@@ -22,14 +22,14 @@ function getAppVersion() {
 const guest = { loggedIn: false, verified: false, checking: false, userLabel: '', userId: '', accountCode:'', counts: null, total: null, error: '', requestId: '',region:[],gender:'undisclosed',maskedPhone:'',phoneProvided:false,contactPhoneValid:false,contactCompleted:false,profileCompleted:false,draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false };
 const token = () => session.getSession()?.token || '';
 const definition = {
-  data: { ...guest, mainTop: 88, safeBottom: 0, appVersion: '', authBusy: false, message: '', editorOpen: false, editorMounted:false,editorClosing:false,menuMounted:false,menuClosing:false,menuView:'', draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
+  data: { ...guest, mainTop: 88, safeBottom: 0, appVersion: '', authBusy: false, message: '', editorOpen: false, editorMounted:false,editorClosing:false,menuMounted:false,menuClosing:false,menuView:'', draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,saveUnknown:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
   onLoad() {
     updateMainLayout(this); this.avatarSequence = 0; this.setData({ appVersion: getAppVersion(), avatarSupported: !!(wx.canIUse && wx.canIUse('button.open-type.chooseAvatar')) });
     this.sequence = 0; this.authWorking = false; this.identityToken = token();
-    this.unsubscribe = session.subscribe(() => { const next = token(); if (next === this.identityToken) return; this.identityToken = next; const overlayReset=overlayMotion.reset(this,['editor','menu']); this.sequence++; this.avatarSequence++; this.resumeEditor=false; this.editorIdentity=''; this.setData({ ...guest, ...overlayReset, menuView:'', loggedIn: !!next, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false, avatarUrl:'',profileNickname:'', menuPanel:'', historyItems:[], profileLoaded:false }); if (this.visible && next && !this.authWorking) this.refresh(); });
+    this.unsubscribe = session.subscribe(() => { const next = token(); if (next === this.identityToken) return; this.identityToken = next; const overlayReset=overlayMotion.reset(this,['editor','menu']); this.sequence++; this.avatarSequence++; this.saveOperation=null; this.resumeEditor=false; this.editorIdentity=''; this.setData({ ...guest, ...overlayReset, saveBusy:false,saveUnknown:false,menuView:'', loggedIn: !!next, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false, avatarUrl:'',profileNickname:'', menuPanel:'', historyItems:[], profileLoaded:false }); if (this.visible && next && !this.authWorking) this.refresh(); });
   },
-  onShow() { this.visible = true; this.identityToken = token(); if(this.resumeEditor && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=false;return;} this.resumeEditor=false;this.setData({ authBusy: this.authWorking, message: '' }); return this.refresh(); },
-  onHide() { this.visible = false; this.sequence++; if(this.data.active && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=true;return;} this.resumeEditor=false;this.avatarSequence++; this.setData({ ...guest, ...overlayMotion.reset(this,['editor','menu']),menuView:'', avatarUrl:'',profileNickname:'',profileLoaded:false, menuPanel:'', historyItems:[], message: '', editorOpen: false, draftAvatar: '', draftNickname: '', avatarBusy: false }); },
+  onShow() { this.visible = true; this.identityToken = token(); if(this.saveOperation && this.saveOperation.identity===token()){return this.settleSave();} if(this.resumeEditor && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=false;return;} this.resumeEditor=false;this.setData({ authBusy: this.authWorking, message: '' }); return this.refresh(); },
+  onHide() { this.visible = false; this.sequence++; if(this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=true;if(!this.data.active){this.avatarSequence++;this.setData({avatarBusy:false});}return;} this.resumeEditor=false;this.avatarSequence++; this.setData({ ...guest, ...overlayMotion.reset(this,['editor','menu']),menuView:'', avatarUrl:'',profileNickname:'',profileLoaded:false, menuPanel:'', historyItems:[], message: '', editorOpen: false, draftAvatar: '', draftNickname: '', avatarBusy: false }); },
   onUnload() { overlayMotion.reset(this,['editor','menu']); this.visible = false; this.sequence++; this.avatarSequence++; if (this.unsubscribe) this.unsubscribe(); },
   onResize() { updateMainLayout(this); },
   async refresh() {
@@ -54,7 +54,7 @@ const definition = {
     catch (e) { if (this.visible && !token()) this.setData({ ...guest, error: e.message, requestId: e.requestId || '' }); }
     finally { this.authWorking = false; if (this.visible) this.setData({ authBusy: false }); }
   },
-  async loadProfile(saved,seq) {try{const result=await profile.read();if(!this.visible||saved!==token()||seq!==this.sequence)return;this.setData({userLabel:result.displayName||'微信用户',profileNickname:result.displayName||'',profileLoaded:true,accountCode:typeof result.accountCode==='string'&&/^\d{6}$/.test(result.accountCode)?result.accountCode:'',region:result.region||[],gender:result.gender||'undisclosed',maskedPhone:result.maskedPhone||'',phoneProvided:!!result.phoneProvided,contactPhoneValid:result.contactPhoneValid===true,contactCompleted:contacts.contactComplete(result),profileCompleted:!!result.profileCompleted});if(this.pendingGuideEdit){this.pendingGuideEdit=false;this.onOpenEditor();}if(result.avatarVersion){const url=await profile.avatar(result.avatarVersion);if(this.visible&&saved===token()&&seq===this.sequence)this.setData({avatarUrl:url});}}catch(e){if(this.visible&&saved===token())this.setData({message:e.message});}},
+  async loadProfile(saved,seq) {try{const result=await profile.read();if(!this.visible||saved!==token()||seq!==this.sequence)return;this.profileAvatarVersion=result.avatarVersion||null;this.setData({userLabel:result.displayName||'微信用户',profileNickname:result.displayName||'',profileLoaded:true,accountCode:typeof result.accountCode==='string'&&/^\d{6}$/.test(result.accountCode)?result.accountCode:'',region:result.region||[],gender:result.gender||'undisclosed',maskedPhone:result.maskedPhone||'',phoneProvided:!!result.phoneProvided,contactPhoneValid:result.contactPhoneValid===true,contactCompleted:contacts.contactComplete(result),profileCompleted:!!result.profileCompleted});if(this.pendingGuideEdit){this.pendingGuideEdit=false;this.onOpenEditor();}if(result.avatarVersion){const url=await profile.avatar(result.avatarVersion);if(this.visible&&saved===token()&&seq===this.sequence)this.setData({avatarUrl:url});}}catch(e){if(this.visible&&saved===token())this.setData({message:e.message});}},
   onEntryOptions(options){if(options.editRequest&&options.editRequest!==this.lastEditRequest){this.lastEditRequest=options.editRequest;this.pendingGuideEdit=true;if(this.visible&&this.data.profileLoaded){this.pendingGuideEdit=false;this.onOpenEditor();}}},
   onRegionChange(e){try{const region=contacts.contactRegion(e.detail.value);this.setData({draftRegion:region,'fieldErrors.region':'',formError:''});}catch(_){this.setData({'fieldErrors.region':'请选择所在地区'});}},
   onClearRegion(){this.setData({draftRegion:[],'fieldErrors.region':'',formError:''});},
@@ -112,18 +112,50 @@ const definition = {
     else this.setData({formError:error.message||'资料未保存，请重试'});
   },
   async onSaveProfile(){
-    if(!this.data.editorOpen||this.data.editorClosing||this.data.saveBusy||this.data.avatarBusy)return;
+    if(!this.data.editorOpen||this.data.editorClosing||this.data.saveBusy||this.data.avatarBusy||this.saveOperation)return;
     const errors=form.validate(this.data),first=Object.keys(errors).find(field=>errors[field]);
     this.setData({fieldErrors:errors,formError:''});
     if(first){wx.hideKeyboard({fail(){}});this.locateField(first);return;}
     const nickname=this.data.draftNickname.trim().normalize('NFC');
     const details={region:this.data.draftRegion,gender:['undisclosed','male','female'][this.data.draftGenderIndex]};
     if(this.data.phoneChanged||!this.data.contactPhoneValid)details.contactPhone=contacts.contactPhone(this.data.draftPhone);
-    const saved=token();this.setData({saveBusy:true});
-    try{const result=await profile.save(nickname,this.data.draftAvatar,details);if(!contacts.contactComplete(result))throw Error('联系资料尚未完善，请重新填写');if(this.visible&&saved===token()){this.setData({saveBusy:false,contactCompleted:true});this.onCloseEditor();this.triggerEvent('profilesaved',{contactCompleted:true});await this.refresh();this.setData({message:'资料已保存'});}}
-    catch(e){if(this.visible&&saved===token())this.showSaveError(e);}
-    finally{if(this.viewReady)this.setData({saveBusy:false});}
+    const operation={identity:token(),state:'pending',nickname,details,avatar:!!this.data.draftAvatar,previousAvatar:this.profileAvatarVersion||null};
+    this.saveOperation=operation;this.setData({saveBusy:true,saveUnknown:false});
+    try{
+      const result=await profile.save(nickname,this.data.draftAvatar,details);
+      if(!contacts.contactComplete(result))throw Error('保存回包未确认完整资料');
+      operation.state='success';
+    }catch(e){operation.error=e;operation.state=[400,401,403,413,422].includes(e.status)?'rejected':'unknown';}
+    if(this.viewReady&&this.visible&&this.saveOperation===operation&&operation.identity===token())return this.settleSave();
   },
+  async settleSave(){
+    const op=this.saveOperation;
+    if(!op||op.identity!==token())return;
+    if(op.state==='pending'){this.setData({saveBusy:true});return;}
+    if(op.state==='unknown'){
+      this.setData({saveBusy:true,saveUnknown:true,formError:'保存结果尚未确认，请读取已保存资料核对。不会自动重复提交。',message:this.data.editorOpen?'':'资料保存结果待核对，请打开个人资料查看。'});
+      return this.onCheckSavedProfile();
+    }
+    if(op.state==='rejected'){this.saveOperation=null;this.setData({saveBusy:false,saveUnknown:false});this.showSaveError(op.error);return;}
+    this.saveOperation=null;this.resumeEditor=false;this.setData({saveBusy:false,saveUnknown:false,contactCompleted:true});
+    this.onCloseEditor();this.triggerEvent('profilesaved',{contactCompleted:true});
+    await this.refresh();if(this.visible&&op.identity===token())this.setData({message:'资料已保存'});
+  },
+  async onCheckSavedProfile(){
+    const op=this.saveOperation;
+    if(!op||op.state!=='unknown'||op.checking||op.identity!==token())return;
+    op.checking=true;
+    try{
+      const result=await profile.read();
+      if(!this.visible||this.saveOperation!==op||op.identity!==token())return;
+      // 脱敏电话及头像版本不能证明本次上传写入成功；这两类未知结果继续保守待确认。
+      const same=!op.details.contactPhone&&!op.avatar&&result.displayName===op.nickname&&JSON.stringify(result.region)===JSON.stringify(op.details.region)&&result.gender===op.details.gender&&contacts.contactComplete(result);
+      if(same){op.state='success';return this.settleSave();}
+      this.setData({formError:'已读取服务器资料，仍无法确认本次保存。草稿已保留，请稍后再次核对，勿重复提交。'});
+    }catch(_){if(this.visible&&this.saveOperation===op&&op.identity===token())this.setData({formError:'暂未读回已保存资料，请恢复网络后再次核对。草稿已保留。'});}
+    finally{op.checking=false;}
+  },
+
   onValidate() { if (!this.authWorking && !this.data.checking) return this.refresh(); },
   onPullDownRefresh() { return this.refresh(); },
   onFavorites() { wx.navigateTo({ url: '/pages/favorites/index' }); },
@@ -133,9 +165,11 @@ const definition = {
     if(!this.data.profileLoaded){this.setData({error:'个人资料暂未加载，请重试'});return;}
     this.editorIdentity=token();
     overlayMotion.open(this,'editor',{ editorOpen: true, draftAvatar: '', draftNickname:this.data.profileNickname, draftRegion:[...this.data.region],draftGenderIndex:Math.max(0,['undisclosed','male','female'].indexOf(this.data.gender)),draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'' });
-    this.triggerEvent('profileediting');
+    this.editorBaseline=this.editorDraftKey();this.triggerEvent('profileediting');
   },
-  onCloseEditor() { if(this.data.saveBusy||!this.data.editorOpen)return;this.avatarSequence++; overlayMotion.close(this,'editor',{editorOpen:false,avatarBusy:false},{draftAvatar:'',draftNickname:'',draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:''}); },
+  onCloseEditor() { if(this.data.saveBusy&&!this.data.saveUnknown||!this.data.editorOpen)return;this.avatarSequence++; overlayMotion.close(this,'editor',{editorOpen:false,avatarBusy:false},{draftAvatar:'',draftNickname:'',draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false,fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:''}); },
+  editorDraftKey(){return JSON.stringify([this.data.draftAvatar,this.data.draftNickname,this.data.draftRegion,this.data.draftGenderIndex,this.data.draftPhone,this.data.phoneChanged]);},
+  onEditorMask(){if(this.data.saveBusy)return;if(this.editorBaseline!==this.editorDraftKey()){this.setData({formError:'未保存的资料已保留；如需放弃，请点击取消。'});return;}this.onCloseEditor();},
   onSheetTap() {},
   onNicknameInput(event) { const value=String(event.detail.value||''),changed=value!==this.data.draftNickname;this.setData({draftNickname:value,nicknameRejected:changed?false:this.data.nicknameRejected,'fieldErrors.nickname':!changed&&this.data.nicknameRejected?'请修改昵称后再试':form.nicknameError(value),formError:''}); },
   onNicknameReview(event) { if(event.detail.pass===false)this.setData({nicknameRejected:true,'fieldErrors.nickname':'请修改昵称后再试'}); },

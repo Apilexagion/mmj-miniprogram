@@ -10,37 +10,18 @@ function listPage(type) {
   return {
     data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, items: [], windowFull:false, loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
     onLoad() { this.sequence = 0; },
-    onShow() { this.visible = true; return this.reload(); },
-    onHide() { this.visible = false; this.sequence++; }, onUnload() { this.visible = false; this.sequence++; },
-    query(page) { const q = { page }; for (const key of ['q', 'sceneId', 'styleId']) if (this.data[key]) q[key] = this.data[key]; if (this.data.tagId) q.tagIds = [this.data.tagId]; return q; },
-    async reload() {
-      this.nextWindow=false;const seq = ++this.sequence;
-      this.setData({ loading: true, loadingMore: false, catalogBusy: true, page: 0, total: 0, hasMore: false, items: [], windowFull:false, error: '', requestId: '' });
-      try {
-        const directory = await designs.catalog(type);
-        if (!this.visible || seq !== this.sequence) return;
-        const update = { catalogBusy: false, scenes: [all('全部场景'), ...directory.scenes], styles: [all('全部风格'), ...directory.styles], tags: [all('全部标签'), ...directory.tags] };
-        for (const [key, options] of [['scene', update.scenes], ['style', update.styles], ['tag', update.tags]]) { const index = Math.max(0, options.findIndex(row => row.id === this.data[key + 'Id'])); update[key + 'Index'] = index; update[key + 'Id'] = options[index].id; }
-        this.setData(update);
-        const result = await designs.list(type, this.query(1));
-        if (!this.visible || seq !== this.sequence) return;
-        if (!result.items.length && result.total > 0) throw new Error('内容列表发生变化，请刷新后重试');
-        const seen = new Set(); this.setData({ items: result.items.filter(row => !seen.has(row.id) && seen.add(row.id)), page: 1, total: result.total, hasMore: result.pageSize < result.total, requestId: result.requestId });
-      } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.message || '内容加载失败', requestId: e.requestId || '' }); }
-      finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false, catalogBusy: false }); wx.stopPullDownRefresh(); } }
-    },
-    async loadMore() {
-      if (!this.visible || this.data.loading || this.data.loadingMore || !this.data.hasMore || this.data.windowFull&&!this.nextWindow) return;
-      const seq = this.sequence, page = this.data.page + 1; this.setData({ loadingMore: true, error: '' });
-      try {
-        const result = await designs.list(type, this.query(page)); if (!this.visible || seq !== this.sequence) return;
-        if (!result.items.length && (page - 1) * result.pageSize < result.total) throw new Error('内容列表发生变化，请刷新后重试');
-        const seen = new Set(this.nextWindow?[]:this.data.items.map(row => row.id)), update = { page, total: result.total, hasMore: page * result.pageSize < result.total, requestId: result.requestId };
-        const rows = result.items.filter(row => !seen.has(row.id) && seen.add(row.id));update.windowFull=!this.nextWindow&&this.data.items.length+rows.length>=200; if(this.nextWindow){update.items=rows;if(this.resetCardFavorites)this.resetCardFavorites();if(this.scrollToTop)this.scrollToTop();this.nextWindow=false;}else rows.forEach((row, index) => { update['items[' + (this.data.items.length + index) + ']'] = row; }); this.setData(update);
-      } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.message || '加载失败', requestId: e.requestId || '' }); }
-      finally { if (this.visible && seq === this.sequence) this.setData({ loadingMore: false }); }
-    },
-    async onNextWindow(){if(this.data.loadingMore||!this.data.windowFull)return;this.nextWindow=true;return this.loadMore();},
+    onShow() { this.visible = true; if (this.interruptedRead) return this.resumeList(); if(this.data.page && Date.now() - (this.listLoadedAt || 0) < 300000 && this.listRevision === contentRefresh.version(type)) return; this.listRevision = contentRefresh.version(type); return this.reload(); },
+    onHide() { this.visible = false; this.cancelListRead(); this.sequence++; }, onUnload() { this.visible = false; this.cancelListRead(); this.sequence++; },
+    query(page, data = this.data) { const q = { page }; for (const key of ['q', 'sceneId', 'styleId']) if (data[key]) q[key] = data[key]; if (data.tagId) q.tagIds = [data.tagId]; return q; },
+    ...require('./catalog-list').catalogList({
+      async catalog(snapshot, scope) {
+        const directory = await designs.catalog(type, scope);
+        const patch = { scenes: [all('全部场景'), ...directory.scenes], styles: [all('全部风格'), ...directory.styles], tags: [all('全部标签'), ...directory.tags] };
+        for (const [key, options] of [['scene', patch.scenes], ['style', patch.styles], ['tag', patch.tags]]) { const index = Math.max(0, options.findIndex(row => row.id === snapshot[key + 'Id'])); patch[key + 'Index'] = index; patch[key + 'Id'] = options[index].id; }
+        return { directory, patch };
+      },
+      list: (query, scope) => designs.list(type, query, scope), card: row => row
+    }),
     onFilterChange(event) {
       const key = event.currentTarget.dataset.kind, raw = event.detail.value;
       if (!['scene', 'style', 'tag'].includes(key) || this.data.catalogBusy || !/^\d+$/.test(String(raw))) return;
@@ -50,8 +31,8 @@ function listPage(type) {
     onKeywordInput(event) { this.setData({ keywordInput: event.detail.value }); },
     onSearch() { const q = this.data.keywordInput.trim(); if ([...q].length > 100) { this.setData({ error: '关键词最多100个字符' }); return; } this.setData({ q }); return this.reload(); },
     onClear() { this.setData({ keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '' }); return this.reload(); },
-    onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); }, onRetry() { return this.data.page && this.data.hasMore ? this.loadMore() : this.reload(); },
-    onOpenContent(event) { const id = event.currentTarget.dataset.id; try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
+    onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); },
+    onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
     onCoverError(event) { if (!this.visible) return; const index = this.data.items.findIndex(row => row.id === event.currentTarget.dataset.id); if (index >= 0) this.setData({ ['items[' + index + '].coverFailed']: true }); }
   };
 }
@@ -72,6 +53,7 @@ function detailPage(type) {
       } catch (e) { if (this.visible && seq === this.sequence) this.setData(detailError(e,type,this.contentId)); }
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
     },
+    onShareAppMessage(){return this.data.content&&!this.data.unavailable&&!this.data.error?{title:this.data.content.title,path:'/pages/'+type+'/detail?id='+encodeURIComponent(this.contentId)}:{title:'美美佳装修灵感',path:'/pages/main/index?section=plans'};},
     onReturnDirectory() { if (this.visible && this.data.unavailable) contentRefresh.returnToDirectory(type); },
     onRetry() { if (this.contentId) return this.reload(); }, onPullDownRefresh() { if (this.contentId) return this.reload(); wx.stopPullDownRefresh(); },
     onOpenMaterial(event) { const id = event.currentTarget.dataset.id; if (type !== 'plans' || !this.data.materials.some(row => row.materialId === id)) return; try { designs.checkId(id); wx.navigateTo({ url: '/pages/materials/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },

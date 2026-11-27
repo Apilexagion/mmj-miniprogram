@@ -16,7 +16,7 @@ function item(row) {
   const c = row.content;
   if (row.available !== true || !c || c.id !== row.id || c.type !== row.type || c.state !== 'normal' || typeof c.title !== 'string') throw bad();
   const images = gallery(c, row.type).images;
-  return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', designerName: row.type === 'plans' ? designerName(c.designerName) : '', coverUrl: images[0]?.url || '' };
+  return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', designerName: row.type === 'plans' ? designerName(c.designerName) : '', coverUrl: images[0] ? (images[0].previewUrl || images[0].url.replace(/&size=original$/, '') + '&size=screen') : '' };
 }
 async function list(input = {}, scope) {
   if (Object.keys(input).some(key => !['type', 'page'].includes(key))) throw bad();

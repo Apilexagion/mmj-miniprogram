@@ -22,3 +22,7 @@
 .controls button,.caption button{transition:transform 150ms ease-out,opacity 150ms ease-out;}
 .controls button:active{transform:scale(.88);opacity:.7;}
 .caption button:active{transform:scale(.97);opacity:.8;}
+
+.rank-refresh-error { display:flex; align-items:center; gap:18rpx; padding:20rpx; margin-top:16rpx; border-radius:20rpx; background:#F2EFEB; font-size:24rpx; }
+.rank-refresh-error text { flex:1; min-width:0; }
+.rank-refresh-error button { flex:none; width:140rpx; padding:10rpx 0; white-space:nowrap; font-size:24rpx; }

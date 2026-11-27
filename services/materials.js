@@ -49,9 +49,9 @@ function attributes(row, directory) {
   return [1, 2].filter(n => row['filter' + n + 'Value']).map(n => ({ key: 'filter' + n, label: category?.['filter' + n + 'Label'] || '行业属性' + n, value: row['filter' + n + 'Value'], labelUnavailable: !category?.['filter' + n + 'Label'] }));
 }
 function card(row, directory) {
-  return { id: row.id, title: row.title, description: row.description.slice(0, 120), categoryName: row.categoryName, brandName: row.brandName, attributes: attributes(row, directory), coverUrl: row.cover?.imageUrl || '', coverFailed: false };
+  return { id: row.id, title: row.title, description: row.description.slice(0, 120), categoryName: row.categoryName, brandName: row.brandName, attributes: attributes(row, directory), coverUrl: row.cover ? mediaUrl(row.cover) + '&size=screen' : '', coverFailed: false };
 }
-async function list(query = {}) {
+async function list(query = {}, scope) {
   if (Object.keys(query).some(key => !['page', 'q', 'categoryId', 'brandId', 'filter1', 'filter2', 'filter1Values', 'filter2Values', 'sort', 'tagIds'].includes(key))) throw bad();
   const params = { page: query.page ?? 1, pageSize: PAGE_SIZE };
   if (!Number.isSafeInteger(params.page) || params.page < 1 || params.page > 1000000) throw bad();
@@ -60,7 +60,7 @@ async function list(query = {}) {
   for(const key of ['filter1Values','filter2Values'])if(query[key]?.length){if(!Array.isArray(query[key])||query[key].length>10||query[key].some(x=>typeof x!=='string'||[...x].length>100))throw bad();params[key]=JSON.stringify(query[key]);}
   if(query.sort)params.sort=query.sort;
   if (query.tagIds) params.tagIds = query.tagIds.map(checkId);
-  const response = await request('/contents/materials', { query: params }); const data = response.data;
+  const response = await request('/contents/materials', { query: params, scope }); const data = response.data;
   if (!data || !Array.isArray(data.items) || data.page !== params.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw bad();
   return { items: data.items.map(material), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }

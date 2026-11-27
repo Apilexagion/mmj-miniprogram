@@ -60,6 +60,7 @@ const methods = {
     if (this.cardFavoriteScope === scope) this.cardFavoriteScope = null;
   },
   async onCardFavorite(event) {
+    if(this.data.staleResults || this.data.loading)return;
     const id = event.currentTarget.dataset.id, row = (this.data.items || []).find(item => item.id === id);
     if (!row || this.data.favoriteBusyId) return;
     const identity = token(); if (!identity) { if (this.emitSection) this.emitSection('profile'); else require('./main-link').openMain('profile'); return; }

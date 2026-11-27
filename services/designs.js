@@ -7,8 +7,8 @@ const invalid = () => new Error('内容数据或查询参数无效');
 function typeName(type) { if (!['plans', 'cases'].includes(type)) throw invalid(); return type; }
 function checkId(id) { if (!validId(id)) throw invalid(); return id; }
 function tag(row, kind) { if (!row || !validId(row.id) || !['label', 'scene', 'style'].includes(row.kind) || (kind && row.kind !== kind) || typeof row.name !== 'string') throw invalid(); return { id: row.id, kind: row.kind, name: row.name }; }
-async function catalog(type) {
-  const data = (await request('/catalog', { query: { scope: typeName(type) } })).data;
+async function catalog(type, scope) {
+  const data = (await request('/catalog', { query: { scope: typeName(type) }, scope })).data;
   if (!data || !['tags', 'scenes', 'styles'].every(key => Array.isArray(data[key]))) throw invalid();
   return { tags: data.tags.map(row => tag(row, 'label')), scenes: data.scenes.map(row => tag(row, 'scene')), styles: data.styles.map(row => tag(row, 'style')) };
 }
@@ -33,7 +33,7 @@ function content(row, type, detail = false) {
   }
   return result;
 }
-async function list(type, input = {}) {
+async function list(type, input = {}, scope) {
   typeName(type);
   if (Object.keys(input).some(key => !['page', 'q', 'sceneId', 'styleId', 'tagIds'].includes(key))) throw invalid();
   const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
@@ -41,7 +41,7 @@ async function list(type, input = {}) {
   if (input.q) { if (typeof input.q !== 'string' || [...input.q].length > 100) throw invalid(); query.q = input.q; }
   for (const key of ['sceneId', 'styleId']) if (input[key]) query[key] = checkId(input[key]);
   if (input.tagIds) { if (!Array.isArray(input.tagIds) || input.tagIds.length > 100 || new Set(input.tagIds).size !== input.tagIds.length) throw invalid(); if (input.tagIds.length) query.tagIds = input.tagIds.map(checkId); }
-  const response = await request('/contents/' + type, { query }), data = response.data;
+  const response = await request('/contents/' + type, { query, scope }), data = response.data;
   if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
   return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), designerName: item.designerName, coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }

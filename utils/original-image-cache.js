@@ -6,10 +6,13 @@ const MAX_IMAGES = 3;
 const MAX_BYTES = 64 * 1024 * 1024;
 const TTL_MS = 24 * 60 * 60 * 1000;
 const STORAGE_KEY = 'mmj_gallery_original_cache_v1';
+const TASK_KEY = 'mmj_gallery_original_tasks_v1';
+const tasks = new Map();
+const downloadTickets = new WeakSet();
 const entries = new Map();
 const owned = new Set();
 const leases = new WeakMap();
-let initialized = false, restoring = false, storageEnabled = false;
+let initialized = false, restoring = false, storageEnabled = false, taskStorageEnabled = false;
 
 function validUrl(url) {
   return typeof url === 'string' && /^https:\/\/(esa-api-test\.media\.mmjai\.cn|api-test\.mmjai\.cn|xcx\.mmjai\.cn)\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(url);
@@ -36,7 +39,7 @@ function persist() {
   const rows = [...entries.values()].filter(entry => entry.valid && entry.prefix === filePrefix())
     .map(entry => ({ url: entry.url, filePath: entry.filePath, bytes: entry.bytes,
       expiresAt: entry.expiresAt, usedAt: entry.usedAt }));
-  try { wx.setStorageSync(STORAGE_KEY, { version: 1, entries: rows }); } catch (_) {}
+  try { wx.setStorageSync(STORAGE_KEY, { version: 1, entries: rows }); return true; } catch (_) { return false; }
 }
 function initialize() {
   if (initialized) return;
@@ -45,9 +48,10 @@ function initialize() {
   let saved, fs;
   try { saved = wx.getStorageSync(STORAGE_KEY); fs = wx.getFileSystemManager(); } catch (_) { return; }
   // 冷启动必须核验实际文件，缺少同步文件 API 时不冒认持久缓存。
-  if (!fs || typeof fs.statSync !== 'function' || typeof fs.unlinkSync !== 'function' && typeof fs.unlink !== 'function') return;
-  storageEnabled = true;
-  const now = Date.now(), rows = saved?.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= MAX_IMAGES ? saved.entries : [];
+  if (!fs || typeof fs.unlinkSync !== 'function' && typeof fs.unlink !== 'function') return;
+  taskStorageEnabled = true;
+  storageEnabled = typeof fs.statSync === 'function';
+  const now = Date.now(), rows = storageEnabled && saved?.version === 1 && Array.isArray(saved.entries) && saved.entries.length <= MAX_IMAGES ? saved.entries : [];
   restoring = true;
   try {
     for (const row of rows) {
@@ -59,6 +63,40 @@ function initialize() {
       if (entry.expiresAt <= now) retire(entry);
     }
   } finally { restoring = false; persist(); }
+  // 只处理下载前成功登记的精确文件；清单损坏时不猜测其他USER_DATA_PATH文件归属。
+  let unfinished;
+  try { unfinished = wx.getStorageSync(TASK_KEY); } catch (_) {}
+  if (unfinished?.version === 1 && Array.isArray(unfinished.tasks) && unfinished.tasks.length <= 100) {
+    for (const row of unfinished.tasks) {
+      if (!row || !validFile(row.filePath) || !Number.isSafeInteger(row.createdAt) || row.createdAt < 0 || row.createdAt > now || [...owned].some(entry => entry.filePath === row.filePath)) continue;
+      tasks.set(row.filePath, row);
+      discardDownload(row.filePath);
+    }
+    persistTasks();
+  }
+}
+function persistTasks() {
+  try { wx.setStorageSync(TASK_KEY, { version: 1, tasks: [...tasks.values()].map(row => ({filePath:row.filePath,createdAt:row.createdAt})) }); return true; } catch (_) { return false; }
+}
+function beginDownload(filePath) {
+  initialize();
+  if (!taskStorageEnabled || !validFile(filePath) || tasks.size >= 100 || tasks.has(filePath) || [...owned].some(entry => entry.filePath === filePath)) return false;
+  tasks.set(filePath, {filePath,createdAt:Date.now()});
+  if (persistTasks()) { const ticket = Object.freeze({filePath}); downloadTickets.add(ticket); return ticket; }
+  tasks.delete(filePath); return false;
+}
+function discardDownload(value) {
+  initialize();
+  const ticket = value && typeof value === 'object' && downloadTickets.has(value);
+  const filePath = ticket ? value.filePath : value;
+  // 取消后的迟到下载回包可能重新生成文件。只有当前进程签发过的任务凭据可再次登记清理。
+  if (ticket && !tasks.has(filePath) && ![...owned].some(entry => entry.filePath === filePath)) { tasks.set(filePath,{filePath,createdAt:Date.now()}); persistTasks(); }
+  if (!tasks.has(filePath) || !validFile(filePath)) return;
+  const existing = [...owned].find(entry => entry.filePath === filePath);
+  if(existing) { if(!existing.valid && !existing.refs)cleanup(existing); return; }
+  let fs; try { fs = wx.getFileSystemManager(); } catch (_) { return; }
+  const entry = {filePath,prefix:filePrefix(),fs,bytes:0,valid:false,refs:0,deleted:false,deleting:false,cleanupAttempts:0,timer:null,cleanupTimer:null};
+  owned.add(entry); cleanup(entry);
 }
 function createEntry(url, filePath, bytes, fs, expiresAt, usedAt) {
   const entry = { url, filePath, bytes, prefix: filePrefix(), fs, expiresAt, usedAt,
@@ -75,6 +113,7 @@ function removeOwned(entry) {
   entry.deleted = true;
   entry.deleting = false;
   owned.delete(entry);
+  if (tasks.delete(entry.filePath)) persistTasks();
 }
 function cleanup(entry) {
   if (entry.valid || entry.refs || entry.deleted || entry.deleting) return;
@@ -161,7 +200,10 @@ function retain(url, filePath, bytes) {
   }
   if (!fits(bytes)) return null;
   const now = Date.now();
-  return lease(createEntry(url, filePath, bytes, fs, now + TTL_MS, now));
+  const result = lease(createEntry(url, filePath, bytes, fs, now + TTL_MS, now));
+  // 先落完整缓存，再移除任务登记，中间退出由冷启动按缓存清单保护。
+  if (persist() && tasks.delete(filePath)) persistTasks();
+  return result;
 }
 function remember(url, filePath) {
   if (!validUrl(url) || !validFile(filePath)) return null;
@@ -187,4 +229,4 @@ function invalidate(value) {
 }
 function clear() { initialize(); for (const entry of [...owned]) retire(entry); persist(); }
 
-module.exports = { acquire, retain, remember, release, invalidate, clear };
+module.exports = { acquire, retain, remember, release, invalidate, clear, beginDownload, discardDownload, recover: initialize };

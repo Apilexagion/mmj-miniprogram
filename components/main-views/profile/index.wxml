@@ -16,9 +16,9 @@
  </view><button wx:if="{{loggedIn}}" class="logout-button profile-logout" bindtap="onLogout" loading="{{authBusy}}" disabled="{{authBusy}}">退出登录</button></view>
 </view></scroll-view>
 <view wx:if="{{editorMounted || menuMounted}}" class="main-page overlay-host">
- <view wx:if="{{editorMounted}}" class="sheet-mask {{editorClosing ? 'motion-closing' : ''}}" catchtap="onCloseEditor">
+ <view wx:if="{{editorMounted}}" class="sheet-mask {{editorClosing ? 'motion-closing' : ''}}" catchtap="onEditorMask">
   <view class="sheet profile-sheet" style="padding-bottom:calc(30rpx + {{safeBottom}}px)" catchtap="onSheetTap">
-   <view wx:if="{{editorClosing}}" class="sheet-closing-shield" catchtap="onSheetTap" catchtouchmove="onSheetTap"/><view class="sheet-top"><text class="sheet-title">{{contactCompleted ? '个人资料' : '完善联系信息'}}</text><button class="sheet-close" bindtap="onCloseEditor" disabled="{{saveBusy || editorClosing}}">×</button></view>
+   <view wx:if="{{editorClosing}}" class="sheet-closing-shield" catchtap="onSheetTap" catchtouchmove="onSheetTap"/><view class="sheet-top"><text class="sheet-title">{{contactCompleted ? '个人资料' : '完善联系信息'}}</text><button class="sheet-close" bindtap="onCloseEditor" disabled="{{saveBusy && !saveUnknown || editorClosing}}">×</button></view>
    <scroll-view id="profile-editor-scroll" class="profile-editor-scroll" scroll-y="{{true}}" scroll-into-view="{{editorScrollTarget}}" scroll-with-animation="{{true}}">
     <view id="profile-field-avatar" class="sheet-field avatar-field"><view class="avatar-edit-row"><button class="choose-avatar" open-type="chooseAvatar" bindchooseavatar="onChooseAvatar" disabled="{{avatarBusy || saveBusy || editorClosing || !avatarSupported}}"><image wx:if="{{draftAvatar || avatarUrl}}" src="{{draftAvatar || avatarUrl}}" mode="aspectFill"/><text wx:else>美</text></button><view><text class="avatar-edit-title">头像</text></view></view><text wx:if="{{fieldErrors.avatar}}" class="field-error">{{fieldErrors.avatar}}</text></view>
     <view id="profile-field-nickname" class="sheet-field"><text class="field-label">昵称</text><input id="profile-nickname-input" class="nickname-input" type="nickname" aria-label="昵称" value="{{draftNickname}}" maxlength="40" disabled="{{saveBusy || editorClosing}}" cursor-spacing="28" placeholder="请输入昵称" bindinput="onNicknameInput" bindblur="onNicknameInput" bindnicknamereview="onNicknameReview"/><text wx:if="{{fieldErrors.nickname}}" class="field-error">{{fieldErrors.nickname}}</text></view>
@@ -29,7 +29,7 @@
     <text class="editor-notice">头像、昵称由你提交。可取消或跳过，不影响公开浏览。详见“账号与隐私”。</text>
    </scroll-view>
    <text wx:if="{{formError}}" class="form-error">{{formError}}</text>
-   <view class="sheet-bottom"><button class="secondary-button" bindtap="onCloseEditor" disabled="{{saveBusy || editorClosing}}">取消</button><button class="primary-button" bindtap="onSaveProfile" loading="{{saveBusy}}" disabled="{{saveBusy || avatarBusy || editorClosing}}">保存资料</button></view>
+   <button wx:if="{{saveUnknown}}" bindtap="onCheckSavedProfile">重新读取已保存资料</button><view class="sheet-bottom"><button class="secondary-button" bindtap="onCloseEditor" disabled="{{saveBusy && !saveUnknown || editorClosing}}">{{saveUnknown ? '取消编辑（不撤销已提交请求）' : '取消'}}</button><button class="primary-button" bindtap="onSaveProfile" loading="{{saveBusy}}" disabled="{{saveBusy || avatarBusy || editorClosing}}">保存资料</button></view>
   </view>
  </view>
 <view wx:if="{{menuMounted}}" class="sheet-mask {{menuClosing ? 'motion-closing' : ''}}" catchtap="onCloseMenu"><view class="sheet menu-sheet {{menuView === 'about' ? 'about-sheet' : ''}}" style="padding-bottom:calc(30rpx + {{safeBottom}}px)" catchtap="onSheetTap"><view wx:if="{{menuClosing}}" class="sheet-closing-shield" catchtap="onSheetTap" catchtouchmove="onSheetTap"/><view class="sheet-top"><text class="sheet-title">{{menuView === 'history' ? '浏览记录' : menuView === 'privacy' ? '账号与隐私' : '关于美美佳'}}</text><button class="sheet-close" aria-label="关闭弹窗" bindtap="onCloseMenu">×</button></view>

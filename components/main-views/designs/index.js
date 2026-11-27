@@ -5,11 +5,11 @@ const cardFavorites = require('../../../utils/card-favorites');
 const base = listPage('plans');
 const definition = {
   ...base,
-  onOpenContent(event) { const id = event.currentTarget.dataset.id; this.emitDetail('plans', id, (this.data.items.find(row => row.id === id) || {}).title || ''); },
+  onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; this.emitDetail('plans', id, (this.data.items.find(row => row.id === id) || {}).title || ''); },
   data: { ...base.data, ...cardFavorites.initial, mainTop: 88, safeBottom: 0, coverGeneration: 0 },
   ...cardFavorites.methods,
   onLoad() { base.onLoad.call(this); this.coverRetries = new Map(); updateMainLayout(this); this.initCardFavorites('plans'); },
-  onShow() { this.visible = true; return this.reload(); },
+  onShow() { return this.resumeList(); },
   onHide() { base.onHide.call(this); this.clearCoverRetries(); this.hideCardFavorites(); },
   onUnload() { base.onUnload.call(this); this.clearCoverRetries(false); this.destroyCardFavorites(); },
   onResize() { updateMainLayout(this); },

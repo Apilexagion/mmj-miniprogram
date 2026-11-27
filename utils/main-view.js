@@ -34,7 +34,7 @@ function createMainView(key, definition) {
         if (!active) { if (onHide) onHide.call(this); this.setData({ refreshing: false }); return; }
         this.visible = true;
         const now=Date.now(),day=Math.floor((now+8*3600000)/86400000);const expired = ['home','materials','plans'].includes(key) && (now - (this.contentLoadedAt || 0) >= PUBLIC_CONTENT_TTL_MS || key==='home'&&this.contentDay!==day);
-        if (!this.viewLoaded || this.data.error || expired || this.contentRevision !== contentRefresh.version(key) || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || key === 'profile') this.loadView(onShow);
+        if (!this.viewLoaded || this.data.error || expired || this.contentRevision !== contentRefresh.version(key) || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || this.interruptedRead || key === 'profile') this.loadView(onShow);
         else {
           if (Object.prototype.hasOwnProperty.call(data, 'authBusy')) this.setData({ authBusy: !!this.authWorking });
           if (this.refreshIdentity) this.refreshIdentity();
@@ -76,7 +76,7 @@ function createMainView(key, definition) {
       scrollToTop() { this.setData({ retainedScrollTop: (this.viewScrollTop || 0) + 1 }, () => this.setData({ retainedScrollTop: 0 })); },
       emitSection(section, options = {}) { this.triggerEvent('section', { section, ...options }); },
       onRankingOpen(event) { this.emitDetail(key === 'materials' ? 'materials' : 'plans', event.detail.id); },
-      emitDetail(type, id, title = '') { if (['materials', 'plans'].includes(type) && require('./session').validId(id)) this.triggerEvent('detail', { type, id, title }); }
+      emitDetail(type, id, title = '') { if(this.data.staleResults || this.data.loading)return; if (['materials', 'plans'].includes(type) && require('./session').validId(id)) this.triggerEvent('detail', { type, id, title }); }
     }
   };
 }

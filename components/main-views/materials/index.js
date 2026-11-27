@@ -11,11 +11,11 @@ const definition = {
     items: [], windowFull:false, page: 0, total: 0, hasMore: false, loading: false, loadingMore: false, catalogBusy: false, error: '', requestId: '' },
   ...cardFavorites.methods,
   onLoad(options = {}) { this.sequence = 0; this.draftSequence = 0; this.directory = null; this.pendingPage = null; updateMainLayout(this); this.initCardFavorites('materials'); this.initialCategoryId = ''; if (options.categoryId) { try { this.initialCategoryId = materials.checkId(options.categoryId); } catch (_) {} } },
-  onShow() { this.visible = true; return this.reload(); },
-  onHide() { this.visible = false; this.sequence++; this.draftSequence++; this.pendingPage = null; this.hideCardFavorites(); this.setData({ ...overlayMotion.reset(this,['filter']), filterOpen: false, draftBusy: false, draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:'' }); },
-  onUnload() { overlayMotion.reset(this,['filter']); this.visible = false; this.sequence++; this.pendingPage = null; this.destroyCardFavorites(); },
+  onShow() { return this.resumeList(); },
+  onHide() { this.visible = false; this.cancelListRead(); this.sequence++; this.draftSequence++; this.pendingPage = null; this.hideCardFavorites(); this.setData({ ...overlayMotion.reset(this,['filter']), filterOpen: false, draftBusy: false, draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:'' }); },
+  onUnload() { overlayMotion.reset(this,['filter']); this.visible = false; this.cancelListRead(); this.sequence++; this.pendingPage = null; this.destroyCardFavorites(); },
   onResize() { updateMainLayout(this); },
-  query(page) { const query = { page }; for (const key of ['q','categoryId','brandId'])if(this.data[key])query[key]=this.data[key];for(const key of ['filter1Values','filter2Values'])if(this.data[key].length)query[key]=this.data[key];query.sort=this.data.sort;return query; },
+  query(page, data = this.data) { const query = { page }; for (const key of ['q','categoryId','brandId'])if(data[key])query[key]=data[key];for(const key of ['filter1Values','filter2Values'])if(data[key].length)query[key]=data[key];query.sort=data.sort;return query; },
   applyCatalog(directory) {
     let { primaryId, categoryId, brandId, filter1, filter2 } = this.data;
     // 首页快捷分类仅复用原筛选逻辑，不改变列表视觉或接口契约。
@@ -42,44 +42,6 @@ const definition = {
       filter1Label: labels[0], filter2Label: labels[1], filter1Options: options[0], filter2Options: options[1], filter1Index: filter1 ? options[0].slice(1).indexOf(filter1) + 1 : 0, filter2Index: filter2 ? options[1].slice(1).indexOf(filter2) + 1 : 0,
       filterHint: !exactChild ? '选择具体二级分类后，可使用对应行业属性筛选' : filter?.valuesTruncated ? '当前显示前100个属性候选值' : '' });
   },
-  async reload() {
-    this.resetCardFavorites();
-    this.nextWindow=false;const seq = ++this.sequence; this.pendingPage = null;
-    this.setData({ loading: true, loadingMore: false, catalogBusy: true, items: [], windowFull:false, page: 0, total: 0, hasMore: false, error: '', requestId: '' });
-    try {
-      let directory;
-      try { directory = await materials.catalog(this.data.categoryId); }
-      catch (e) {
-        // 分类在服务器被停用后，显式返回全部分类，不继续携带失效选择。
-        if (e.code !== 'INVALID_CATEGORY') throw e;
-        if (!this.visible || seq !== this.sequence) return;
-        this.setData({ primaryId: '', categoryId: '', brandId: '', filter1: '', filter2: '',filter1Values:[],filter2Values:[] }); directory = await materials.catalog();
-      }
-      if (!this.visible || seq !== this.sequence) return;
-      this.applyCatalog(directory); this.setData({ catalogBusy: false });
-      const result = await materials.list(this.query(1));
-      if (!this.visible || seq !== this.sequence) return;
-      if (!result.items.length && result.total > 0) throw new Error('材料列表发生变化，请下拉刷新后重试');
-      const seen = new Set(); const items = result.items.filter(row => !seen.has(row.id) && seen.add(row.id)).map(row => materials.card(row, directory));
-      this.setData({ items, page: 1, total: result.total, hasMore: result.pageSize < result.total, requestId: result.requestId });
-      this.syncCardFavorites();
-    } catch (e) { if (this.visible && seq === this.sequence) this.showError(e); }
-    finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false, catalogBusy: false }); wx.stopPullDownRefresh(); } }
-  },
-  async loadMore() {
-    if (!this.visible || this.data.loading || this.data.loadingMore || this.data.catalogBusy || !this.data.hasMore || this.data.windowFull&&!this.nextWindow || this.pendingPage) return;
-    const seq = this.sequence, page = this.data.page + 1; const pending = { seq, page }; this.pendingPage = pending;
-    this.setData({ loadingMore: true, error: '' });
-    try {
-      const result = await materials.list(this.query(page)); if (!this.visible || seq !== this.sequence) return;
-      if (!result.items.length && (page - 1) * result.pageSize < result.total) throw new Error('材料列表发生变化，请下拉刷新后重试');
-      const seen = new Set(this.nextWindow?[]:this.data.items.map(row => row.id)); const added = result.items.filter(row => !seen.has(row.id) && seen.add(row.id));
-      const update = { page, windowFull:!this.nextWindow&&this.data.items.length+added.length>=200, total: result.total, hasMore: page * result.pageSize < result.total, requestId: result.requestId };
-      if(this.nextWindow){update.items=added.map(row=>materials.card(row,this.directory));this.resetCardFavorites();this.scrollToTop();this.nextWindow=false;}else added.forEach((row, index) => { update['items[' + (this.data.items.length + index) + ']'] = materials.card(row, this.directory); }); this.setData(update); this.syncCardFavorites();
-    } catch (e) { if (this.visible && seq === this.sequence) this.showError(e); }
-    finally { if (this.pendingPage === pending) this.pendingPage = null; if (this.visible && seq === this.sequence) this.setData({ loadingMore: false }); }
-  },
-  async onNextWindow(){if(this.data.loadingMore||!this.data.windowFull)return;this.nextWindow=true;return this.loadMore();},
   showError(e) { this.setData({ error: e.code === 'AMBIGUOUS_FILTER' ? '请选择具体规格后重试' : e.message || '材料加载失败', requestId: e.requestId || '' }); },
   choose(event, options) { const value = event.detail.value; if (!/^\d+$/.test(String(value))) return null; const index = Number(value); return Number.isSafeInteger(index) && index < options.length ? options[index] : null; },
   onPrimaryChange(event) { const row = this.choose(event, this.data.primaryOptions); if (!row) return; this.setData({ primaryId: row.id, categoryId: row.id, filter1: '', filter2: '',filter1Values:[],filter2Values:[] }); return this.reload(); },
@@ -114,9 +76,28 @@ const definition = {
   locateSpecField(field){this.setData({specScrollTarget:''},()=>wx.nextTick(()=>{if(this.viewReady&&this.data.filterOpen)this.setData({specScrollTarget:'spec-field-'+field});}));},
   onFilterApply() { if (!this.data.filterOpen || this.data.filterClosing || this.data.draftBusy || this.data.draftError) return; const first=Object.keys(this.data.draftFieldErrors).find(k=>this.data.draftFieldErrors[k]);if(first){this.locateSpecField(first);return;} this.onFilterClose(); this.setData({filter1Values:this.data.draftFilter1Values,filter2Values:this.data.draftFilter2Values, categoryId: this.data.draftCategoryId, filter1: this.data.draftFilter1, filter2: this.data.draftFilter2, filter1Label: this.data.draftFilter1Label, filter2Label: this.data.draftFilter2Label, filterOpen: false }); return this.reload(); },
   onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); },
-  onRetry() { return this.data.items.length && this.data.page > 0 && this.data.hasMore ? this.loadMore() : this.reload(); },
-  onOpenMaterial(event) { const id = event.currentTarget.dataset.id; try { materials.checkId(id); this.emitDetail('materials', id, (this.data.items.find(row => row.id === id) || {}).title || ''); } catch (_) {} },
+
+  onOpenMaterial(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; try { materials.checkId(id); this.emitDetail('materials', id, (this.data.items.find(row => row.id === id) || {}).title || ''); } catch (_) {} },
   onCoverError(event) { if (!this.visible) return; const id = event.currentTarget.dataset.id, index = this.data.items.findIndex(row => row.id === id); if (index >= 0) this.setData({ ['items[' + index + '].coverFailed']: true }); }
 };
 
+Object.assign(definition, require('../../../utils/catalog-list').catalogList({
+  prepare() {
+    if (!this.initialCategoryId) return;
+    this.setData({ primaryId: this.initialCategoryId, categoryId: this.initialCategoryId, brandId: '', filter1: '', filter2: '', filter1Values: [], filter2Values: [] });
+    this.initialCategoryId = '';
+  },
+  async catalog(snapshot, scope, current) {
+    let directory;
+    try { directory = await materials.catalog(snapshot.categoryId, scope); }
+    catch(e) { if(e.code !== 'INVALID_CATEGORY' || !current()) throw e; Object.assign(snapshot,{primaryId:'',categoryId:'',brandId:'',filter1Values:[],filter2Values:[]}); directory=await materials.catalog('',scope); }
+    const category = materials.findCategory(directory, snapshot.categoryId);
+    if(category)snapshot.primaryId = category.parentId || category.id;
+    const patch = {};
+    const shadow = { data: snapshot, setData(value) { Object.assign(patch, value); } };
+    definition.applyCatalog.call(shadow, directory);
+    return { directory, patch };
+  },
+  list: (query, scope) => materials.list(query, scope), card: (row, directory) => materials.card(row, directory)
+}));
 Component(createMainView('materials', definition));

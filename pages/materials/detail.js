@@ -81,6 +81,7 @@ Page({
     const i = this.data.images.findIndex(file => file.id === event.currentTarget.dataset.id);
     if (i >= 0) this.setData({['images['+i+'].failed']:false,['images['+i+'].usingOriginal']:false});
   },
+  onShareAppMessage(){return this.data.material&&!this.data.unavailable&&!this.data.error?{title:this.data.material.title,path:'/pages/materials/detail?id='+encodeURIComponent(this.materialId)}:{title:'美美佳装修材料',path:'/pages/main/index?section=materials'};},
   onReturnDirectory() { if (this.visible && this.data.unavailable) contentRefresh.returnToDirectory('materials'); },
   onRetry() { if (this.materialId) return this.reload(); }
 });

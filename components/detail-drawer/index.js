@@ -12,7 +12,7 @@ const imageWindow = (index,count) => count ? [...new Set([index,(index+1)%count,
 const removeTemporary = file => { if (file) { try { wx.getFileSystemManager().unlink({filePath:file,fail(){}}); } catch (_) {} } };
 const blank = {
   loading:false, error:'', unavailable:false, errorDiagnostic:'', type:'', targetId:'', title:'正在加载详情', description:'', designerName:'',
-  labels:[], attributes:[], gallery:[], related:[], relatedError:'', mediaIndex:0, scrollTop:0,
+  labels:[], attributes:[], gallery:[], related:[], relatedError:'', relatedPage:0,relatedTotal:0,relatedHasMore:false,relatedBusy:false, mediaIndex:0, scrollTop:0,
   favoriteKnown:null, favoriteBusy:false, favoriteError:'', loggedIn:false, hasBack:false, imageViewer:null
 };
 
@@ -77,7 +77,7 @@ Component({
     async load() {
       const {type,targetId:id} = this.data;
       const seq = ++this.sequence;
-      this.clearImageFiles();
+      this.relatedJob=null;this.setData({relatedBusy:false});this.clearImageFiles();
       cancelRequestScope(this.requestScope);
       const scope = this.requestScope = createRequestScope();
       const current = () => this.opened && seq === this.sequence && this.data.hostVisible;
@@ -115,24 +115,30 @@ Component({
       });
       this.loadRelatedPlans(detail.id, scope, current);
     },
-    async loadRelatedPlans(id, scope, current) {
+    async loadRelatedPlans(id, scope, current, page = 1) {
+      if(this.relatedJob)return;
+      const job={id,page};this.relatedJob=job;this.setData({relatedBusy:true,relatedError:''});
       try {
-        const {data} = await request('/contents/materials/'+id+'/plans',{scope});
+        const {data} = await request('/contents/materials/'+id+'/plans',{scope,query:{page,pageSize:20}});
+        if(!data||!Array.isArray(data.items)||data.items.length>20||data.page!==page||data.pageSize!==20||!Number.isSafeInteger(data.total)||data.total<0)throw Error('关联响应无效');
         const related = data.items.map(row => {
           if (!session.validId(row.id) || row.type !== 'plans' || row.state !== 'normal' || typeof row.title !== 'string') throw Error('关联响应无效');
           const {images} = media.gallery(row,'plans');
           return {id:row.id,title:row.title,type:'plans',coverUrl:images[0]?.previewUrl||images[0]?.url||'',coverFailed:false};
         });
-        if (current()) this.setData({related,relatedError:''},()=>this.measure());
+        if (current()&&this.relatedJob===job) this.setData({related,relatedPage:page,relatedTotal:data.total,relatedHasMore:page*20<data.total,relatedError:''},()=>this.measure());
       } catch(e) {
-        if (current() && e.code!=='CANCELLED') this.setData({relatedError:'关联方案暂未加载，点击重试'},()=>this.measure());
-      }
+        if (current() && this.relatedJob===job && e.code!=='CANCELLED') {this.failedRelatedPage=page;this.setData({relatedError:'关联方案暂未加载，点击重试'},()=>this.measure());}
+      } finally {if(this.relatedJob===job){this.relatedJob=null;this.setData({relatedBusy:false});}}
     },
-    onRetryRelated() {
+    readRelatedPage(page) {
       const {targetId:id,type} = this.data, scope=this.requestScope, seq=this.sequence;
-      if (type !== 'materials' || !scope) return;
-      return this.loadRelatedPlans(id,scope,()=>this.opened && this.data.hostVisible && this.sequence===seq);
+      if (type !== 'materials' || !scope || !Number.isSafeInteger(page)||page<1) return;
+      return this.loadRelatedPlans(id,scope,()=>this.opened && this.data.hostVisible && this.sequence===seq,page);
     },
+    onRetryRelated(){return this.readRelatedPage(this.failedRelatedPage||1);},
+    onNextRelated(){if(this.data.relatedHasMore)return this.readRelatedPage(this.data.relatedPage+1);},
+    onPreviousRelated(){if(this.data.relatedPage>1)return this.readRelatedPage(this.data.relatedPage-1);},
     async loadFavorite() {
       if(!this.opened||!this.data.hostVisible||this.data.favoriteBusy||this.data.loading||this.data.error)return;
       const saved=identity(),seq=++this.favoriteSequence,type=this.data.type,id=this.data.targetId;
@@ -323,6 +329,7 @@ Component({
       this.setData({imageViewer:null,...(index===null?{}:{mediaIndex:index})},()=>this.prepareImages());
     },
     suspend() {
+      this.relatedJob=null;this.setData({relatedBusy:false});
       this.sequence++;
       this.favoriteSequence++;
       cancelRequestScope(this.requestScope);
