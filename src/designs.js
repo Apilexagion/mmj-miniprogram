@@ -157,7 +157,7 @@ export function createDesigns(config,database,auth){
    const target=id(req.params.id),version=expected(req,target,type),input=body(req.body,false,type);
    const result=await write(req,W,type+'.update',table,target,async(tx,actor)=>{
     const row=await locked(tx,type,target);checkVersion(row,version);if(row.state==='deleted')throw conflict('已删除内容不能普通编辑');
-    if(type==='plans'&&row.owner_account_id!=null)throw conflict('设计师作品必须通过工作台修改并审核发布');
+    if(type==='plans'&&row.owner_account_id!=null)throw conflict('设计师作品必须通过工作台修改并直接发布');
     if(['tagNames','sceneNames','styleNames'].some(field=>own(input,field))&&!own(input,'tagIds'))input.tagIds=(await tx.query('SELECT tag_id FROM content_tags WHERE '+column+'=? ORDER BY tag_id',[target])).map(r=>String(r.tag_id));
     await resolveContentLabels(tx,input,req,actor,audit);
     const columns={title:'title',description:'description',sortOrder:'sort_order',...(type==='plans'?{publicDescription:'public_description'}:{})},changed=Object.keys(columns).filter(k=>own(input,k)&&(input[k]===null?row[columns[k]]!==null:String(input[k])!==String(row[columns[k]])));
@@ -182,7 +182,7 @@ export function createDesigns(config,database,auth){
   const desired=new Map();for(const item of req.body.items){keys(item,['materialId','sortOrder']);const materialId=id(item.materialId),sortOrder=integer(item.sortOrder);if(desired.has(materialId))throw invalid();desired.set(materialId,sortOrder);}
   const result=await write(req,W,'plans.materials.replace','design_plans',target,async(tx,actor)=>{
    const row=await locked(tx,'plans',target);checkVersion(row,version);if(row.state==='deleted')throw conflict('已删除方案不能维护关联');
-   if(row.owner_account_id!=null)throw conflict('设计师作品关联材料必须通过工作台审核发布');
+   if(row.owner_account_id!=null)throw conflict('设计师作品关联材料必须通过工作台直接发布');
    const old=await tx.query('SELECT material_id,sort_order FROM plan_materials WHERE plan_id=? ORDER BY material_id FOR UPDATE',[target]),previous=new Map(old.map(r=>[String(r.material_id),r.sort_order]));
    const sorted=[...desired].sort((a,b)=>BigInt(a[0])<BigInt(b[0])?-1:1);
    for(const [materialId] of sorted){const [m]=await tx.query('SELECT id,state FROM materials WHERE id=? FOR UPDATE',[materialId]);if(!m)throw failure(422,'INVALID_MATERIAL','关联材料不存在');if(!previous.has(materialId)&&m.state!=='normal')throw conflict('新增关联仅允许正常材料');}

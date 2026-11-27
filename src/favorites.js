@@ -13,15 +13,18 @@ export function createFavorites(config,database,auth){
   keys(req.body??{},[]);
  };
  router.get('/me/favorites/status',customer,async(req,res)=>{
-  keys(req.query,['type','id']);
+  keys(req.query,['type','id','ids']);
   emptyBody(req);
-  const {column}=typeOf(req.query.type),target=id(req.query.id);
+  const {column}=typeOf(req.query.type),batch=own(req.query,'ids');
+  if(batch&&own(req.query,'id'))throw invalid();
+  const targets=batch?(typeof req.query.ids==='string'?req.query.ids.split(',').map(id):[]):[id(req.query.id)];
+  if(!targets.length||targets.length>100||new Set(targets).size!==targets.length)throw invalid();
   const favorited=await database.transaction(async tx=>{
    const {id:accountId}=await auth.recheckCustomer(tx,req);
-   const [match]=await tx.query('SELECT 1 FROM favorites WHERE account_id=? AND '+column+'=? LIMIT 1',[accountId,target]);
-   return Boolean(match);
+   const matches=await tx.query('SELECT '+column+' AS target FROM favorites WHERE account_id=? AND '+column+' IN ('+targets.map(()=>'?').join(',')+')',[accountId,...targets]);
+   const found=new Set(matches.map(row=>String(row.target)));return batch?Object.fromEntries(targets.map(target=>[target,found.has(target)])):found.has(targets[0]);
   });
-  ok(res,{favorited});
+  res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie'});ok(res,batch?{statuses:favorited}:{favorited});
  });
  router.get('/me/favorites',customer,async(req,res)=>{
   keys(req.query,['type','page','pageSize']);emptyBody(req);
