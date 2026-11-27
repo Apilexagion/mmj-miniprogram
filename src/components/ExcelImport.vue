@@ -1,43 +1,56 @@
 <script setup>
-import {computed,ref,onBeforeUnmount} from 'vue';
+import {computed,ref,onBeforeUnmount,watch} from 'vue';
 import {ElMessageBox} from 'element-plus';
 import {request} from '../api/request.js';
-import {identityRevision} from '../state/session.js';
+import {identityRevision,session} from '../state/session.js';
 import FileSelect from './FileSelect.vue';
 const props=defineProps({type:{type:String,required:true},disabled:Boolean});const emit=defineEmits(['imported']);
 const open=ref(false),busy=ref(false),batch=ref(null),error=ref(''),selected=ref([]),resolutions=ref({}),confirmed=ref(false),progress=ref(''),percent=ref(0),sessionInput=ref(''),dragging=ref(false),limits=ref({zipBytes:2000000000});
 const candidates=computed(()=>batch.value?.rows||[]),count=computed(()=>selected.value.length),running=computed(()=>['prechecking','importing'].includes(batch.value?.state));
 const hasWarnings=computed(()=>candidates.value.some(r=>selected.value.includes(r.row)&&r.warnings.length));
 const unresolved=computed(()=>candidates.value.some(r=>selected.value.includes(r.row)&&r.unresolved.some(u=>!resolutions.value[r.row]?.[u.name])));
-const storageKey=computed(()=>'mmj_zip_import_'+props.type);let disposed=false,timer,pollFailures=0;
+const storageKey=computed(()=>'mmj_zip_import_'+props.type);let disposed=false,timer,pollFailures=0,sequence=0,active;
+function invalidate(){sequence++;clearTimeout(timer);active?.controller.abort();active=null;busy.value=false;}
+function begin(id=null){invalidate();return active={sequence,revision:identityRevision(),id,controller:new AbortController(),request:0};}
+function current(ctx){return !disposed&&active===ctx&&ctx.sequence===sequence&&ctx.revision===identityRevision()&&(!ctx.id||batch.value?.id===ctx.id);}
+async function call(ctx,url,options={}){const n=++ctx.request;const r=await request(url,{...options,signal:ctx.controller.signal});if(!current(ctx)||n!==ctx.request)throw Object.assign(Error('已忽略旧批次响应'),{code:'STALE_IMPORT'});if(r.data?.id&&ctx.id&&r.data.id!==ctx.id)throw Error('返回批次不一致');return r;}
+watch(open,value=>{if(!value)invalidate();});
+watch(()=>[session.status,session.user?.id],()=>{if(active&&active.revision!==identityRevision()){invalidate();batch.value=null;selected.value=[];resolutions.value={};confirmed.value=false;sessionInput.value='';}});
+
 const byteText=n=>Number(n||0)>=1048576?(Number(n)/1048576).toFixed(1)+' MiB':Number(n||0).toLocaleString()+' B';
 const uploadPercent=computed(()=>batch.value?.size?Math.min(100,Math.floor((batch.value.received||0)/batch.value.size*100)):percent.value);
 const checking=computed(()=>batch.value?.state==='prechecking');
 const totals=computed(()=>({records:batch.value?.progress?.totalRecords??batch.value?.summary?.records??0,images:batch.value?.progress?.totalImages??batch.value?.summary?.images??0}));
 const workPercent=computed(()=>{const p=batch.value?.progress||{},total=totals.value.images+totals.value.records;if(!total)return 0;const done=(p.images||0)+(p.records||0);return Math.min(running.value?99:100,Math.floor(done/total*100));});
 const timeText=n=>(Number(n||0)/1000).toFixed(1)+'秒';
-onBeforeUnmount(()=>{disposed=true;clearTimeout(timer);});
-async function show(){open.value=true;sessionInput.value=sessionStorage.getItem(storageKey.value)||'';try{limits.value=(await request('/admin/import-limits')).data;if(sessionInput.value&&!busy.value)await resume();}catch(e){error.value=e.message;}}
-function setBatch(data,initial=false){batch.value=data;if(initial)selected.value=data.rows.filter(r=>!r.errors.length&&r.status!=='success').map(r=>r.row);else selected.value=selected.value.filter(n=>data.rows.some(r=>r.row===n&&r.status!=='success'));sessionInput.value=data.id;sessionStorage.setItem(storageKey.value,data.id);}
-async function poll(initial=false){clearTimeout(timer);if(disposed||!batch.value)return;try{const r=await request('/admin/excel-imports/'+batch.value.id);if(disposed)return;pollFailures=0;const previous=batch.value.state;setBatch(r.data,initial||previous==='prechecking'&&r.data.state==='ready');if(r.data.state==='completed'&&previous==='importing')emit('imported');if(['prechecking','importing'].includes(r.data.state))timer=setTimeout(()=>poll(),3000);}catch(e){error.value=e.message+'；可用当前批次编号重新读取，无需重新导入';if(!disposed&&![401,403,404,410].includes(e.status)&&++pollFailures<=3)timer=setTimeout(()=>poll(),5000);}}
+onBeforeUnmount(()=>{disposed=true;invalidate();});
+async function show(){open.value=true;sessionInput.value=sessionStorage.getItem(storageKey.value)||'';const ctx=begin(batch.value?.id);try{limits.value=(await call(ctx,'/admin/import-limits')).data;if(sessionInput.value&&!busy.value)await resume();}catch(e){if(current(ctx))error.value=e.message;}}
+function setBatch(data,initial=false){batch.value=data;if(initial){selected.value=data.rows.filter(r=>!r.errors.length&&r.status!=='success').map(r=>r.row);resolutions.value={};confirmed.value=false;}else selected.value=selected.value.filter(n=>data.rows.some(r=>r.row===n&&r.status!=='success'));sessionInput.value=data.id;sessionStorage.setItem(storageKey.value,data.id);}
+async function poll(initial=false,ctx=active){clearTimeout(timer);if(!ctx){ctx=begin(batch.value?.id);}if(!current(ctx)||!ctx.id)return;try{const r=await call(ctx,'/admin/excel-imports/'+ctx.id);pollFailures=0;const previous=batch.value.state;setBatch(r.data,initial||previous==='prechecking'&&r.data.state==='ready');if(r.data.state==='completed'&&previous==='importing')emit('imported');if(['prechecking','importing'].includes(r.data.state))timer=setTimeout(()=>poll(false,ctx),3000);}catch(e){if(!current(ctx)||e.code==='STALE_IMPORT')return;error.value=e.message+'；可用当前批次编号重新读取，无需重新导入';if(![401,403,404,410].includes(e.status)&&++pollFailures<=3)timer=setTimeout(()=>poll(false,ctx),5000);}}
 async function upload(file){if(busy.value||running.value||!file)return;if(!/\.zip$/i.test(file.name)||file.size>limits.value.zipBytes){error.value='请选择不超过'+(limits.value.zipBytes/1e9)+'GB的ZIP文件';return;}
- const revision=identityRevision();busy.value=true;error.value='';confirmed.value=false;resolutions.value={};percent.value=0;
+ const ctx=begin(batch.value?.state==='uploading'&&batch.value.size===file.size?batch.value.id:null);busy.value=true;error.value='';confirmed.value=false;resolutions.value={};percent.value=0;
  try{
-  let data;if(batch.value?.state==='uploading'&&batch.value.size===file.size)data=batch.value;else data=(await request('/admin/excel-imports/'+props.type+'/uploads',{method:'POST',data:{name:file.name,size:file.size}})).data;
-  setBatch(data);const chunkSize=4*1024*1024;
-  const offsets=[...new Set([0,...Array.from({length:Math.ceil((file.size-data.received)/chunkSize)},(_,i)=>data.received+i*chunkSize)])];
-  for(const offset of offsets){if(disposed||revision!==identityRevision())return;progress.value='正在上传ZIP';const start=Date.now();const result=await request('/admin/excel-imports/'+data.id+'/chunks/'+offset,{method:'PUT',data:file.slice(offset,Math.min(offset+chunkSize,file.size),'application/octet-stream'),timeout:30000});batch.value.received=result.data.received;batch.value.timings=result.data.timings||{};percent.value=Math.floor(result.data.received/file.size*100);if(result.data.received<file.size)await new Promise(resolve=>setTimeout(resolve,Math.max(0,1200-(Date.now()-start))));}
-  const r=await request('/admin/excel-imports/'+data.id+'/precheck',{method:'POST',data:{}});if(revision!==identityRevision()||disposed)return;setBatch(r.data);await poll();
- }catch(e){error.value=e.message+'；请读取当前批次结果，勿重复确认导入';}finally{busy.value=false;progress.value='';}
+  let data=ctx.id?batch.value:(await call(ctx,'/admin/excel-imports/'+props.type+'/uploads',{method:'POST',data:{name:file.name,size:file.size}})).data;
+  setBatch(data);ctx.id=data.id;const chunkSize=4*1024*1024,received=data.received;
+  // 已接收区间全部重传，由服务端逐字节比较；不能只凭名称、大小或首块复用。
+  const offsets=Array.from({length:Math.ceil(file.size/chunkSize)},(_,i)=>i*chunkSize);
+  for(const offset of offsets){if(!current(ctx))return;progress.value=offset<received?'正在核对已上传ZIP片段':'正在上传ZIP';const result=await call(ctx,'/admin/excel-imports/'+ctx.id+'/chunks/'+offset,{method:'PUT',data:file.slice(offset,Math.min(offset+chunkSize,file.size),'application/octet-stream'),timeout:30000});batch.value.received=result.data.received;batch.value.timings=result.data.timings||{};percent.value=Math.floor(Math.min(offset+chunkSize,file.size)/file.size*100);}
+  const r=await call(ctx,'/admin/excel-imports/'+ctx.id+'/precheck',{method:'POST',data:{}});setBatch(r.data);await poll(false,ctx);
+ }catch(e){if(current(ctx)&&e.code!=='STALE_IMPORT')error.value=e.message+'；请读取当前批次结果，勿重复确认导入';}finally{if(current(ctx)){busy.value=false;progress.value='';}}
 }
 function preview(event){upload(event.target.files?.[0]);}
 function drop(event){dragging.value=false;upload(event.dataTransfer.files?.[0]);}
-async function resume(){if(!/^[a-f0-9-]{36}$/.test(sessionInput.value)){error.value='批次编号无效';return;}busy.value=true;error.value='';try{const r=await request('/admin/excel-imports/'+sessionInput.value);if(r.data.type!==props.type)throw Error('批次类型不匹配');setBatch(r.data,true);pollFailures=0;await poll();}catch(e){error.value=e.message;if([404,410].includes(e.status))sessionStorage.removeItem(storageKey.value);}finally{busy.value=false;}}
+async function resume(){const id=sessionInput.value;if(!/^[a-f0-9-]{36}$/.test(id)){error.value='批次编号无效';return;}const ctx=begin();busy.value=true;error.value='';try{const r=await call(ctx,'/admin/excel-imports/'+id);if(r.data.type!==props.type||r.data.id!==id)throw Error('批次类型或编号不匹配');setBatch(r.data,true);ctx.id=id;pollFailures=0;await poll(false,ctx);}catch(e){if(current(ctx)&&e.code!=='STALE_IMPORT'){error.value=e.message;if([404,410].includes(e.status))sessionStorage.removeItem(storageKey.value);}}finally{if(current(ctx))busy.value=false;}}
 function choice(row,name,value){resolutions.value={...resolutions.value,[row]:{...resolutions.value[row],[name]:value}};}
-async function commit(){if(busy.value||running.value||!count.value||unresolved.value||hasWarnings.value&&!confirmed.value)return;try{await ElMessageBox.confirm('确认新增'+count.value+'条记录及对应图片？不会覆盖现有记录。','确认ZIP导入',{confirmButtonText:'确认导入',cancelButtonText:'取消',type:'warning'});}catch{return;}
- busy.value=true;error.value='';try{const rows=candidates.value.filter(r=>selected.value.includes(r.row)&&r.status!=='success').map(r=>({row:r.row,duplicateConfirmed:confirmed.value,resolutions:resolutions.value[r.row]||{}}));const r=await request('/admin/excel-imports/'+batch.value.id+'/commit',{method:'POST',data:{rows}});setBatch(r.data);await poll();}catch(e){error.value=e.message;}finally{busy.value=false;}}
-async function precheck(){busy.value=true;error.value='';try{const r=await request('/admin/excel-imports/'+batch.value.id+'/precheck',{method:'POST',data:{}});setBatch(r.data);await poll();}catch(e){error.value=e.message;}finally{busy.value=false;}}
-async function discard(){try{await request('/admin/excel-imports/'+batch.value.id,{method:'DELETE'});batch.value=null;sessionStorage.removeItem(storageKey.value);sessionInput.value='';}catch(e){error.value=e.message;}}
+async function commit(){if(busy.value||running.value||!count.value||unresolved.value||hasWarnings.value&&!confirmed.value||!batch.value)return;
+ const ctx=active||begin(batch.value.id),id=batch.value.id,rows=candidates.value.filter(r=>selected.value.includes(r.row)&&r.status!=='success').map(r=>({row:r.row,duplicateConfirmed:confirmed.value,resolutions:{...resolutions.value[r.row]}}));
+ try{await ElMessageBox.confirm('确认新增'+rows.length+'条记录及对应图片？不会覆盖现有记录。','确认ZIP导入',{confirmButtonText:'确认导入',cancelButtonText:'取消',type:'warning'});}catch{return;}
+ if(!current(ctx)||batch.value.id!==id||JSON.stringify(rows)!==JSON.stringify(candidates.value.filter(r=>selected.value.includes(r.row)&&r.status!=='success').map(r=>({row:r.row,duplicateConfirmed:confirmed.value,resolutions:{...resolutions.value[r.row]}}))))return;
+ await action('commit',{rows},ctx);
+}
+async function action(name,data={},ctx=active||begin(batch.value?.id)){if(!ctx.id||!current(ctx))return;busy.value=true;error.value='';try{const r=await call(ctx,'/admin/excel-imports/'+ctx.id+'/'+name,{method:'POST',data});setBatch(r.data);await poll(false,ctx);}catch(e){if(current(ctx)&&e.code!=='STALE_IMPORT')error.value=e.message+'；结果待确认，请读取当前批次';}finally{if(current(ctx))busy.value=false;}}
+async function precheck(){if(busy.value||running.value)return;await action('precheck');}
+async function discard(){if(busy.value||running.value||!batch.value)return;const ctx=begin(batch.value.id);busy.value=true;try{await call(ctx,'/admin/excel-imports/'+ctx.id,{method:'DELETE'});batch.value=null;sessionStorage.removeItem(storageKey.value);sessionInput.value='';invalidate();}catch(e){if(current(ctx))error.value=e.message;}finally{if(current(ctx))busy.value=false;}}
 </script>
 <template><div class="excel-import-actions"><a :href="'/api/v1/admin/import-templates/'+type" class="el-button" download>下载导入模板</a><el-button :disabled="disabled" @click="show">批量导入</el-button><a :href="'/api/v1/admin/import-examples/'+type" class="example-link" download>下载填写示例</a></div>
 <el-dialog v-model="open" title="批量导入" width="min(1220px,96vw)" :close-on-click-modal="!busy" :close-on-press-escape="!busy" destroy-on-close>

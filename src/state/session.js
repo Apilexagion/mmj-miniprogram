@@ -8,8 +8,8 @@ export const session=readonly(state);
 export const identityRevision=()=>generation;
 export function clear(){generation++;allowRestore=false;csrf='';state.user=null;state.status='anonymous';state.error='';state.requestId='';}
 function accept(data){const u=data?.user;if(!u||typeof u.id!=='string'||!/^[1-9][0-9]{0,19}$/.test(u.id)||(u.id.length===20&&u.id>'18446744073709551615')||!['designer','employee','admin','super_admin'].includes(u.role)||u.status!=='active'||typeof u.mustChangePassword!=='boolean'||!/^[a-f0-9]{64}$/.test(data.csrfToken)||!(Date.parse(data.expiresAt)>Date.now()))throw new ApiError('INVALID_SESSION','后台会话响应无效');
- csrf=data.csrfToken;allowRestore=true;state.user={id:u.id,role:u.role,loginName:u.loginName,displayName:u.displayName,mustChangePassword:u.mustChangePassword};state.status='authenticated';state.error='';state.requestId='';}
-bindSession({csrf:()=>csrf,generation:()=>generation,unauthorized:clear,passwordRequired(){if(state.user)state.user.mustChangePassword=true;}});
+ if(state.user&&state.user.id!==u.id)generation++;csrf=data.csrfToken;allowRestore=true;state.user={id:u.id,role:u.role,loginName:u.loginName,displayName:u.displayName,mustChangePassword:u.mustChangePassword};state.status='authenticated';state.error='';state.requestId='';}
+bindSession({csrf:()=>state.status==='checking'?'':csrf,generation:()=>generation,unauthorized:clear,passwordRequired(){if(state.user)state.user.mustChangePassword=true;}});
 export function restore(force=false){
  if(!allowRestore&&!force)return Promise.resolve();
  if(pending?.generation===generation)return pending.promise;const current=generation;state.status='checking';

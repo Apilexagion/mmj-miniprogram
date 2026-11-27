@@ -26,7 +26,7 @@ async function change(value){
   try{
     const r=await request('/admin/design-access',{method:'PUT',data:{accountCode:account.accountCode,authorized:value},ifMatch:version});
     if(seq!==sequence||!task.isCurrent(rev))return;
-    accept(r,account);emit('access-changed',{id:account.id,authorized:authorized.value});notice.value=authorized.value?'已授权查看全部正常设计方案':'已撤销设计方案查看权限';
+    accept(r,account);emit('access-changed',{id:account.id,authorized:authorized.value});notice.value=authorized.value?'历史兼容授权记录已启用':'历史兼容授权记录已停用';
   }catch(e){
     if(seq!==sequence||!task.isCurrent(rev))return;
     const message=e.status===412?'授权已被其他人修改，已重新读取':e.message;
@@ -41,9 +41,10 @@ watch(()=>[props.account?.id,props.account?.accountCode,props.account?.status,se
 onBeforeUnmount(()=>{sequence++;controller?.abort();emit('busy',false);});
 </script>
 <template><section v-if="manage && account?.role === 'customer'" class="editor-panel">
+  <p class="muted small">正常设计方案已公开完整内容；此处仅维护历史兼容记录，不决定当前公开可见性。</p>
   <p v-if="authorized === null && !error" role="status">正在读取授权状态…</p>
-  <el-checkbox v-else-if="authorized !== null" :model-value="authorized" :disabled="busy || blocked || account.status !== 'active'" @change="change">授权查看设计方案</el-checkbox>
-  <p class="muted small">适用于全部正常设计方案，包括后续新增方案。</p>
+  <el-checkbox v-else-if="authorized !== null" :model-value="authorized" :disabled="busy || blocked || account.status !== 'active'" @change="change">历史兼容授权记录</el-checkbox>
+  <p class="muted small">保留旧记录以兼容历史流程；当前公开展示不依赖此开关。</p>
   <el-alert v-if="error" :title="error" type="error" :closable="false"/>
   <el-alert v-if="notice" :title="notice" type="success" :closable="false"/>
   <el-button v-if="error" :disabled="busy || blocked" @click="read">重新读取授权状态</el-button>

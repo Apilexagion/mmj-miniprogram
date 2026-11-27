@@ -1,21 +1,21 @@
 import {createRouter,createWebHistory} from 'vue-router';
 import {session,restore} from '../state/session.js';
-import Login from '../views/Login.vue';
-import ChangePassword from '../views/ChangePassword.vue';
-import Dashboard from '../views/Dashboard.vue';
-import MaterialList from '../views/materials/MaterialList.vue';
-import MaterialForm from '../views/materials/MaterialForm.vue';
-import DictionaryList from '../views/dictionaries/DictionaryList.vue';
-import ContentList from '../views/designs/ContentList.vue';
-import DesignPlans from '../views/designs/DesignPlans.vue';
-import ContentForm from '../views/designs/ContentForm.vue';
-import MediaList from '../views/media/MediaList.vue';
-import HomeManagement from '../views/home/HomeManagement.vue';
-import AccountList from '../views/accounts/AccountList.vue';
-import AuditLogList from '../views/audit/AuditLogList.vue';
-import DesignWorkList from '../views/design-work/DesignWorkList.vue';
-import DesignWorkForm from '../views/design-work/DesignWorkForm.vue';
-import DesignReview from '../views/design-work/DesignReview.vue';
+const Login=()=>import('../views/Login.vue');
+const ChangePassword=()=>import('../views/ChangePassword.vue');
+const Dashboard=()=>import('../views/Dashboard.vue');
+const MaterialList=()=>import('../views/materials/MaterialList.vue');
+const MaterialForm=()=>import('../views/materials/MaterialForm.vue');
+const DictionaryList=()=>import('../views/dictionaries/DictionaryList.vue');
+const ContentList=()=>import('../views/designs/ContentList.vue');
+const DesignPlans=()=>import('../views/designs/DesignPlans.vue');
+const ContentForm=()=>import('../views/designs/ContentForm.vue');
+const MediaList=()=>import('../views/media/MediaList.vue');
+const HomeManagement=()=>import('../views/home/HomeManagement.vue');
+const AccountList=()=>import('../views/accounts/AccountList.vue');
+const AuditLogList=()=>import('../views/audit/AuditLogList.vue');
+const DesignWorkList=()=>import('../views/design-work/DesignWorkList.vue');
+const DesignWorkForm=()=>import('../views/design-work/DesignWorkForm.vue');
+const DesignReview=()=>import('../views/design-work/DesignReview.vue');
 export const router=createRouter({history:createWebHistory('/admin/'),routes:[{path:'/login',name:'login',component:Login},{path:'/change-password',name:'password',component:ChangePassword},{path:'/',name:'dashboard',component:Dashboard},
  {path:'/materials',name:'materials',component:MaterialList},{path:'/materials/new',name:'material-new',component:MaterialForm},{path:'/materials/:id/edit',name:'material-edit',component:MaterialForm},
  ...['plans','cases'].flatMap(contentType=>[{path:'/'+contentType,name:contentType,component:contentType==='plans'?DesignPlans:ContentList,meta:{contentType,...(contentType==='plans'?{work:true}:{})}},{path:'/'+contentType+'/new',name:contentType+'-new',component:ContentForm,meta:{contentType}},{path:'/'+contentType+'/:id/edit',name:contentType+'-edit',component:ContentForm,meta:{contentType}}]),

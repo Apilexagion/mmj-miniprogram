@@ -3,7 +3,7 @@ import {requireId} from '../utils/material-values.js';
 import {checkFile} from '../utils/media-values.js';
 // 列表与选择器共用可信后端集合；异常响应整体拒绝，不做前端过滤伪装修复。
 export async function listMedia(query,signal){const result=await request('/admin/media',{query,signal});if(!Array.isArray(result.data?.items)||result.data.items.some(row=>row.purpose!=='business'))throw new ApiError('INVALID_MEDIA_PURPOSE','业务媒体用途校验失败，请联系管理员',{requestId:result.requestId});return result;}
-export async function uploadMedia(file,signal,onUploadProgress){checkFile(file);const data=new FormData();data.append('file',file);const result=await request('/admin/media',{method:'POST',data,signal,onUploadProgress,timeout:600000});if(result.data?.purpose!=='business')throw new ApiError('INVALID_MEDIA_PURPOSE','上传媒体用途校验失败，请刷新核查',{requestId:result.requestId});return result;}
+export async function uploadMedia(file,signal,onUploadProgress,onDigestProgress){checkFile(file);const data=new FormData();data.append('file',file);const result=await request('/admin/media',{method:'POST',data,signal,onUploadProgress,onDigestProgress,timeout:600000});if(result.data?.purpose!=='business')throw new ApiError('INVALID_MEDIA_PURPOSE','上传媒体用途校验失败，请刷新核查',{requestId:result.requestId});return result;}
 export const deleteMedia=id=>request('/admin/media/'+requireId(id),{method:'DELETE'});
 // HEAD只读取元信息，不先下载整段视频；后续原生video携带同源HttpOnly Cookie按Range读取。
 export async function probeMediaPreview(media,url,signal){

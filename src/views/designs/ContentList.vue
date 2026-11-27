@@ -22,7 +22,7 @@ const items=ref([]),total=ref(0),page=ref(1),pageSize=ref(20),selection=ref([]),
 const viewMode=ref('cards'),failedImages=ref({}),table=ref(null),previewCover=ref(null);
 const editable=computed(()=>['super_admin','admin','employee'].includes(session.user?.role));
 const designer=computed(()=>type.value==='plans'&&session.user?.role==='designer');
-const canEdit=row=>row.state!=='deleted'&&(row.ownerAccountId==null||row.state==='normal')&&(editable.value||(designer.value&&row.ownerAccountId!=null&&row.ownerAccountId===session.user.id));
+const canEdit=row=>row.state!=='deleted'&&(row.ownerAccountId==null||row.state==='normal')&&((editable.value&&!(type.value==='plans'&&row.ownerAccountId!=null&&session.user?.role==='employee'))||(designer.value&&row.ownerAccountId!=null&&row.ownerAccountId===session.user.id));
 const canDelete=row=>row.state!=='deleted'&&(managing.value||(designer.value&&row.ownerAccountId!=null&&row.ownerAccountId===session.user.id));
 const coverURL=row=>designer.value||row.state==='deleted'?(businessPreviewURL(row.cover)?businessPreviewURL(row.cover)+'?size=screen':''):designImage(row.cover,type.value,row.id);
 const planVisibility=computed(()=>Object.fromEntries(items.value.map(row=>[row.id,planCustomerVisibility(row)])));

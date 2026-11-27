@@ -1,1 +1,26 @@
-{"name":"mmj-admin-web","version":"0.1.0","private":true,"type":"module","license":"UNLICENSED","engines":{"node":">=24 <25"},"scripts":{"dev":"vite --host 127.0.0.1","build":"vite build","stage:api":"npm run build && node scripts/stage-api.mjs"},"dependencies":{"vue":"3.5.44","vue-router":"4.6.4","element-plus":"2.14.7"},"devDependencies":{"vite":"8.3.5","@vitejs/plugin-vue":"6.0.10"}}
+{
+  "name": "mmj-admin-web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "stage:api": "npm run build && node scripts/stage-api.mjs",
+    "test": "node scripts/verify-frontends.mjs",
+    "verify": "node scripts/verify-frontends.mjs --compile"
+  },
+  "dependencies": {
+    "vue": "3.5.44",
+    "vue-router": "4.6.4",
+    "element-plus": "2.14.7"
+  },
+  "devDependencies": {
+    "vite": "8.3.5",
+    "@vitejs/plugin-vue": "6.0.10"
+  }
+}
