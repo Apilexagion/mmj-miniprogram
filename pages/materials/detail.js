@@ -7,7 +7,7 @@ const {createRequestScope,cancelRequestScope} = require('../../utils/request');
 Page({
   data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', material: null, images: [], videos: [], attributes: [], labelWarning: '', videoCount: 0, mediaIndex:0, imageViewer:null, safeBottom:0 },
   ...media.methods, ...favorite.methods,
-  onLoad(options) { this.sequence = 0; this.initFavorite('materials'); const w=wx.getWindowInfo(); this.setData({safeBottom:w.safeArea?Math.max(0,w.screenHeight-w.safeArea.bottom):0}); try { this.materialId = materials.checkId(options.id); } catch (_) { this.materialId = ''; this.setData({ loading: false, error: '材料编号无效' }); } },
+  onLoad(options) { this.sequence = 0; this.initFavorite('materials'); const w=wx.getWindowInfo(); this.setData({safeBottom:w.safeArea?Math.max(0,w.screenHeight-w.safeArea.bottom):0}); try { this.materialId = materials.checkId(options.id); } catch (_) { this.materialId = ''; this.setData({ loading: false, unavailable:true, error: '材料编号无效' }); } },
   onShow() { this.visible = true; if (this.materialId) return this.reload(); },
   onHide() { this.visible = false; this.sequence++; this.cancelDetailRequests(); this.hideFavorite(); this.stopVideos(); this.closeImageViewer(); }, onUnload() { this.visible = false; this.sequence++; this.cancelDetailRequests(); this.destroyFavorite(); this.stopVideos(); },
   cancelDetailRequests() { cancelRequestScope(this.requestScope); this.requestScope=null; },
