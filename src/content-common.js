@@ -51,17 +51,25 @@ export function createContentTools(config,database,auth){
   try{
    const result=await database.transaction(async tx=>{
     const actor=await auth.recheckWrite(tx,req,roles);
+    const cacheScope=target&&type==='design_plans'?{planId:target}:target&&type==='media_files'?{mediaId:target}:null;
+    const cacheGate=cacheScope?await auth.esaCache?.beginPublicMutation?.(tx,cacheScope):null;
     const value=target===null&&['materials.create','plans.create','cases.create','media.upload','dictionary.create'].includes(action)?await withOperationReceipt(tx,req,actor,action,type,()=>work(tx,actor)):await work(tx,actor);
     const planId=type==='design_plans'?(target||value.data?.id):null;
     // 后置撤流依赖在提交前收集，读取失败则整笔回滚。
     const rows=planId&&auth.media?await tx.query('SELECT media_id FROM media_refs WHERE plan_id=?',[planId]):[];
+    // 仍持公开表示排他门：取消旧流、确认旧URL失效后才允许提交撤权/版本变化。
+    const cachePending=await auth.esaCache?.finishPublicMutation?.(tx,cacheGate);
+    if(cachePending?.pending)return {cachePending};
     return {value,mediaIds:rows.map(r=>String(r.media_id))};
    },{retries:2});
+   if(result.cachePending){auth.esaCache?.notify();throw failure(409,'ESA_PUBLIC_CHANGE_PENDING','旧公开图片正在失效，原内容未改变；请在ESA任务完成后重试保存，任务编号：'+result.cachePending.jobId);}
    // 对象行锁下注册流；写事务提交后撤销该owner的在途流，其他共享owner不受影响。
    const ownerType={materials:'materials',design_plans:'plans',renovation_cases:'cases'}[type];
    if(ownerType&&target)auth.media?.revokeOwner(ownerType,String(target));
    // 方案完整媒体可被其他业务owner复用：权限、预览或引用改变后同时终止这些文件的在途流。
    if(result.mediaIds.length)auth.media?.revokeMedia(result.mediaIds);
+   // 已提交业务不等待ESA；持久化版本扫描补偿进程退出或通知失败，不把云故障传回发布。
+   try{auth.esaCache?.notify();}catch{/* 独立缓存模块失败不改变业务提交结果 */}
    return result.value;
   }
   catch(raw){

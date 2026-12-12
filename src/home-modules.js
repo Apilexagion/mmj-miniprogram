@@ -12,6 +12,6 @@ export async function resolveModuleCover(tx,definition,mode,auth){
  const order=mode==='random'?"SHA2(CONCAT(?,':',c.id),256),c.id":'COALESCE(r.favorite_count,0) DESC,c.id ASC';
  if(mode==='random')params.push(day+':'+definition.key);
  const rows=await tx.query(`SELECT c.id FROM ${table} c LEFT JOIN (SELECT f.${column} AS target,COUNT(*) AS favorite_count FROM favorites f JOIN accounts a ON a.id=f.account_id AND a.role='customer' AND a.status='active' WHERE f.${column} IS NOT NULL GROUP BY f.${column}) r ON r.target=c.id WHERE ${where.join(' AND ')} ORDER BY ${order} LIMIT 20`,params);
- for(const row of rows){const cover=(await contentMediaDTO(tx,definition.type,String(row.id))).cover;if(!cover)continue;const[file]=await tx.query('SELECT * FROM media_files WHERE id=?',[cover.id]);if(await auth.media.imageAvailable(file))return {cover,targetId:String(row.id)};}
+ for(const row of rows){const cover=(await contentMediaDTO(tx,definition.type,String(row.id),false,undefined,false,null,auth.watermark)).cover;if(!cover)continue;const[file]=await tx.query('SELECT * FROM media_files WHERE id=?',[cover.id]);if(await auth.media.imageAvailable(file))return {cover,targetId:String(row.id)};}
  return {cover:null,targetId:null};
 }

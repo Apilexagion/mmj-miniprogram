@@ -1,4 +1,4 @@
-export function createDerivedCache({maxBytes=32*1024*1024,maxEntryBytes=8*1024*1024,maxConcurrent=2}={}){
+export function createDerivedCache({maxBytes=32*1024*1024,maxEntryBytes=8*1024*1024,maxConcurrent=6}={}){
  const ready=new Map(),pending=new Map();let bytes=0,active=0;
  const peek=key=>{const value=ready.get(key);if(value){ready.delete(key);ready.set(key,value);}return value;};
  async function get(key,generate){

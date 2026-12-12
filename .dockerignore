@@ -3,6 +3,9 @@
 !package-lock.json
 !src/
 !src/**
+!db/
+!db/migrations/
+!db/migrations/*.sql
 !admin-public/
 !admin-public/index.html
 !admin-public/assets/

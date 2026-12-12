@@ -58,6 +58,7 @@ export function createExcelImport(config,database,auth,writers){
    const labels=getNames(v[m.type==='materials'?7:5],'内容标签');
    for(const name of labels){const [t]=await tx.query("SELECT id,enabled FROM tags WHERE kind='label' AND name=?",[name]);if(t){if(!t.enabled)errors.push('标签已停用：'+name);else body.tagIds.push(String(t.id));}else{pendingTags.push(name);body.tagNames.push(name);}}
    if(m.type==='materials'){
+    if(row.parameters!==undefined){try{if(!auth.materialParameters?.enabled)throw Error('材料参数尚未完成迁移或启用');body.parameters=auth.materialParameters.normalize(row.parameters);}catch(e){errors.push(e.message);}}
     const top=limit(v[2],80,'一级分类',true),child=limit(v[3],80,'二级分类');let cat=top?await lookup('material_categories',top,' AND parent_id IS NULL',[],'一级分类'):null;
     if(cat&&child)cat=await lookup('material_categories',child,' AND parent_id=?',[cat.id],'二级规格');
     body.categoryId=cat?String(cat.id):'';

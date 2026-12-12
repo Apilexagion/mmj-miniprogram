@@ -4,10 +4,11 @@ import {createHash} from 'node:crypto';
 import {M,failure,invalid,conflict,missing,own,keys,id,text,integer,ids,like,mapped,stamp,expected,checkVersion,createContentTools} from './content-common.js';
 import {replaceMedia} from './media.js';
 import {assertDesignerMediaAccess} from './designer-media-access.js';
+import {mediaWatermarkEnabled} from './media-watermark-policy.js';
 
 export const DESIGNER_ROLES=Object.freeze(['designer',...M]);
 const editable=new Set(['draft','returned']),maxVersion=4294967295;
-const blank=()=>({title:'',description:null,publicDescription:null,designerName:null,sortOrder:0,tagIds:[],media:[],coverMediaId:null,materials:[]});
+const blank=()=>({title:'',description:null,publicDescription:null,designerName:null,area:null,address:null,sortOrder:0,tagIds:[],media:[],coverMediaId:null,materials:[]});
 const numeric=(a,b)=>BigInt(a)<BigInt(b)?-1:BigInt(a)>BigInt(b)?1:0;
 const sameOwner=(a,b)=>a===null?b===null:b!==null&&String(a)===String(b);
 const etag=(row,type)=>`"${type}-${row.id}-v${row.version}"`;
@@ -22,7 +23,7 @@ function name(value){if(value===null)return null;if(typeof value!=='string'||/[\
 export function normalizeDesignPayload(input,{complete=false}={}){
  keys(input,Object.keys(blank()));const value=blank();
  if(own(input,'title'))value.title=text(input.title,160,true)??'';
- for(const [field,limit]of [['description',12000],['publicDescription',1000]])if(own(input,field))value[field]=text(input[field],limit,true);
+ for(const [field,limit]of [['description',12000],['publicDescription',1000],['area',80],['address',200]])if(own(input,field))value[field]=text(input[field],limit,true);
  if(own(input,'designerName'))value.designerName=name(input.designerName);
  if(own(input,'sortOrder'))value.sortOrder=integer(input.sortOrder);
  if(own(input,'tagIds')){if(!Array.isArray(input.tagIds)||new Set(input.tagIds).size!==input.tagIds.length)throw invalid();value.tagIds=ids(input.tagIds);}
@@ -41,7 +42,7 @@ export function createDesignerWorkflow(config,database,auth){
  const enabled=(_req,_res,next)=>config.designerWorkflowEnabled===true?next():next(failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放'));
  const guard=(roles=DESIGNER_ROLES,write=false)=>[enabled,auth.requireIdentity({channel:'web',roles,write})];
  async function actorRead(tx,req,roles=DESIGNER_ROLES){return auth.recheckWeb(tx,req,roles);}
- async function change(req,roles,work){try{return await database.transaction(async tx=>{const actor=await auth.recheckWrite(tx,req,roles);return req.method==='POST'&&req.path==='/admin/designer/plans'?withOperationReceipt(tx,req,actor,'design.draft.create','design_plan_drafts',()=>work(tx,actor)):work(tx,actor);},{retries:2});}catch(e){throw mapped(e);}}
+ async function change(req,roles,work){try{const result=await database.transaction(async tx=>{const actor=await auth.recheckWrite(tx,req,roles);if(/\/(?:submit|publish|approve)$/.test(req.path))await auth.esaCache?.beginPublicMutation?.(tx,{});const value=await (req.method==='POST'&&req.path==='/admin/designer/plans'?withOperationReceipt(tx,req,actor,'design.draft.create','design_plan_drafts',()=>work(tx,actor)):work(tx,actor)),cachePending=await auth.esaCache?.finishPublicMutation?.(tx);return {value,cachePending};},{retries:2});if(result.cachePending?.pending){auth.esaCache?.notify();throw failure(409,'ESA_PUBLIC_CHANGE_PENDING','旧公开方案正在失效，发布内容未改变；请在ESA任务完成后重试发布，任务编号：'+result.cachePending.jobId);}return result.value;}catch(e){throw mapped(e);}}
  async function draftLocked(tx,target,actor){const [row]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=? FOR UPDATE',[target]);if(!row)throw missing();belongs(actor,row);return row;}
  async function reviewLocked(tx,target,actor){
   // 先确定draft，再按所有动作一致的 draft -> submission -> plan -> media/material/tag 顺序加锁。
@@ -78,11 +79,11 @@ export function createDesignerWorkflow(config,database,auth){
  }
  async function ownerName(tx,row){if(row.owner_account_id===null)return null;const [account]=await tx.query('SELECT display_name FROM accounts WHERE id=?',[row.owner_account_id]);return account?.display_name||null;}
  async function assets(tx,payload,kind,target){
-  const items=[];for(const item of payload.media){const [file]=await tx.query('SELECT id,purpose,kind,mime_type,size_bytes,state,original_name FROM media_files WHERE id=?',[item.id]);if(file)items.push({id:String(file.id),purpose:file.purpose,kind:file.kind,mimeType:file.mime_type,sizeBytes:Number(file.size_bytes),state:file.state,originalName:file.original_name,url:'/api/v1/admin/designer/media/'+file.id+'/preview'+(kind==='plan'?'':'?'+(kind==='draft'?'draftId':'submissionId')+'='+target)});}return items;
+  const items=[];for(const item of payload.media){const [file]=await tx.query('SELECT id,purpose,kind,mime_type,size_bytes,watermark_enabled,state,original_name FROM media_files WHERE id=?',[item.id]);if(file)items.push({id:String(file.id),purpose:file.purpose,kind:file.kind,mimeType:file.mime_type,sizeBytes:Number(file.size_bytes),...(file.kind==='image'?{watermarkEnabled:mediaWatermarkEnabled(file)}:{}),state:file.state,originalName:file.original_name,url:'/api/v1/admin/designer/media/'+file.id+'/preview'+(kind==='plan'?'':'?'+(kind==='draft'?'draftId':'submissionId')+'='+target)});}return items;
  }
  async function planPayload(tx,plan){
   const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[plan.id]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[plan.id]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[plan.id]);
-  return normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
+  return normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,area:plan.area,address:plan.address,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
  }
  async function draftDTO(tx,row,actor,detail=true){const payload=normalizeDesignPayload(parseJSON(row.payload));const [latest]=await tx.query('SELECT id FROM design_plan_submissions WHERE draft_id=? ORDER BY id DESC LIMIT 1',[row.id]);let currentPlan=null;
   if(detail&&row.plan_id!==null){const [plan]=await tx.query('SELECT * FROM design_plans WHERE id=?',[row.plan_id]);if(plan&&sameOwner(row.owner_account_id,plan.owner_account_id)){const current=await planPayload(tx,plan);currentPlan={id:String(plan.id),title:plan.title,state:plan.state,version:Number(plan.version),payload:current,mediaAssets:await assets(tx,current,'plan',String(plan.id))};}}
@@ -111,7 +112,7 @@ export function createDesignerWorkflow(config,database,auth){
    if(hint){const draft=await draftLocked(tx,String(hint.id),actor),plan=await planLocked(tx,draft);if(!plan||plan.state!=='normal')throw conflict('正式方案当前不可编辑');checkVersion(plan,wanted);return draftDTO(tx,draft,actor);}
    const [plan]=await tx.query("SELECT * FROM design_plans WHERE id=? AND state='normal' FOR UPDATE",[target]);if(!plan)throw missing();belongs(actor,plan);checkVersion(plan,wanted);
    const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[target]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[target]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[target]);
-   const payload=normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
+   const payload=normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,area:plan.area,address:plan.address,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
    await resources(tx,payload,actor,payload);await tx.query('INSERT INTO design_plan_drafts(owner_account_id,plan_id,payload,base_plan_version,created_by,updated_by) VALUES (?,?,?,?,?,?)',[plan.owner_account_id,target,JSON.stringify(payload),plan.version,actor.id,actor.id]);const [draft]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=LAST_INSERT_ID()');await workRefs(tx,'draft',String(draft.id),payload);await audit(tx,req,actor,'design.draft.from_plan','design_plan_drafts',draft.id,{planId:target});return draftDTO(tx,draft,actor);
   });res.set('ETag',etag(data,'drafts'));ok(res,data,201);
  });
@@ -160,7 +161,7 @@ export function createDesignerWorkflow(config,database,auth){
    const [fresh]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=?',[target]);
    return {draft:await draftDTO(tx,fresh,actor),submissionId:String(review.id)};
   });
-  if(affected.plan){auth.media?.revokeOwner('plans',affected.plan);auth.media?.revokeMedia(affected.media);}
+  if(affected.plan){auth.media?.revokeOwner('plans',affected.plan);auth.media?.revokeMedia(affected.media);try{auth.esaCache?.notify();}catch{/* 扫描补偿，不影响已提交发布 */}}
   res.set('ETag',etag(data.draft,'drafts'));
   ok(res,req.path.endsWith('/submit')?{draftId:target,submissionId:data.submissionId,state:data.draft.state,version:data.draft.version}:data.draft);
  });
@@ -182,12 +183,13 @@ export function createDesignerWorkflow(config,database,auth){
    increment(review);increment(draft);await validOwner(tx,review.owner_account_id);
    const payload=normalizeDesignPayload(parseJSON(review.snapshot),{complete:true});if(!digest(payload).equals(Buffer.from(review.snapshot_hash)))throw conflict('提交快照校验失败，停止发布');
    let plan=await planLocked(tx,draft);if(plan&&(plan.state!=='normal'||Number(plan.version)!==Number(review.base_plan_version)))throw failure(412,'VERSION_CONFLICT','正式方案已变化，未覆盖当前内容');if(plan)increment(plan);
+   if(plan)await auth.esaCache?.beginPublicMutation?.(tx,{planId:String(plan.id)});
    // 旧公开集合也锁住，和替换/删除资源保持同一顺序。
    let previous=null;
    if(plan){const oldMedia=await tx.query('SELECT media_id,sort_order FROM media_refs WHERE plan_id=?',[plan.id]),oldMaterials=await tx.query('SELECT material_id,sort_order FROM plan_materials WHERE plan_id=?',[plan.id]),oldTags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=?',[plan.id]);previous={...blank(),media:oldMedia.map(x=>({id:String(x.media_id),sortOrder:x.sort_order})),materials:oldMaterials.map(x=>({materialId:String(x.material_id),sortOrder:x.sort_order})),tagIds:oldTags.map(x=>String(x.tag_id))};}
    await resources(tx,payload,actor,previous,{complete:true});
-   if(!plan){await tx.query('INSERT INTO design_plans(title,description,public_description,sort_order,owner_account_id,designer_name,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?)',[payload.title,payload.description,payload.publicDescription,payload.sortOrder,review.owner_account_id,payload.designerName,actor.id,actor.id]);[plan]=await tx.query('SELECT * FROM design_plans WHERE id=LAST_INSERT_ID()');}
-   else await tx.query('UPDATE design_plans SET title=?,description=?,public_description=?,sort_order=?,designer_name=?,version=version+1,updated_by=? WHERE id=?',[payload.title,payload.description,payload.publicDescription,payload.sortOrder,payload.designerName,actor.id,plan.id]);
+   if(!plan){await tx.query('INSERT INTO design_plans(title,description,public_description,area,address,sort_order,owner_account_id,designer_name,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)',[payload.title,payload.description,payload.publicDescription,payload.area,payload.address,payload.sortOrder,review.owner_account_id,payload.designerName,actor.id,actor.id]);[plan]=await tx.query('SELECT * FROM design_plans WHERE id=LAST_INSERT_ID()');}
+   else await tx.query('UPDATE design_plans SET title=?,description=?,public_description=?,area=?,address=?,sort_order=?,designer_name=?,version=version+1,updated_by=? WHERE id=?',[payload.title,payload.description,payload.publicDescription,payload.area,payload.address,payload.sortOrder,payload.designerName,actor.id,plan.id]);
    await replaceMedia(tx,'plans',String(plan.id),payload,actor,{approvedWorkflow:true});
    await tx.query('DELETE FROM plan_materials WHERE plan_id=?',[plan.id]);for(const item of payload.materials)await tx.query('INSERT INTO plan_materials(plan_id,material_id,sort_order) VALUES (?,?,?)',[plan.id,item.materialId,item.sortOrder]);
    await tx.query('DELETE FROM content_tags WHERE plan_id=?',[plan.id]);for(const tagId of payload.tagIds)await tx.query('INSERT INTO content_tags(plan_id,tag_id) VALUES (?,?)',[plan.id,tagId]);
@@ -202,7 +204,7 @@ export function createDesignerWorkflow(config,database,auth){
   keys(req.query,[]);keys(req.body,[]);const target=id(req.params.id),wanted=version(req,target,'reviews');let affectedMedia=[],affectedPlan;
   const data=await change(req,M,async(tx,actor)=>{
    const {draft,review}=await reviewLocked(tx,target,actor);const affected={};const result=await applyPublication(tx,req,actor,draft,review,wanted,affected);affectedPlan=affected.plan;affectedMedia=affected.media||[];return result;
-  });if(affectedPlan){auth.media?.revokeOwner('plans',affectedPlan);auth.media?.revokeMedia(affectedMedia);}res.set('ETag',etag(data,'reviews'));ok(res,data);
+  });if(affectedPlan){auth.media?.revokeOwner('plans',affectedPlan);auth.media?.revokeMedia(affectedMedia);try{auth.esaCache?.notify();}catch{/* 已提交审核发布不依赖云任务，周期扫描补偿 */}}res.set('ETag',etag(data,'reviews'));ok(res,data);
  });
  router.use((error,_req,_res,next)=>next(mapped(error)));
  return router;

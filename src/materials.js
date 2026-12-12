@@ -6,20 +6,21 @@ import {contentMediaDTO,parseMediaBody,replaceMedia} from './media.js';
 import {createMaterialOptions,validateMaterialOption} from './material-options.js';
 import {labelNames,resolveContentLabels} from './content-labels.js';
 
-export async function materialDTO(tx,row,admin=false,batch){
+export async function materialDTO(tx,row,admin=false,batch,watermark=null,parameterService=null){
   const tags=batch?(batch.tags.get(String(row.id))??[]):await tx.query('SELECT t.id,t.name,t.enabled FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.material_id=? AND t.kind=\'label\''+(admin?'':' AND t.enabled=1')+' ORDER BY t.sort_order,t.id',[row.id]);
   const [category]=batch?[batch.categories.get(String(row.category_id))]:await tx.query('SELECT id,name FROM material_categories WHERE id=?',[row.category_id]);
   const [brand]=batch?[batch.brands.get(String(row.brand_id))]:row.brand_id===null?[]:await tx.query('SELECT id,name FROM brands WHERE id=?',[row.brand_id]);
-  const mediaDTO=await contentMediaDTO(tx,'materials',row.id,admin,batch?(batch.media.get(String(row.id))??[]):undefined);
-  return {id:String(row.id),type:'materials',title:row.title,description:row.description,state:row.state,sortOrder:row.sort_order,version:row.version,
+  const mediaDTO=await contentMediaDTO(tx,'materials',row.id,admin,batch?(batch.media.get(String(row.id))??[]):undefined,false,null,watermark);
+  const parameterDTO=parameterService?await parameterService.dto(tx,row.id,admin):admin?{parameters:{}}:{publicParameters:[]};
+  return {...parameterDTO,id:String(row.id),type:'materials',title:row.title,description:row.description,state:row.state,sortOrder:row.sort_order,version:row.version,
    categoryId:String(row.category_id),brandId:row.brand_id===null?null:String(row.brand_id),category:category?{id:String(category.id),name:category.name}:null,brand:brand?{id:String(brand.id),name:brand.name}:null,
    filter1Value:row.filter_1_value,filter2Value:row.filter_2_value,tags:tags.map(t=>({id:String(t.id),name:t.name,...(admin?{enabled:Boolean(t.enabled)}:{})})),...mediaDTO,
    ...(admin?{createdBy:String(row.created_by),updatedBy:String(row.updated_by),createdAt:row.created_at,updatedAt:row.updated_at}:{})};
  }
 
 
-const dictDTO=r=>({id:String(r.id),etag:`"dictionary-${r.id}-r${r.revision??0}"`,name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,...(own(r,'kind')?{kind:r.kind}:{}),...(own(r,'parent_id')?{parentId:r.parent_id===null?null:String(r.parent_id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label}:{}),...(own(r,'filter1_controlled')?{filter1Controlled:Number(r.filter1_controlled)>0,filter2Controlled:Number(r.filter2_controlled)>0}:{})});
-const fields=['title','description','categoryId','brandId','filter1Value','filter2Value','sortOrder','tagIds','tagNames','media','coverMediaId'];
+const dictDTO=r=>({id:String(r.id),etag:`"dictionary-${r.id}-r${r.revision??0}"`,name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,...(own(r,'kind')?{kind:r.kind}:{}),...(own(r,'parent_id')?{parentId:r.parent_id===null?null:String(r.parent_id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label}:{}),...(own(r,'filter1_controlled')?{filter1Controlled:Number(r.filter1_controlled)>0,filter2Controlled:Number(r.filter2_controlled)>0}:{}),...(own(r,'product_count')?{count:Number(r.product_count)}:{})});
+const fields=['title','description','categoryId','brandId','filter1Value','filter2Value','sortOrder','tagIds','tagNames','media','coverMediaId','parameters'];
 
 export function createMaterials(config,database,auth){
  const router=Router(),tools=createContentTools(config,database,auth);
@@ -43,7 +44,7 @@ export function createMaterials(config,database,auth){
   }
   return selected.map(r=>String(r.id));
  }
- const dto=materialDTO;
+ const dto=(tx,row,admin=false,batch)=>materialDTO(tx,row,admin,batch,auth.watermark,auth.materialParameters);
  function materialBody(body,creating){
   keys(body,fields);if(!Object.keys(body).length)throw invalid();
   const value={};
@@ -53,6 +54,7 @@ export function createMaterials(config,database,auth){
   if(own(body,'tagIds'))value.tagIds=ids(body.tagIds);
   if(own(body,'tagNames'))value.tagNames=labelNames(body.tagNames);
   parseMediaBody(body,value);
+  if(own(body,'parameters')){if(!auth.materialParameters){if(Object.keys(body.parameters??{}).length)throw failure(503,'MATERIAL_PARAMETERS_DISABLED','材料参数尚未启用');value.parameters={};}else value.parameters=auth.materialParameters.normalize(body.parameters);}
   if(creating&&(!value.title||!value.categoryId))throw invalid();return value;
  }
  async function references(tx,input,old){
@@ -99,22 +101,26 @@ export function createMaterials(config,database,auth){
    const selected=await categoryScope(tx,categoryId);
    if(categoryId&&!enabled.some(r=>String(r.id)===categoryId))throw failure(422,'INVALID_CATEGORY','分类不可选择');
    const brands=await tx.query('SELECT b.* FROM brands b WHERE b.enabled=1'+(selected?' AND EXISTS(SELECT 1 FROM materials m WHERE m.brand_id=b.id AND m.state=\'normal\' AND m.category_id IN (?))':'')+' ORDER BY b.sort_order,b.id LIMIT 1001',selected?[selected]:[]);
+   const brandCounts=await tx.query("SELECT brand_id,COUNT(*) AS n FROM materials WHERE state='normal' AND brand_id IS NOT NULL"+(selected?' AND category_id IN (?)':'')+' GROUP BY brand_id',selected?[selected]:[]);
+   const brandCountMap=new Map(brandCounts.map(r=>[String(r.brand_id),Number(r.n)]));
    const tags=await tx.query("SELECT id,name FROM tags WHERE enabled=1 AND kind='label' ORDER BY sort_order,id LIMIT 1001");
    if(brands.length>1000||tags.length>1000)throw failure(413,'CATALOG_TOO_LARGE','目录数量超出单次上限');
    const filters=[];
    for(const r of enabled.filter(r=>!selected||selected.includes(String(r.id)))){
     const item={categoryId:String(r.id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label,filter1Values:[],filter2Values:[]};
     for(const [column,key] of [['filter_1_value','filter1Values'],['filter_2_value','filter2Values']]){
-     const values=await tx.query(`SELECT DISTINCT ${column} AS value FROM materials WHERE state='normal' AND category_id=? AND ${column} IS NOT NULL ORDER BY value LIMIT 101`,[r.id]);
-     item[key]=values.slice(0,100).map(v=>v.value);if(values.length>100)item.valuesTruncated=true;
+     const values=await tx.query(`SELECT ${column} AS value,COUNT(*) AS n FROM materials WHERE state='normal' AND category_id=? AND ${column} IS NOT NULL GROUP BY ${column} ORDER BY n DESC,value LIMIT 101`,[r.id]);
+     item[key]=values.slice(0,100).map(v=>v.value);
+     item[key+'Counts']=Object.fromEntries(values.slice(0,100).map(v=>[v.value,Number(v.n)]));
+     if(values.length>100)item.valuesTruncated=true;
     }
     filters.push(item);
    }
-   return {categories:tree,brands:brands.map(dictDTO),tags:tags.map(r=>({id:String(r.id),name:r.name})),filters};
+   return {categories:tree,brands:brands.map(r=>dictDTO({...r,product_count:brandCountMap.get(String(r.id))||0})),tags:tags.map(r=>({id:String(r.id),name:r.name})),filters};
   });ok(res,data);
  });
  async function list(req,res,admin){
-  keys(req.query,['page','pageSize','q','categoryId','brandId','filter1','filter2','filter1Values','filter2Values','sort','tagIds',...(admin?['state']:[])]);
+  keys(req.query,['page','pageSize','q','categoryId','brandId','brandIds','filter1','filter2','filter1Values','filter2Values','sort','tagIds',...(admin?['state']:[])]);
   const {page,pageSize}=pagination(req.query),params=[],where=[];
   if(admin){if(own(req.query,'state')){if(!['normal','archived'].includes(req.query.state))throw invalid();where.push('m.state=?');params.push(req.query.state);}else where.push("m.state IN ('normal','archived')");}else where.push("m.state='normal'");
   if(own(req.query,'q')){const q=text(req.query.q,100);where.push("(m.title LIKE ? ESCAPE '!' OR m.description LIKE ? ESCAPE '!' OR m.filter_1_value LIKE ? ESCAPE '!' OR m.filter_2_value LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM brands b WHERE b.id=m.brand_id AND b.name LIKE ? ESCAPE '!') OR EXISTS(SELECT 1 FROM material_categories c WHERE c.id=m.category_id AND c.name LIKE ? ESCAPE '!'))");params.push(...Array(6).fill(like(q)));}
@@ -126,7 +132,9 @@ export function createMaterials(config,database,auth){
   const data=await database.transaction(async tx=>{
    const selected=await categoryScope(tx,categoryId,filter1,filter2);
    if(selected){where.push('m.category_id IN (?)');params.push(selected);}
-   if(own(req.query,'brandId')){where.push('m.brand_id=?');params.push(id(req.query.brandId));}
+   let brandIds=[];
+  if(own(req.query,'brandIds')){let raw;try{raw=JSON.parse(req.query.brandIds);}catch{throw invalid();}if(!Array.isArray(raw)||!raw.length||raw.length>10)throw invalid();brandIds=ids(raw);}
+  if(brandIds.length){where.push('m.brand_id IN (?)');params.push(brandIds);}else if(own(req.query,'brandId')){where.push('m.brand_id=?');params.push(id(req.query.brandId));}
    for(const [value,vector,column] of [[filter1,v1,'filter_1_value'],[filter2,v2,'filter_2_value']])if(value!==undefined){where.push('m.'+column+(vector.length?' IN (?)':'=?'));params.push(vector.length?vector:value);}
    if(own(req.query,'tagIds')){
     if(typeof req.query.tagIds!=='string')throw invalid();const tagIds=ids(req.query.tagIds.split(','));if(!tagIds.length)throw invalid();
@@ -134,12 +142,12 @@ export function createMaterials(config,database,auth){
    }
    const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM materials m WHERE '+clause,params);
    const rows=await tx.query('SELECT m.* FROM materials m WHERE '+clause+(req.query.sort==='latest'?' ORDER BY m.created_at DESC,m.id DESC LIMIT ? OFFSET ?':' ORDER BY m.sort_order,m.id LIMIT ? OFFSET ?'),[...params,pageSize,(page-1)*pageSize]);
-   const batch=await loadContentBatch(tx,'materials',rows,admin);const items=[];for(const row of rows)items.push(await dto(tx,row,admin,batch));return {items,page,pageSize,total:Number(count.n)};
+   const batch=await loadContentBatch(tx,'materials',rows,admin);await auth.materialParameters?.load(tx,rows.map(r=>r.id));const items=[];for(const row of rows)items.push(await dto(tx,row,admin,batch));return {items,page,pageSize,total:Number(count.n)};
   });ok(res,data);
  }
  async function detail(req,res,admin){
   keys(req.query,[]);const materialId=id(req.params.id);
-  const data=await database.transaction(async tx=>{const [row]=await tx.query('SELECT * FROM materials WHERE id=? AND '+(admin?"state IN ('normal','archived')":"state='normal'"),[materialId]);if(!row)throw missing();res.set('ETag',stamp(row));return dto(tx,row,admin);});ok(res,data);
+  const data=await database.transaction(async tx=>{const [row]=await tx.query('SELECT * FROM materials WHERE id=? AND '+(admin?"state IN ('normal','archived')":"state='normal'"),[materialId]);if(!row)throw missing();if(admin)res.set('ETag',stamp(row));return dto(tx,row,admin);});ok(res,data);
  }
  router.get('/contents/materials',(req,res)=>list(req,res,false));
  router.get('/contents/materials/:id',(req,res)=>detail(req,res,false));
@@ -151,6 +159,7 @@ export function createMaterials(config,database,auth){
    const values={title:input.title,description:null,categoryId:input.categoryId,brandId:null,filter1Value:null,filter2Value:null,sortOrder:0,...input};
    await tx.query('INSERT INTO materials(title,description,category_id,brand_id,filter_1_value,filter_2_value,sort_order,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,?)',[values.title,values.description,values.categoryId,values.brandId,values.filter1Value,values.filter2Value,values.sortOrder,actor.id,actor.id]);
    const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');const materialId=inserted.id;
+   if(own(input,'parameters'))await auth.materialParameters?.save(tx,materialId,input.parameters,actor);
    await replaceTags(tx,materialId,input.tagIds);await replaceMedia(tx,'materials',materialId,input,actor);await audit(tx,req,actor,'materials.create','materials',materialId,{fields:Object.keys(input)});
    const row=await rowLocked(tx,materialId);return {data:await dto(tx,row,true),etag:stamp(row)};
  }
@@ -169,6 +178,7 @@ export function createMaterials(config,database,auth){
    const changed=Object.keys(columns).filter(k=>own(input,k)&&(input[k]===null?row[columns[k]]!==null:String(input[k])!==String(row[columns[k]])));
    if(own(input,'tagIds')){const old=(await tx.query('SELECT tag_id FROM content_tags WHERE material_id=? ORDER BY tag_id',[materialId])).map(r=>String(r.tag_id));if(JSON.stringify(old)!==JSON.stringify(input.tagIds))changed.push('tagIds');}
    if(await replaceMedia(tx,'materials',materialId,input,actor))changed.push('media');
+   if(own(input,'parameters')&&await auth.materialParameters?.save(tx,materialId,input.parameters,actor))changed.push('parameters');
    if(changed.length){
     if(Number(row.version)===4294967295)throw conflict('材料版本已达上限');
     const basic=changed.filter(k=>own(columns,k));

@@ -17,6 +17,11 @@ export const migrations = Object.freeze([
   { filename: '007_plan_access.sql', newTable: 'customer_design_access' },
   { filename: '008_home_display.sql' },
   { filename: '009_designer_workflow.sql', newTables: Object.freeze(['design_plan_drafts','design_plan_submissions','design_plan_work_refs']) },
+  { filename: '010_watermark.sql', newTables: Object.freeze(['watermark_settings','watermark_grants']) },
+  { filename: '011_esa_cache.sql', newTables: Object.freeze(['esa_cache_settings','esa_cache_resources','esa_cache_jobs','esa_cache_batches','esa_cache_items','esa_cache_logs']) },
+  { filename: '012_material_parameters.sql', newTables: Object.freeze(['material_parameter_values','material_parameter_settings']) },
+  { filename: '013_media_watermark.sql' },
+  { filename: '014_design_plan_location.sql' },
 ].map(entry => Object.freeze({ ...entry, version: entry.filename.slice(0, 3) })));
 export const {version, filename} = migrations[0];
 export const migrationTables = appliedCount => migrations.slice(0, appliedCount).flatMap(({newTable,newTables}) => newTables ?? (newTable ? [newTable] : []));
@@ -40,7 +45,7 @@ function docker(args) {
   return p.stdout.trim();
 }
 export function validateTarget(database) {
-  if (database !== 'mmj_renovation' && !/^mmj_task31_(test|failure)_[a-f0-9]{12}$/.test(database) && !/^mmj_designer_[a-f0-9]{12}$/.test(database)) throw new Error('TARGET_NOT_ALLOWED');
+  if (database !== 'mmj_renovation' && !/^mmj_task31_(test|failure)_[a-f0-9]{12}$/.test(database) && !/^mmj_designer_[a-f0-9]{12}$/.test(database) && !/^mmj_watermark_[a-f0-9]{12}$/.test(database) && !/^mmj_material_[a-f0-9]{12}$/.test(database) && !/^mmj_esa_[a-f0-9]{12}$/.test(database)) throw new Error('TARGET_NOT_ALLOWED');
 }
 
 // 一个持久mysql客户端会话：GET_LOCK跨所有DDL保持；批处理遇错退出，不启用--force。

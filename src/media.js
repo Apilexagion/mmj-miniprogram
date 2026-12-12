@@ -7,8 +7,11 @@ import {randomUUID,createHash} from 'node:crypto';
 import {constants,createReadStream,createWriteStream} from 'node:fs';
 import {open,lstat,realpath,statfs,mkdir,unlink,rename,appendFile} from 'node:fs/promises';
 import {pipeline} from 'node:stream/promises';
+import {Readable} from 'node:stream';
 import {validateMedia} from './media-validation.js';
 import {protectedMediaSQL,requirePlanAccess,publicPlanSQL} from './plan-access.js';
+import {publicMediaPath,publicMediaCacheControl} from './public-media.js';
+import {mediaWatermarkEnabled} from './media-watermark-policy.js';
 import {MEDIA_ROLES,requireDesignerMediaEnabled,designerMediaScopeSQL,assertDesignerMediaAccess,assertWorkResourceUnused} from './designer-media-access.js';
 import {W,M,createContentTools,contentType,own,keys,id,integer,text,like,invalid,missing,conflict,failure,mapped} from './content-common.js';
 
@@ -31,13 +34,18 @@ export function parseMediaBody(body,value){
  }
  if(own(body,'coverMediaId'))value.coverMediaId=body.coverMediaId===null?null:id(body.coverMediaId);
 }
-export async function contentMediaDTO(tx,type,target,full=false,preloaded){
+export async function contentMediaDTO(tx,type,target,full=false,preloaded,_publicOriginal=false,_publicVersion=null,watermark=null){
  const {column}=type==='home'?owners.home:contentType(type),owner=ownerFor[type];
- const rows=preloaded??await tx.query('SELECT f.id,f.kind,f.mime_type,f.size_bytes,f.video_codec,f.audio_codec,r.sort_order,r.is_cover FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE r.'+column+"=? AND f.state='ready' AND f.purpose='business'"+(type==='plans'&&!full?" AND r.is_cover=1 AND f.kind='image'":full?'':' AND NOT '+protectedMediaSQL())+' ORDER BY r.sort_order,r.id',[target]);
- const media=rows.map(r=>({id:String(r.id),kind:r.kind,mimeType:type==='plans'&&!full?'image/jpeg':r.mime_type,...(type==='plans'&&!full?{thumbnail:true}:{sizeBytes:Number(r.size_bytes)}),sortOrder:r.sort_order,url:'/api/v1/media/'+r.id+'/content?ownerType='+owner+'&ownerId='+target,...(r.kind==='video'?{videoCodec:r.video_codec,audioCodec:r.audio_codec}:{})}));
+ const rows=preloaded??await tx.query('SELECT f.id,f.kind,f.mime_type,f.size_bytes,f.video_codec,f.audio_codec,f.watermark_enabled,r.sort_order,r.is_cover FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE r.'+column+"=? AND f.state='ready' AND f.purpose='business'"+(type==='plans'&&!full?" AND r.is_cover=1 AND f.kind='image'":full?'':' AND NOT '+protectedMediaSQL())+' ORDER BY r.sort_order,r.id',[target]);
+ const media=rows.map(r=>({id:String(r.id),kind:r.kind,mimeType:type==='plans'&&!full?'image/jpeg':r.mime_type,...(type==='plans'&&!full?{thumbnail:true}:{sizeBytes:Number(r.size_bytes)}),sortOrder:r.sort_order,url:'/api/v1/media/'+r.id+'/content?ownerType='+owner+'&ownerId='+target,...(r.kind==='image'?{watermarkEnabled:mediaWatermarkEnabled(r)}:{videoCodec:r.video_codec,audioCodec:r.audio_codec})}));
+ const imagePolicy=watermark&&media.some(item=>item.kind==='image')?await watermark.snapshot(tx):null;
  if(type==='plans'&&full)for(const item of media)if(item.kind==='image'){
-  item.previewUrl=item.url+'&size=screen';item.originalUrl=item.url+'&size=original';
+  item.previewUrl=item.url+'&size=screen';
+  item.originalUrl=_publicOriginal&&Number.isInteger(Number(_publicVersion))&&imagePolicy&&Number.isInteger(Number(imagePolicy.version))
+   ?publicMediaPath({mediaId:item.id,planId:String(target),planVersion:_publicVersion,watermarkVersion:imagePolicy.version})
+   :item.url+'&size=original';
  }
+ if(imagePolicy)for(const item of media)if(item.kind==='image')item.watermarkVersion=imagePolicy.version;
  const coverIndex=type==='plans'&&!full?rows.findIndex(r=>r.kind==='image'):rows.findIndex(r=>r.is_cover&&r.kind==='image');return {media,cover:coverIndex<0?null:media[coverIndex]};
 }
 export async function replaceMedia(tx,type,target,input,actor,options={}){
@@ -93,11 +101,13 @@ function rangeFor(header,size){
 export function createMedia(config,database,auth){
  const router=Router(),tools=createContentTools(config,database,auth),{guard,ok,write,audit,pagination}=tools;
  const cfg=config.media??{dir:'/srv/mmj/media',uploadDir:'/srv/mmj/uploads',imageMaxBytes:15000000,videoMaxBytes:200000000,maxConcurrent:2,timeoutSeconds:600};
- const streams=new Map(),derivedCache=createDerivedCache();let active=0;
+ const streams=new Map(),derivedCache=createDerivedCache(config.watermarkEnabled===true?{maxBytes:64*1024*1024,maxEntryBytes:32*1024*1024}:undefined);let active=0;
  const revoke=predicate=>{for(const entry of streams.values())if(predicate(entry)){entry.cancelled=true;entry.res.destroy();entry.source?.destroy();}};
  const revokeOwner=(type,target)=>{const owner=ownerFor[type];if(owner)revoke(e=>e.owners.includes(owner+':'+target));};
  const revokeCustomer=accountId=>revoke(e=>e.customerId===String(accountId));
  const revokeAccount=accountId=>revoke(e=>e.accountId===String(accountId));
+ const revokeCleanAccount=accountId=>revoke(e=>e.clean&&e.accountId===String(accountId));
+ const revokePublic=()=>revoke(e=>e.public===true);
  const revokeMedia=ids=>{const targets=new Set(ids.map(String));revoke(e=>targets.has(e.mediaId));};
  async function businessAvailable(row){
   if(!row||row.purpose!=='business'||row.state!=='ready'||!(row.kind==='image'?['image/jpeg','image/png','image/webp'].includes(row.mime_type):row.kind==='video'&&row.mime_type==='video/mp4'))return false;
@@ -110,7 +120,7 @@ export function createMedia(config,database,auth){
 
  async function note(req,event,code){const item=JSON.stringify({time:new Date().toISOString(),event,code,requestId:req.res.locals.requestId});console.error(item);try{await appendFile(path.join(config.logDir,'媒体操作.jsonl'),item+'\n',{mode:0o600});}catch{/* 标准错误仍保留无敏感信息的失败证据 */}}
  async function removeOwn(req,file){if(!file)return;try{await unlink(file);}catch(e){if(e.code!=='ENOENT')await note(req,'本请求文件清理失败',e.code??'IO_ERROR');}}
- function dto(row,refs){return {id:String(row.id),purpose:row.purpose,kind:row.kind,originalName:row.original_name,mimeType:row.mime_type,sizeBytes:Number(row.size_bytes),state:row.state,videoCodec:row.video_codec,audioCodec:row.audio_codec,createdAt:row.created_at,...(refs?{references:refs}:{})};}
+ function dto(row,refs){return {id:String(row.id),purpose:row.purpose,kind:row.kind,originalName:row.original_name,mimeType:row.mime_type,sizeBytes:Number(row.size_bytes),state:row.state,videoCodec:row.video_codec,audioCodec:row.audio_codec,createdAt:row.created_at,...(row.kind==='image'?{watermarkEnabled:mediaWatermarkEnabled(row)}:{}),...(refs?{references:refs}:{})};}
  const mediaGuard=(write=false)=>guard(MEDIA_ROLES,write);
  const workMediaRoles=['designer',...M];
  router.get(['/admin/media','/admin/designer/media'],(req,res,next)=>guard(req.path==='/admin/designer/media'?workMediaRoles:MEDIA_ROLES)(req,res,next),async(req,res)=>{
@@ -141,11 +151,15 @@ export function createMedia(config,database,auth){
    const tmp=path.join(upload,'temp');await mkdir(tmp,{recursive:true,mode:0o700});await safeRoot(tmp);
    requestDir=await import('node:fs/promises').then(fs=>fs.mkdtemp(path.join(tmp,'请求-')));await safeRoot(requestDir);temp=path.join(requestDir,randomUUID());
    const storage=multer.diskStorage({destination:(_r,_f,cb)=>cb(null,requestDir),filename:(_r,_f,cb)=>cb(null,path.basename(temp)),flush:true});
-   const receive=multer({storage,limits:{fileSize:cfg.videoMaxBytes+1,files:1,fields:0,parts:1,fieldNameSize:32,headerPairs:32}}).single('file');
+   const receive=multer({storage,limits:{fileSize:cfg.videoMaxBytes+1,files:1,fields:1,fieldSize:5,parts:2,fieldNameSize:32,headerPairs:32}}).single('file');
    abort=()=>req.destroy();timer=setTimeout(()=>{timedOut=true;abort();},cfg.timeoutSeconds*1000);
    await new Promise((resolve,reject)=>receive(req,res,e=>e?reject(e):resolve()));
    if(!req.file||req.aborted||timedOut)throw invalid();
+   keys(req.body??{},['watermarkEnabled']);
+   const watermarkEnabled=!own(req.body??{},'watermarkEnabled')?true:req.body.watermarkEnabled==='true'?true:req.body.watermarkEnabled==='false'?false:null;
+   if(watermarkEnabled===null)throw invalid();
    let info;try{info=await validateMedia(temp,cfg);}catch(e){if(e.message==='FILE_TOO_LARGE')throw failure(413,'FILE_TOO_LARGE','文件超出大小限制');throw mediaUnavailable();}
+   if(info.kind!=='image'&&!watermarkEnabled)throw failure(400,'WATERMARK_IMAGE_ONLY','水印选项仅适用于图片');
    const storageKey=randomUUID()+'.'+info.ext;final=await mediaPath(root,storageKey,false);
    // 独占预留最终名字；即使UUID冲突也不能覆盖或在失败清理中删除历史文件。
    const reservation=await open(final,constants.O_WRONLY|constants.O_CREAT|constants.O_EXCL|constants.O_NOFOLLOW,0o600);finalOwned=true;await reservation.close();
@@ -155,15 +169,19 @@ export function createMedia(config,database,auth){
    const handle=await open(pending,constants.O_RDWR|constants.O_NOFOLLOW);try{await handle.sync();}finally{await handle.close();}
    await rename(pending,final);pending=null;
    if(req.aborted||timedOut)throw invalid();
-   const fingerprint=createHash('sha256');for await(const chunk of createReadStream(final))fingerprint.update(chunk);fingerprint.update(uploadName(req.file.originalname));req.operationDigest=fingerprint.digest('hex');
+   const fingerprint=createHash('sha256');for await(const chunk of createReadStream(final))fingerprint.update(chunk);fingerprint.update(uploadName(req.file.originalname));
+   // 默认/显式开启保留历史回执指纹；关闭必须区分同文件的两种展示策略。
+   if(!watermarkEnabled)fingerprint.update('\0watermarkEnabled=false');req.operationDigest=fingerprint.digest('hex');
    transactionStarted=true;
    const output=await write(req,MEDIA_ROLES,'media.upload','media_files',null,async(tx,actor)=>{
     requireDesignerMediaEnabled(config,actor);
-    await tx.query("INSERT INTO media_files(storage_key,original_name,kind,mime_type,size_bytes,video_codec,audio_codec,uploaded_by,purpose) VALUES (?,?,?,?,?,?,?,?,'business')",[storageKey,uploadName(req.file.originalname),info.kind,info.mime,info.sizeBytes,info.videoCodec??null,info.audioCodec??null,actor.id]);
-    const [row]=await tx.query('SELECT * FROM media_files WHERE id=LAST_INSERT_ID()');ownMediaId=String(row.id);await audit(tx,req,actor,'media.upload','media_files',row.id,{kind:info.kind,sizeBytes:info.sizeBytes});return {mediaId:String(row.id),...dto(row),...(info.compatibility?{compatibility:info.compatibility}:{}),...(info.width?{width:info.width,height:info.height}:{})};
+    await tx.query("INSERT INTO media_files(storage_key,original_name,kind,mime_type,size_bytes,video_codec,audio_codec,uploaded_by,purpose,watermark_enabled) VALUES (?,?,?,?,?,?,?,?,'business',?)",[storageKey,uploadName(req.file.originalname),info.kind,info.mime,info.sizeBytes,info.videoCodec??null,info.audioCodec??null,actor.id,watermarkEnabled?1:0]);
+    const [row]=await tx.query('SELECT * FROM media_files WHERE id=LAST_INSERT_ID()');ownMediaId=String(row.id);await audit(tx,req,actor,'media.upload','media_files',row.id,{kind:info.kind,sizeBytes:info.sizeBytes,...(info.kind==='image'?{watermarkEnabled}:{})});return {mediaId:String(row.id),...dto(row),...(info.compatibility?{compatibility:info.compatibility}:{}),...(info.width?{width:info.width,height:info.height}:{})};
    });registered=true;
    // 回执重放没有执行本次INSERT；安全清理本次明确未登记的文件副本。
    if(!ownMediaId)await removeOwn(req,final);
+   // 兼容升级前已提交的图片回执；历史上传始终使用默认水印。
+   if(output.kind==='image'&&!own(output,'watermarkEnabled'))output.watermarkEnabled=true;
    ok(res,output,201);
   }catch(e){
    rollbackConfirmed=e.transactionOutcome==='rolled_back';
@@ -200,7 +218,16 @@ export function createMedia(config,database,auth){
   const workPreview=options.workPreview===true;
   const planPreview=options.planPreview===true;
   const planMaterialPreview=options.planMaterialPreview===true;
-  const target=id(req.params.id);keys(req.query,workPreview?['draftId','submissionId']:planPreview?['size']:adminPreview?[]:['ownerType','ownerId','size']);let owner=null,ownerId=null;
+  const cleanPreview=options.cleanPreview===true;
+  if(config.watermarkEnabled===true&&!auth.watermark)throw failure(503,'WATERMARK_UNAVAILABLE','水印服务暂不可用');
+  // 私有清图授权独立保留；常规入口逐图使用上传时持久保存的水印策略。
+  res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie'});
+  const publicOriginal=own(req.query,'public');
+  const target=id(req.params.id);keys(req.query,[...(workPreview?['draftId','submissionId']:planPreview?['size']:adminPreview?[]:['ownerType','ownerId','size']),...(adminPreview||workPreview||planPreview?[]:['public','v','wmv'])]);let owner=null,ownerId=null;
+  if(publicOriginal&&(req.query.public!=='1'||typeof req.query.v!=='string'||! /^[1-9]\d{0,9}$/.test(req.query.v)||Number(req.query.v)>4294967295))throw missing();
+  if(!publicOriginal&&own(req.query,'v'))throw invalid();
+  if(own(req.query,'wmv')&&(typeof req.query.wmv!=='string'||! /^[1-9]\d{0,9}$/.test(req.query.wmv)||Number(req.query.wmv)>4294967295))throw invalid();
+  if(cleanPreview&&config.watermarkEnabled!==true)throw failure(503,'WATERMARK_DISABLED','水印功能尚未启用');
   if(planPreview){owner=planMaterialPreview?'material':'plan';ownerId=id(planMaterialPreview?req.params.materialId:req.params.planId);}
   let workTarget,workColumn,workTable;
   if(workPreview&&(own(req.query,'draftId')||own(req.query,'submissionId'))){
@@ -210,6 +237,27 @@ export function createMedia(config,database,auth){
   const screen=req.query.size==='screen',original=req.query.size==='original';if(own(req.query,'size')&&!screen&&!original)throw invalid();
   if(own(req.query,'ownerType')||own(req.query,'ownerId')){if(typeof req.query.ownerType!=='string'||!own(owners,req.query.ownerType))throw missing();owner=req.query.ownerType;ownerId=id(req.query.ownerId);}
   if(original&&owner!=='plan')throw invalid();
+  if(publicOriginal&&(!original||owner!=='plan'))throw missing();
+  // 不接受等价查询串别名：每个可共享对象都必须能被发行登记及精确刷新完整覆盖。
+  if(publicOriginal){
+   let canonical;try{canonical=publicMediaPath({mediaId:target,planId:ownerId,planVersion:req.query.v,watermarkVersion:req.query.wmv});}catch{throw missing();}
+   if(req.originalUrl!==canonical)throw missing();
+  }
+  // 旧客户端保留原URL结构；只有独立匿名核验合格的规范原图入口才临时跳转。
+  // 不缓存跳转本身，Cookie/Authorization不能将私有图片提升为公开表示。
+  const legacyPublicOriginal=config.watermarkEnabled===true&&!publicOriginal&&!adminPreview&&!workPreview&&!planPreview&&!cleanPreview&&original&&owner==='plan'&&!own(req.headers,'range')&&req.originalUrl==='/api/v1/media/'+target+'/content?ownerType=plan&ownerId='+ownerId+'&size=original';
+  if(legacyPublicOriginal){
+   const location=await database.transaction(async tx=>{
+    await auth.esaCache?.publicPolicy?.(tx,{mediaId:target,planId:ownerId});
+    const [plan]=await tx.query('SELECT * FROM design_plans WHERE id=? FOR UPDATE',[ownerId]);if(!plan||plan.state!=='normal')return null;
+    const [file]=await tx.query('SELECT * FROM media_files WHERE id=? FOR UPDATE',[target]);if(!file||file.kind!=='image'||!own(publicImageFormat,file.mime_type)||file.purpose!=='business'||file.state!=='ready'||Number(file.size_bytes)>cfg.imageMaxBytes)return null;
+    const [reference]=await tx.query('SELECT id FROM media_refs WHERE media_id=? AND plan_id=?',[target,ownerId]);if(!reference)return null;
+    const [published]=await tx.query('SELECT p.id,r.is_cover FROM design_plans p JOIN media_refs r ON r.plan_id=p.id WHERE p.id=? AND r.media_id=? AND '+publicPlanSQL('p'),[ownerId,target]);if(!published||!await imageAvailable(file))return null;
+    const snapshot=await auth.watermark.snapshot(tx);if(!snapshot)throw failure(503,'WATERMARK_UNAVAILABLE','水印服务暂不可用');
+    return publicMediaPath({mediaId:target,planId:ownerId,planVersion:plan.version,watermarkVersion:snapshot.version});
+   });
+   if(location){res.status(307).set('Location',location).end();return;}
+  }
   let handle,entry;
   try{
    const legacyBearer=owner==='plan'&&!original&&Boolean(req.get('authorization'));
@@ -220,8 +268,11 @@ export function createMedia(config,database,auth){
     catch(e){legacyIdentityError=e;}
    }
    const output=await database.transaction(async tx=>{
-    let actor=adminPreview?await auth.recheckWeb(tx,req,MEDIA_ROLES):null;
-    if(!adminPreview&&req.get('cookie')){try{actor=await auth.recheckWeb(tx,req,MEDIA_ROLES);}catch{actor=null;}}
+    // 公开合同先取得共享读门，再读方案/文件/水印；写入屏障可在同一门后安全失效。
+    const publicPolicy=publicOriginal?(await auth.esaCache?.publicPolicy?.(tx,{mediaId:target,planId:ownerId})??{enabled:false,ttlSeconds:0}):null;
+    // public=1始终按匿名公开资格检查；Cookie和Authorization不得提升访问范围。
+    let actor=!publicOriginal&&adminPreview?await auth.recheckWeb(tx,req,MEDIA_ROLES):null;
+    if(!publicOriginal&&!adminPreview&&req.get('cookie')){try{actor=await auth.recheckWeb(tx,req,MEDIA_ROLES);}catch{actor=null;}}
     requireDesignerMediaEnabled(config,actor);
     if(workPreview){
      if(config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');
@@ -240,12 +291,13 @@ export function createMedia(config,database,auth){
     }
     if(owner){
      const mapping=owners[owner], [o]=await tx.query('SELECT * FROM '+mapping.table+' WHERE id=? FOR UPDATE',[ownerId]);if(!o)throw missing();streamOwners.push(owner+':'+ownerId);
+     if(publicOriginal&&String(o.version)!==req.query.v)throw missing();
      if(planMaterialPreview&&o.state!=='normal')throw missing();
      if(owner==='home'){
       if(!o.enabled||!(o.kind==='banner'&&o.banner_type==='custom'||o.kind==='module'&&o.cover_source==='custom'))throw missing();const type=o.material_id!==null?'materials':o.plan_id!==null?'plans':o.case_id!==null?'cases':null;if(type){const m=contentType(type),[linked]=await tx.query('SELECT state FROM '+m.table+' WHERE id=? FOR UPDATE',[o[m.column]]);if(!linked||linked.state!=='normal')throw missing();streamOwners.push(ownerFor[type]+':'+o[m.column]);}
      }else if((o.state==='deleted'&&!(planPreview&&owner==='plan'&&privateAccess(actor)))||(o.state!=='normal'&&!actor))throw missing();
     }
-    const [f]=await tx.query('SELECT * FROM media_files WHERE id=? FOR UPDATE',[target]);if(!f||f.purpose!=='business'||f.state!=='ready'||(original&&f.kind!=='image'))throw missing();
+    const [f]=await tx.query('SELECT * FROM media_files WHERE id=? FOR UPDATE',[target]);if(!f||f.purpose!=='business'||f.state!=='ready'||((original||cleanPreview)&&f.kind!=='image'))throw missing();
     // 正式方案阅读必须绑定精确owner与引用；不扩大媒体库、私稿或素材复用范围。
     if(!planPreview)await assertDesignerMediaAccess(tx,actor,target);
     if(actor?.role==='designer'&&owner){
@@ -278,47 +330,78 @@ export function createMedia(config,database,auth){
       }
      }
     }
+    const watermarkSnapshot=f.kind==='image'&&auth.watermark?await auth.watermark.snapshot(tx):null;
+    if(own(req.query,'wmv')&&(!watermarkSnapshot||String(watermarkSnapshot.version)!==req.query.wmv))throw missing();
+    const cleanAccessStarted=performance.now();
+    const cleanGrant=cleanPreview?await auth.watermark.cleanAccess(tx,actor):null;
+    if(cleanPreview&&!cleanGrant?.allowed)throw failure(403,'CLEAN_IMAGE_FORBIDDEN','当前账号没有有效的无水印查看权限');
     const file=await mediaPath(cfg.dir,f.storage_key);handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);const s=await handle.stat();if(!s.isFile()||s.size!==Number(f.size_bytes))throw adminPreview?failure(404,'MEDIA_FILE_INVALID','媒体文件与记录不一致，请联系管理员核对'):missing();
-    entry={key:randomUUID(),mediaId:target,customerId,accountId:actor?String(actor.id):null,owners:streamOwners,res,cancelled:false};streams.set(entry.key,entry);return {f,s,coverPreview,publicPlanImage};
+    const publicRepresentation=config.watermarkEnabled===true&&mediaWatermarkEnabled(f)&&publicOriginal&&original&&owner==='plan'&&publicPlanImage&&!coverPreview&&!screen&&Boolean(watermarkSnapshot)&&!cleanPreview&&!adminPreview&&!workPreview;
+    if(publicRepresentation&&!req.get('range'))await auth.esaCache?.registerPublic?.(tx,{mediaId:target,planId:ownerId,planVersion:req.query.v,watermarkVersion:String(watermarkSnapshot.version)});
+    entry={key:randomUUID(),mediaId:target,customerId,accountId:actor?String(actor.id):null,owners:streamOwners,res,cancelled:false,clean:cleanPreview,public:publicRepresentation};streams.set(entry.key,entry);
+    if(cleanGrant?.endsAt){
+     // 用数据库返回的相对期限，避免宿主与数据库时钟差导致扩大授权。
+     const deadline=cleanAccessStarted+Math.max(0,Date.parse(cleanGrant.endsAt)-Date.parse(cleanGrant.serverTime));
+     const expire=()=>{const remaining=deadline-performance.now();if(remaining<=0){entry.cancelled=true;entry.res.destroy();entry.source?.destroy();return;}entry.expiryTimer=setTimeout(expire,Math.min(remaining,2147483647));entry.expiryTimer.unref?.();};expire();
+    }
+    return {f,s,coverPreview,publicPlanImage,watermarkSnapshot,cleanGrant,publicPolicy,publicRepresentation};
    });
    if(entry.cancelled||res.destroyed)return;
-   const {f,s,coverPreview,publicPlanImage}=output;
-   const small=coverPreview||screen,fullImage=publicPlanImage&&!small;
+   const {f,s,coverPreview,publicPlanImage,watermarkSnapshot,publicPolicy,publicRepresentation}=output;
+   const sourceImage=f.kind==='image'&&!mediaWatermarkEnabled(f)&&!cleanPreview;
+   const marked=Boolean(watermarkSnapshot)&&mediaWatermarkEnabled(f)&&!cleanPreview;
+   // 不叠加水印仍经过既有像素处理，避免直接将EXIF/XMP/IPTC等附带资料送出。
+   const small=coverPreview||screen,fullImage=(publicPlanImage||marked||sourceImage)&&!small;
    let derived;
-   const variant=coverPreview?'plan-cover-480-v2-':screen?'screen-1280-v2-':fullImage?'plan-full-clean-v2-':'media-';
+   const baseVariant=coverPreview?'plan-cover-480-v2-':screen?'screen-1280-v2-':fullImage?'plan-full-clean-v2-':'media-';
+   const variant=(marked?'watermarked-v'+watermarkSnapshot.version+'-'+watermarkSnapshot.templateHash+'-':cleanPreview?'private-clean-':sourceImage?'source-original-':'')+baseVariant;
    const cacheKey=f.storage_key+':'+s.size+':'+s.mtimeMs+':'+s.ctimeMs+':'+variant;
    const derivedEtag='"'+variant+target+'-'+s.size+'-'+Math.trunc(s.mtimeMs)+'"';
-   if((small||fullImage)&&req.method==='HEAD'&&!derivedCache.peek(cacheKey)){
+   if(marked)res.set({'X-MMJ-Media-Protection':'watermarked','X-MMJ-Watermark-Version':String(watermarkSnapshot.version)});
+   else if(cleanPreview)res.set('X-MMJ-Media-Protection','unwatermarked');
+   else if(sourceImage)res.set('X-MMJ-Media-Protection','original');
+   // 显式公开表示与身份无关；兼容入口和所有Range响应继续保持私有。
+   const publicCacheable=publicRepresentation&&!req.get('range');
+   if((small||fullImage)&&req.method==='HEAD'&&!publicRepresentation&&!derivedCache.peek(cacheKey)){
     // 冷HEAD只返回可确定的表示元数据；不伪造衍生长度，不触发解码。
     res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Content-Type':small?'image/jpeg':f.mime_type,'ETag':derivedEtag,'Last-Modified':s.mtime.toUTCString(),'X-MMJ-Media-Variant':coverPreview?'cover-thumbnail':screen?'screen-thumbnail':'full-resolution'}).status(200).end();return;
    }
    if(small||fullImage){
     if(s.size>cfg.imageMaxBytes||f.kind!=='image')throw missing();
-    try{derived=await derivedCache.get(cacheKey,async()=>{
+    try{const generate=async()=>{
+     if(marked)return auth.watermark.render(await handle.readFile(),{mimeType:f.mime_type,edge:small?(coverPreview?480:1280):null,quality:small?(coverPreview?65:80):94,snapshot:watermarkSnapshot});
      let bitmap=sharp(await handle.readFile(),{limitInputPixels:64000000,failOn:'error',animated:false}).autoOrient();
      if(small){const edge=coverPreview?480:1280;bitmap=bitmap.resize({width:edge,height:edge,fit:'inside',withoutEnlargement:true}).jpeg({quality:coverPreview?65:80});}
      else bitmap=f.mime_type==='image/png'?bitmap.png():bitmap.toFormat(publicImageFormat[f.mime_type],{quality:94});
      // 不调用 keepMetadata/withMetadata，避免将 EXIF、XMP 或 IPTC 附带到公开响应。
      return bitmap.timeout({seconds:5}).toBuffer();
-    });}
+    };derived=cleanPreview?await generate():await derivedCache.get(cacheKey,generate);}
     catch(e){if(e.code==='PREVIEW_BUSY')throw failure(429,'PREVIEW_BUSY','图片预览繁忙，请稍后重试');throw missing();}
     if(entry.cancelled||res.destroyed)return;
    }
-   const size=derived?.length??s.size,etag=derivedEtag;
-   res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','X-Content-Type-Options':'nosniff','Content-Type':small?'image/jpeg':f.mime_type,'Content-Disposition':'inline','Accept-Ranges':'bytes','ETag':etag,'Last-Modified':s.mtime.toUTCString()});
-   let range=req.get('range');if(req.get('if-range')&&req.get('if-range')!==etag&&req.get('if-range')!==s.mtime.toUTCString())range=null;
+   const size=derived?.length??s.size;
+   // 资格、精确引用、当前水印和文件检查均已完成，强校验符绑定实际交付像素。
+   const etag=publicRepresentation?'"plan-watermarked-sha256-v2-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"':derivedEtag;
+   res.set({'Cache-Control':publicCacheable?publicMediaCacheControl(publicPolicy):'private, no-store','X-Content-Type-Options':'nosniff','Content-Type':small?'image/jpeg':f.mime_type,'Content-Disposition':'inline','Accept-Ranges':'bytes','ETag':etag});
+   if(publicCacheable){res.removeHeader('Vary');res.removeHeader('Last-Modified');res.set('X-MMJ-Cache-Scope','public-watermarked-plan-original');}
+   else{res.set('Vary','Authorization, Cookie');if(publicRepresentation)res.removeHeader('Last-Modified');else res.set('Last-Modified',s.mtime.toUTCString());}
+   const ifNoneMatch=req.get('if-none-match');
+   if(publicCacheable&&typeof ifNoneMatch==='string'&&ifNoneMatch.length<=2048&&ifNoneMatch.split(',').some(value=>{const tag=value.trim();return tag===etag||tag==='W/'+etag||tag==='*';})){res.status(304).end();return;}
+   let range=req.method==='HEAD'?null:req.get('range');const ifRange=req.get('if-range');if(ifRange&&(publicRepresentation?ifRange!==etag:ifRange!==etag&&ifRange!==s.mtime.toUTCString()))range=null;
    if(range?.length>256)range='invalid';const selected=rangeFor(range,size);
-   if(selected===false){res.set('Content-Range','bytes */'+size).status(416).end();return;}
+   if(selected===false){res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Content-Range':'bytes */'+size});res.removeHeader('X-MMJ-Cache-Scope');res.status(416).end();return;}
    const start=selected?.start??0,end=selected?.end??size-1;res.status(selected?206:200).set('Content-Length',String(end-start+1));if(selected)res.set('Content-Range',`bytes ${start}-${end}/${size}`);
    if(coverPreview)res.set('X-MMJ-Media-Variant','cover-thumbnail');
    else if(screen)res.set('X-MMJ-Media-Variant','screen-thumbnail');
    else if(fullImage)res.set('X-MMJ-Media-Variant','full-resolution');
    if(req.method==='HEAD'){res.end();return;}
-   if(derived){res.end(derived.subarray(start,end+1));return;}
-   entry.source=handle.createReadStream({start,end,autoClose:true});handle=null;const cancel=()=>entry.source.destroy();res.once('close',cancel);
+   // 派生图片也按背压流出并保留登记，授权到期/撤销才能停止仍在发送的清图。
+   if(derived)entry.source=Readable.from((function*(){for(let offset=start;offset<=end;offset+=65536)yield derived.subarray(offset,Math.min(end+1,offset+65536));})());
+   else{entry.source=handle.createReadStream({start,end,autoClose:true});handle=null;}
+   const cancel=()=>entry.source.destroy();res.once('close',cancel);
    try{await pipeline(entry.source,res);}finally{res.off('close',cancel);}
   }catch(e){if(res.headersSent||res.destroyed){res.destroy();return;}if(adminPreview&&['ENOENT','ELOOP','EACCES','MEDIA_FILE_INVALID'].includes(e.code)){const reason=e.code==='ENOENT'?'FILE_MISSING':e.code==='EACCES'?'FILE_ACCESS_DENIED':'FILE_INVALID';res.set('X-MMJ-Media-Error',reason);await note(req,'后台媒体文件读取失败',reason);throw failure(404,'MEDIA_'+reason,reason==='FILE_MISSING'?'业务媒体文件缺失，请联系管理员核对存储':reason==='FILE_ACCESS_DENIED'?'服务器无法读取媒体文件，请联系管理员核对存储权限':'媒体文件无效，请联系管理员核对');}if(e.code==='ENOENT'||e.code==='ELOOP'||e.code==='EACCES')throw missing();throw e;}
-  finally{if(entry)streams.delete(entry.key);if(handle)await handle.close().catch(()=>{});}
+  finally{if(entry){clearTimeout(entry.expiryTimer);streams.delete(entry.key);}if(handle)await handle.close().catch(()=>{});}
  }
  router.route('/media/:id/content').head(content).get(content);
  // 同一安全流读取能力；只接受后台Cookie身份，业务用途强制校验，不要求伪造owner或携带URL令牌。
@@ -329,6 +412,11 @@ export function createMedia(config,database,auth){
  // 指定私稿/快照时同时绑定目标及其精确引用；无目标的暂存上传仍逐文件检查本人可信scope。
  const workMediaGuard=()=>guard(['designer',...M]);
  router.route('/admin/designer/media/:id/preview').head(workMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,workPreview:true})).get(workMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,workPreview:true}));
+ // 只增加表示读取权限，仍执行原媒体库/方案/关联材料/本人作品的全部可见性门禁。
+ router.route('/admin/media/:id/unwatermarked').head(mediaGuard(),(req,res)=>content(req,res,{adminPreview:true,cleanPreview:true})).get(mediaGuard(),(req,res)=>content(req,res,{adminPreview:true,cleanPreview:true}));
+ router.route('/admin/contents/plans/:planId/media/:id/unwatermarked').head(planMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,planPreview:true,cleanPreview:true})).get(planMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,planPreview:true,cleanPreview:true}));
+ router.route('/admin/contents/plans/:planId/materials/:materialId/media/:id/unwatermarked').head(planMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,planPreview:true,planMaterialPreview:true,cleanPreview:true})).get(planMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,planPreview:true,planMaterialPreview:true,cleanPreview:true}));
+ router.route('/admin/designer/media/:id/unwatermarked').head(workMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,workPreview:true,cleanPreview:true})).get(workMediaGuard(),(req,res)=>content(req,res,{adminPreview:true,workPreview:true,cleanPreview:true}));
  router.use((e,_req,_res,next)=>next(mapped(e)));
- return {router,revokeOwner,revokeMedia,revokeCustomer,revokeAccount,imageAvailable,businessAvailable};
+ return {router,revokeOwner,revokeMedia,revokeCustomer,revokeAccount,revokeCleanAccount,revokePublic,imageAvailable,businessAvailable};
 }

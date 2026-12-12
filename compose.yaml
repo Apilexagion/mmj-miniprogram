@@ -122,7 +122,7 @@ services:
         bind:
           create_host_path: false
     read_only: true
-    tmpfs: ["/tmp:rw,noexec,nosuid,size=16m"]
+    tmpfs: ["/tmp:rw,noexec,nosuid,size=512m"]
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     healthcheck:

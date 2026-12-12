@@ -9,13 +9,14 @@ import {readExcel} from './excel-parser.js';
 import {createMediaValidationPool} from './media-validation.js';
 import {inspectZip,extractEntry,validFolderName,sortPictures} from './zip-import-reader.js';
 import {atomicJSON} from './import-state.js';
+import {createDerivedCache} from './derived-cache.js';
 
 const digest=async file=>{const hash=createHash('sha256');for await(const b of createReadStream(file))hash.update(b);return hash.digest('hex');};
 const safeResolutions=value=>{if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length>100||Object.values(value).some(v=>{try{id(v);return false;}catch{return true;}}))throw failure(400,'INVALID_INPUT','关联材料选择无效');return value;};
 const exposedError=e=>e.status?e.message:['EPERM','EACCES','EBUSY'].includes(e.code)?'暂存文件被占用或无写入权限，请稍后重试当前批次':e.message?.startsWith('ZIP')||/图片|文件夹|Excel|型号|表头|每批|压缩|工作表|排序|目录/.test(e.message||'')?e.message:'处理未完成，请查看批次结果或联系管理员核查';
 export function registerZipRoutes(c){
  const {router,config,database,auth,writers,cfg,root,locks,active,limits,ensureRoot,folder,save,actor,load,recover,clean,inspect,audit,ok}=c;
- let receiving=0;
+ let receiving=0;const previewCache=createDerivedCache();
  async function tempSize(dir){let total=0;for(const ent of await readdir(dir,{withFileTypes:true})){const file=path.join(dir,ent.name);if(ent.isSymbolicLink())throw failure(507,'INVALID_STORAGE','暂存目录包含异常链接');if(ent.isDirectory())total+=await tempSize(file);else total+=(await lstat(file)).size;}return total;}
  async function space(required=0){const s=await statfs(root),used=await tempSize(root);if(used+required>limits.tempBytes||Number(s.bavail)*Number(s.bsize)<limits.reserveBytes+required)throw failure(507,'INSUFFICIENT_STORAGE','导入暂存配额或磁盘剩余空间不足');return used;}
  function view(m){
@@ -96,7 +97,7 @@ export function registerZipRoutes(c){
    body.coverMediaId=body.media[0].id;const created=await writers[m.type].createRecord(tx,a,body,req);
    await audit(tx,req,a,'excel.import.row',m.type==='materials'?'materials':'design_plans',created.data.id,{operation:row.operation,batch:m.id,row:row.row,images:body.media.length});
    return {id:created.data.id,images:body.media.length};
-  });m.timings.databaseWriteMs=(m.timings.databaseWriteMs||0)+Date.now()-dbStart;row.status='success';row.result=result;row.error=null;row.finals=[];await save(m);await unlink(journal).catch(()=>{});
+  });try{auth.esaCache?.notify();}catch{/* 队列故障不使成功导入失败 */}m.timings.databaseWriteMs=(m.timings.databaseWriteMs||0)+Date.now()-dbStart;row.status='success';row.result=result;row.error=null;row.finals=[];await save(m);await unlink(journal).catch(()=>{});
  }
  async function runImport(m,req,choices){
   const started=Date.now(),done=m.rows.filter(r=>r.status==='success'),todo=choices.map(c=>m.rows.find(r=>r.row===c.row)).filter(r=>r.status!=='success');m.timings??={};
@@ -134,7 +135,18 @@ export function registerZipRoutes(c){
   try{if(m.state==='uploading')await prepareImportArchive(m,folder(m.id),save);m.state='prechecking';await save(m);launch(m,req,()=>runPrecheck(m,req));ok(res,view(m),202);}catch(e){active.delete(m.id);locks.delete(m.id);throw e;}
  });
  router.get('/admin/excel-imports/:sessionId',guard(),async(req,res)=>{const m=await manifest(req);await normalize(m,req);ok(res,view(m));});
- router.get('/admin/excel-imports/:sessionId/images/:key',guard(),async(req,res)=>{const m=await manifest(req),f=m.rows.flatMap(r=>r.images).find(f=>f.key===req.params.key);if(!f)throw failure(404,'NOT_FOUND','图片不存在');res.set({'Content-Type':f.info.mime,'Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff'});res.sendFile(path.join(folder(m.id),f.key));});
+ router.get('/admin/excel-imports/:sessionId/images/:key',guard(),async(req,res)=>{
+  keys(req.query,[]);const m=await manifest(req),f=m.rows.flatMap(r=>r.images).find(f=>f.key===req.params.key);if(!f)throw failure(404,'NOT_FOUND','图片不存在');
+  res.set({'Content-Type':f.info.mime,'Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff'});
+  if(config.watermarkEnabled!==true){res.sendFile(path.join(folder(m.id),f.key));return;}
+  if(!auth.watermark)throw failure(503,'WATERMARK_UNAVAILABLE','水印服务暂不可用');
+  const snapshot=await database.transaction(async tx=>{const a=await auth.recheckWeb(tx,req,W);if(String(a.id)!==m.owner||m.expires<=Date.now())throw failure(404,'NOT_FOUND','导入批次不可用');return auth.watermark.snapshot(tx);});
+  const file=path.join(folder(m.id),f.key),s=await lstat(file);if(!s.isFile()||s.isSymbolicLink()||s.size>cfg.imageMaxBytes)throw failure(422,'INVALID_MEDIA','预检图片无效');
+  const cacheKey=m.id+':'+f.key+':'+s.size+':'+s.mtimeMs+':'+s.ctimeMs+':'+snapshot.fingerprint;
+  let output;try{output=await previewCache.get(cacheKey,()=>readFile(file).then(input=>auth.watermark.render(input,{mimeType:f.info.mime,snapshot})));}catch(e){if(e.code==='PREVIEW_BUSY')throw failure(429,'PREVIEW_BUSY','图片预览繁忙，请稍后重试');throw e;}
+  res.set({'Content-Length':String(output.length),'X-MMJ-Media-Protection':'watermarked','X-MMJ-Watermark-Version':String(snapshot.version),'ETag':'"watermarked-import-'+createHash('sha256').update(cacheKey).digest('hex')+'"'});
+  res.end(req.method==='HEAD'?undefined:output);
+ });
  router.post('/admin/excel-imports/:sessionId/commit',guard(W,true),async(req,res)=>{
   keys(req.body,['rows']);const m=await load(req,req.params.sessionId);await normalize(m,req);if(active.size||locks.has(m.id))throw failure(409,'IMPORT_BUSY','已有任务正在处理');if(!['ready','paused','completed'].includes(m.state)||!Array.isArray(req.body.rows)||!req.body.rows.length||req.body.rows.length>500)throw failure(422,'INVALID_IMPORT','请选择预检通过的记录');
   const seen=new Set(),choices=req.body.rows.map(r=>{keys(r,['row','resolutions','duplicateConfirmed']);if(!Number.isInteger(r.row)||seen.has(r.row)||!m.rows.some(x=>x.row===r.row)||typeof r.duplicateConfirmed!=='boolean')throw failure(400,'INVALID_INPUT','导入行选择无效');seen.add(r.row);return {...r,resolutions:safeResolutions(r.resolutions||{})};});

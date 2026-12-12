@@ -41,7 +41,7 @@ try{
     if($after.Change){throw '更新后回读来源不匹配'}
     $state.Pending=$null;$state.LastUpdate=[DateTimeOffset]::Now.ToString('o');$state.LastSource=$after.New;Write-MMJJson $stateFile $state
     $result.发生更新=$true;$result.模式='已验证权限自动同步';$result.云端当前来源=$after.New;$result.原因='来源更新回读完成，开始公网健康检查';Write-MMJLog $result
-    $connected=$false;for($i=0;$i -lt 3;$i++){if((Get-MMJRoute).FRPConnected){$connected=$true;break};Start-Sleep -Seconds 5};if(-not $connected){throw '规则已正确更新，但FRP尚未自动恢复；不再重复修改规则'}
+    $connected=$false;for($i=0;$i -lt 3;$i++){if((Get-MMJRoute).FRPConnected){$connected=$true;break};Start-Sleep -Seconds 5};if(-not $connected){$healthError=[Exception]::new('规则已正确更新，但FRP尚未自动恢复；不再重复修改规则');$healthError.Data['MMJHealthCheckOnly']=$true;throw $healthError}
     $result['公网健康']=Test-MMJPublicHealth;$result.成功=$true;$result.原因='指定规则来源更新并回读确认，FRP和公网正常'
    }
   }
@@ -51,7 +51,7 @@ try{
 }catch{
  $result.成功=$false;$result.原因=$_.Exception.Message;if($_.Exception.Data['RequestId']){$result.官方RequestId+=@($_.Exception.Data['RequestId'])}
  if($_.Exception.Data['IPSample']){$result['失败采样']=$_.Exception.Data['IPSample']|ConvertFrom-Json}
- if($state){$state.ConsecutiveFailures++;if($result.原因 -match '规则|并发|权限验证|30分钟|未确认的旧|超过3次'){$state.ManualReviewRequired=$true}}
+ if($state){$state.ConsecutiveFailures++;if($_.Exception.Data['MMJHealthCheckOnly'] -ne $true -and $result.原因 -match '规则|并发|权限验证|30分钟|未确认的旧|超过3次'){$state.ManualReviewRequired=$true}}
 }finally{
  if($held){
   $result['连续失败']=if($state){$state.ConsecutiveFailures}else{1};$result['待人工核对']=if($state){$state.ManualReviewRequired}else{$true};$result['结束']=[DateTimeOffset]::Now.ToString('o')

@@ -21,6 +21,9 @@ import { createAuditLogs } from './audit-logs.js';
 import {createExcelImport} from './excel-import.js';
 import {createManualOrder} from './manual-order.js';
 import {createDesignerWorkflow} from './designer-workflow.js';
+import {createESACache} from './esa-cache.js';
+import {createWatermark} from './watermark.js';
+import {createMaterialParameters} from './material-parameters.js';
 
 export function createApp(config, database, dependencies = {}) {
 const app = express();
@@ -69,9 +72,15 @@ app.use('/api/v1',(req,res,next)=>{
 app.use(express.json({limit:1048576,strict:true}));
 const auth=createAuth(config,database,dependencies);
 app.locals.auth=auth;
+auth.materialParameters=createMaterialParameters(config,database,auth);
+app.use('/api/v1',auth.materialParameters.router);
+const watermark=createWatermark(config,database,auth);auth.watermark=config.watermarkEnabled===true?watermark:null;
 const media=createMedia(config,database,auth);auth.media=media;
+const esaCache=createESACache(config,database,auth,dependencies);app.locals.esaCache=esaCache;auth.esaCache=config.esaEnabled===true?esaCache:null;
 app.use('/api/v1',auth.router);
+app.use('/api/v1',watermark.router);
 app.use('/api/v1',media.router);
+app.use('/api/v1',esaCache.router);
 app.use('/api/v1',createPublicDiscovery(config,database,auth));
 app.use('/api/v1',createCustomerProfile(config,database,auth,dependencies));
 const materials=createMaterials(config,database,auth),designs=createDesigns(config,database,auth);
@@ -89,12 +98,12 @@ const adminDir=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../adm
 // 内网输入IP与端口即可进入后台；保持现有/admin路径及认证守卫。
 app.get('/',(_req,res)=>res.redirect(302,'/admin/'));
 app.use('/admin',(_req,res,next)=>{
- res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'");
+ res.set('Content-Security-Policy',"default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'");
  res.set('Referrer-Policy','same-origin');next();
 });
 app.use('/admin/assets',express.static(path.join(adminDir,'assets'),{dotfiles:'deny',index:false,redirect:false,fallthrough:true,maxAge:0,setHeaders(res,file){if(/-[A-Za-z0-9_-]{8,}\.(js|css)$/.test(file))res.setHeader('Cache-Control','public, max-age=31536000, immutable');}}));
 app.get(/^\/admin$/,(_req,res)=>res.redirect(308,'/admin/'));
-app.get(['/admin/','/admin/login','/admin/change-password','/admin/media','/admin/home-management','/admin/accounts','/admin/audit-logs','/admin/design-work','/admin/design-work/new',/^\/admin\/design-work\/(?:drafts|submissions)\/[1-9]\d{0,19}$/,'/admin/materials','/admin/materials/new','/admin/plans','/admin/plans/new','/admin/plans/works/new',/^\/admin\/plans\/works\/(?:drafts|records)\/[1-9]\d{0,19}$/,'/admin/cases','/admin/cases/new','/admin/dictionaries/categories','/admin/dictionaries/brands','/admin/dictionaries/tags',/^\/admin\/(?:materials|plans|cases)\/[1-9]\d{0,19}\/edit$/],(_req,res,next)=>{
+app.get(['/admin/','/admin/login','/admin/change-password','/admin/media','/admin/home-management','/admin/watermark-settings','/admin/esa-cache','/admin/material-parameter-settings','/admin/accounts','/admin/audit-logs','/admin/design-work','/admin/design-work/new',/^\/admin\/design-work\/(?:drafts|submissions)\/[1-9]\d{0,19}$/,'/admin/materials','/admin/materials/new','/admin/plans','/admin/plans/new','/admin/plans/works/new',/^\/admin\/plans\/works\/(?:drafts|records)\/[1-9]\d{0,19}$/,'/admin/cases','/admin/cases/new','/admin/dictionaries/categories','/admin/dictionaries/brands','/admin/dictionaries/tags',/^\/admin\/(?:materials|plans|cases)\/[1-9]\d{0,19}\/edit$/],(_req,res,next)=>{
  res.set('Cache-Control','no-store');res.sendFile('index.html',{root:adminDir,dotfiles:'deny'},err=>{if(err){if(err.code==='ENOENT')return next();next(err);}});
 });
 app.use((_request, response) => response.status(404).json({
@@ -118,9 +127,10 @@ let config;
 try { config = loadConfig(); }
 catch (error) { console.error(JSON.stringify({ event: '配置校验失败', message: error.message })); process.exit(1); }
 const database=createDatabase(config.database);
-try{await verifyApplicationPrivileges(database);}catch(error){console.error(JSON.stringify({event:'数据库安全门禁失败',code:error.code??'DATABASE_VERIFY_FAILED'}));await database.close();process.exit(1);}
+try{await verifyApplicationPrivileges(database,{watermarkEnabled:config.watermarkEnabled,esaEnabled:config.esaEnabled,materialParametersEnabled:config.materialParametersEnabled});}catch(error){console.error(JSON.stringify({event:'数据库安全门禁失败',code:error.code??'DATABASE_VERIFY_FAILED'}));await database.close();process.exit(1);}
 let app;
 try{app=createApp(config,database);}catch{console.error(JSON.stringify({event:'配置校验失败'}));await database.close();process.exit(1);}
+try{await app.locals.esaCache.start();}catch{console.error(JSON.stringify({event:'ESA队列启动失败',code:'ESA_WORKER_START_FAILED'}));}
 async function log(event) {
   const line=JSON.stringify({time:new Date().toISOString(),...event});console.log(line);
   if(config.storageVerified){try{await appendFile(path.join(config.logDir,'基础服务.jsonl'),line+'\n',{mode:0o600});}catch{console.error(JSON.stringify({event:'日志写入失败'}));}}
@@ -141,7 +151,7 @@ for (const signal of ['SIGTERM', 'SIGINT']) {
     app.locals.stopping = true;
     const deadline = setTimeout(() => process.exit(1), 10000).unref();
     server.close(async () => {
-      try { await database.close(); await log({ event: '服务已停止' }); clearTimeout(deadline); process.exit(0); }
+      try { await app.locals.esaCache.stop();await database.close(); await log({ event: '服务已停止' }); clearTimeout(deadline); process.exit(0); }
       catch { process.exit(1); }
     });
     server.closeIdleConnections();

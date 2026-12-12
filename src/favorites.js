@@ -34,12 +34,13 @@ export function createFavorites(config,database,auth){
    // total与/me均统计本人关系，含不可用占位项；不输出收藏内部行ID、账号ID或原始列名。
    const [count]=await tx.query('SELECT COUNT(*) AS n FROM favorites WHERE '+where,[a.id]);
    const rows=await tx.query('SELECT material_id,plan_id,case_id FROM favorites WHERE '+where+' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?',[a.id,pageSize,(page-1)*pageSize]);
+   await auth.materialParameters?.load(tx,rows.filter(r=>r.material_id!==null).map(r=>r.material_id));
    const items=[];
    for(const row of rows){
     const type=row.material_id!==null?'materials':row.plan_id!==null?'plans':'cases',mapping=contentType(type),target=String(row[mapping.column]);
     const [content]=await tx.query('SELECT c.* FROM '+mapping.table+' c WHERE c.id=? AND '+(type==='plans'?publicPlanSQL('c'):"c.state='normal'"),[target]);
     if(!content){items.push({type,id:target,available:false});continue;}
-    items.push({type,id:target,available:true,content:type==='materials'?await materialDTO(tx,content):await designDTO(tx,type,content)});
+    items.push({type,id:target,available:true,content:type==='materials'?await materialDTO(tx,content,false,undefined,auth.watermark,auth.materialParameters):await designDTO(tx,type,content,false,false,false,false,undefined,auth.watermark,auth.materialParameters)});
    }
    return {items,page,pageSize,total:Number(count.n)};
   });ok(res,data);

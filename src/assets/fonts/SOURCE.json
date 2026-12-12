@@ -1,0 +1,22 @@
+{
+  "repository": "https://github.com/notofonts/noto-cjk",
+  "license": "SIL Open Font License 1.1",
+  "retrievedAt": "2026-12-01T14:23:46.5326831+08:00",
+  "files": [
+    {
+      "sourceRef": "Sans2.004",
+      "bytes": 16437364,
+      "sha256": "2C76254F6FC379FDDFCE0A7E84FB5385BB135D3E399294F6EEB6680D0365B74B",
+      "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/Sans2.004/Sans/OTF/SimplifiedChinese/NotoSansCJKsc-Regular.otf",
+      "name": "NotoSansCJKsc-Regular.otf"
+    },
+    {
+      "sourceRef": "main",
+      "bytes": 4301,
+      "sha256": "6A73F9541C2DE74158C0E7CF6B0A58EF774F5A780BF191F2D7EC9CC53EFE2BF2",
+      "source": "https://raw.githubusercontent.com/notofonts/noto-cjk/main/Sans/LICENSE",
+      "name": "OFL.txt"
+    }
+  ],
+  "note": "仅服务端固定中文字体；不接受用户字体路径或远端字体。字体资产原字节及许可随源码分发，内容由SHA256固定。"
+}

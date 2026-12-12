@@ -2,6 +2,7 @@ import {Worker,isMainThread,parentPort,workerData} from 'node:worker_threads';
 import path from 'node:path';
 import {unzipSync} from 'fflate';
 import {XMLParser} from 'fast-xml-parser';
+import {materialParameterHeaders,materialParameterDefinitions,normalizeMaterialParameters} from './material-parameter-definitions.js';
 
 export const excelHeaders={materials:['型号（材料名称）','详细介绍','一级分类','二级分类/规格组','品牌','规格/尺寸','材质/类型','内容标签'],plans:['方案名称','公开简介','详细介绍','场景','装修风格','普通标签','关联材料']};
 const array=x=>x==null?[]:Array.isArray(x)?x:[x];
@@ -81,6 +82,34 @@ export function parseExcel(bytes,type){
  const drawing=sheetXML.drawing;if(array(drawing).length>1)fail('多个绘图集合暂不支持，请使用普通浮动图片');
  if(drawing)fail('Excel只填写业务参数，请将图片放入ZIP内同名文件夹');
  const records=[...result.values()].sort((a,b)=>a.row-b.row);if(!records.length||records.length>500)fail('每批需有1～500条业务记录');
+ if(type==='materials'){
+  const parameterSheets=sheets.filter(s=>s['@name']==='材料参数');if(parameterSheets.length>1)fail('材料参数工作表必须唯一');
+  if(parameterSheets.length){
+   const rel=rels('xl/workbook.xml').find(r=>r['@Id']===parameterSheets[0]['@id']);if(!rel||rel['@TargetMode']==='External')fail('材料参数工作表引用无效');
+   const extra=xml(relative('xl/workbook.xml',rel['@Target'])).worksheet;
+   if(extra.mergeCells||extra.drawing)fail('材料参数工作表不允许合并单元格或绘图');
+   const paramRows=new Map();
+   for(const row of array(extra.sheetData?.row))for(const c of array(row.c)){
+    if(++cellCount>50000)fail('Excel单元格过多，请分批导入');
+    const ref=/^([A-Z]{1,3})([1-9]\d*)$/.exec(c['@r']||'');if(!ref)fail('材料参数单元格地址无效');
+    const rowNumber=Number(ref[2]),col=column(ref[1]);if(rowNumber>10000||col>16383)fail('材料参数单元格超出范围');
+    if(!paramRows.has(rowNumber))paramRows.set(rowNumber,new Map());const cells=paramRows.get(rowNumber);if(cells.has(col))fail('材料参数存在重复单元格');
+    cells.set(col,cellValue(c));
+    if(rowNumber>1&&[0,1,2].includes(col)&&value(c.v).trim()&&!['str','s','inlineStr'].includes(c['@t']))fail('材料参数名称和商品编码/来源ID须为文本');
+   }
+   const header=paramRows.get(1);if(!header||materialParameterHeaders.some((label,i)=>header.get(i)?.trim()!==label)||[...header].some(([i,v])=>i>=materialParameterHeaders.length&&v.trim()))fail('材料参数表头与固定字段定义不一致');
+   const byTitle=new Map(),seen=new Set();for(const record of records){const title=record.values[0].trim();if(byTitle.has(title))fail('材料参数无法关联同名导入记录');byTitle.set(title,record);}
+   let count=0;
+   for(const [rowNumber,cells]of paramRows){
+    if(rowNumber===1||![...cells.values()].some(v=>v.trim()))continue;if(++count>500)fail('材料参数每批最多500行');
+    if([...cells].some(([i,v])=>i>=materialParameterHeaders.length&&v.trim()))fail('材料参数含未知列');
+    const title=(cells.get(0)||'').trim();if(!title||seen.has(title))fail('材料参数名称缺失或重复');seen.add(title);
+    const record=byTitle.get(title);if(!record)fail('材料参数存在无对应导入记录的名称：'+title);
+    const params=Object.fromEntries(materialParameterDefinitions.map((d,i)=>[d.key,cells.get(i+1)||'']));
+    try{record.parameters=normalizeMaterialParameters(params);}catch(e){fail('材料参数第'+rowNumber+'行：'+e.message);}
+   }
+  }
+ }
  for(const row of records)row.images.sort((a,b)=>a.col-b.col);
  return records;
 }

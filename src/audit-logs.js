@@ -36,8 +36,9 @@ export function createAuditLogs(config,database,auth){
    const actor=await auth.recheckWeb(tx,req,M);
    const [count]=await tx.query('SELECT COUNT(*) AS total FROM audit_logs'+clause,params);
    const codeFields=actor.role==='super_admin'?",CASE WHEN action='accounts.code.update' AND result='success' THEN JSON_UNQUOTE(JSON_EXTRACT(details,'$.oldCode')) END AS old_code,CASE WHEN action='accounts.code.update' AND result='success' THEN JSON_UNQUOTE(JSON_EXTRACT(details,'$.newCode')) END AS new_code":'';
-   const rows=await tx.query('SELECT id,actor_account_id,action,target_type,target_id,result,request_id,created_at'+codeFields+' FROM audit_logs'+clause+' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?',[...params,pageSize,offset]);
-   return {items:rows.map(row=>({id:String(row.id),actorId:row.actor_account_id===null?null:String(row.actor_account_id),action:row.action,targetType:row.target_type,targetId:row.target_id===null?null:String(row.target_id),result:row.result,requestId:row.request_id,createdAt:new Date(row.created_at).toISOString(),...(/^\d{6}$/.test(row.old_code||'')&&/^\d{6}$/.test(row.new_code||'')?{codeChange:{oldCode:row.old_code,newCode:row.new_code}}:{})})),page,pageSize,total:Number(count.total)};
+   // 先分页再关联当前显示名称；保留无账号的系统日志，且只读取名称这一项账号资料。
+   const rows=await tx.query('SELECT logs.*,a.display_name AS actor_name FROM (SELECT id,actor_account_id,action,target_type,target_id,result,request_id,created_at'+codeFields+' FROM audit_logs'+clause+' ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?) AS logs LEFT JOIN accounts a ON a.id=logs.actor_account_id ORDER BY logs.created_at DESC,logs.id DESC',[...params,pageSize,offset]);
+   return {items:rows.map(row=>({id:String(row.id),actorId:row.actor_account_id===null?null:String(row.actor_account_id),actorName:row.actor_name??null,action:row.action,targetType:row.target_type,targetId:row.target_id===null?null:String(row.target_id),result:row.result,requestId:row.request_id,createdAt:new Date(row.created_at).toISOString(),...(/^\d{6}$/.test(row.old_code||'')&&/^\d{6}$/.test(row.new_code||'')?{codeChange:{oldCode:row.old_code,newCode:row.new_code}}:{})})),page,pageSize,total:Number(count.total)};
   });ok(res,data);
  });
  return router;
