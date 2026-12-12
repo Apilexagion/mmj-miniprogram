@@ -4,7 +4,7 @@ import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {createHash} from 'node:crypto';
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-const target=path.resolve(root,'../../mmj_mp_frontend/admin-public');
+const target=path.resolve(root,'../../mmj_mp_api/admin-public');
 const dist=path.join(root,'dist');
 const files=fs.readdirSync(dist,{recursive:true,withFileTypes:true});
 if(files.some(f=>f.isSymbolicLink()))throw new Error('不复制符号链接');

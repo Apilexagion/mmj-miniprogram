@@ -3,6 +3,8 @@ import {computed,ref,onMounted,onBeforeUnmount,watch} from 'vue';
 import {codecHint} from '../utils/media-values.js';
 import {probeMediaPreview} from '../api/media.js';
 import {acquirePreview} from '../utils/preview-queue.js';
+import {useUnwatermarkedImage} from '../utils/use-unwatermarked-image.js';
+import {beijingTime} from '../utils/display-time.js';
 const props=defineProps({media:Object,url:String,expanded:Boolean,compact:Boolean,openable:Boolean,rotatable:Boolean});
 const emit=defineEmits(['open-image']);
 const error=ref(''),loading=ref(false),mediaLoading=ref(false),ready=ref(false),video=ref();
@@ -13,6 +15,8 @@ const image=computed(()=>props.media?.kind==='image');
 const deferred=computed(()=>image.value&&!props.expanded&&!visible.value);
 const sideways=computed(()=>angle.value%180!==0);
 const label=computed(()=>props.media?.originalName||'方案图片');
+const clearImage=useUnwatermarkedImage({media:()=>props.media,url:()=>props.url,expanded:()=>props.expanded});
+const displayURL=computed(()=>clearImage.active.value?clearImage.url.value:props.url);
 function rotate(step){angle.value=(angle.value+step+360)%360;}
 let release,loadTimer,slowTimer;
 function loaded(){clearTimeout(loadTimer);clearTimeout(slowTimer);release?.();release=null;mediaLoading.value=false;slow.value=false;}
@@ -48,6 +52,7 @@ async function prepare(){
  }finally{clearTimeout(probeTimer);if(current===revision)loading.value=false;}
 }
 async function failed(event){
+ if(clearImage.active.value){clearImage.failed();return;}
  const current=revision,code=event?.target?.error?.code;
  loaded();
  error.value=code===4?'浏览器无法解码此文件，请检查视频编码':'文件响应成功但浏览器未能显示，请重试';
@@ -75,16 +80,21 @@ onBeforeUnmount(()=>{observer?.disconnect();revision++;controller?.abort();stop(
 </script>
 <template>
  <div ref="root" class="media-preview" :class="{expanded,deferred:deferred&&url}">
+  <div v-if="expanded&&image&&(clearImage.allowed.value||clearImage.active.value||clearImage.loading.value)" class="clear-image-actions">
+   <el-button size="small" :loading="clearImage.loading.value" @click="clearImage.toggle">{{clearImage.active.value?'返回水印图':'查看无水印'}}</el-button>
+   <span v-if="clearImage.active.value" class="muted small">{{clearImage.endsAt.value?'可查看至 '+beijingTime(clearImage.endsAt.value)+'（北京时间）':'无水印查看'}}</span>
+  </div>
+  <p v-if="expanded&&clearImage.error.value" class="field-error" role="alert">{{clearImage.error.value}}</p>
   <p v-if="(loading||mediaLoading)&&(!compact||slow)" class="muted small" role="status">{{slow?'媒体加载较慢，请稍候':loading?'正在读取媒体…':'正在加载媒体…'}}</p>
   <span v-if="deferred&&url&&!openable" class="muted small">滚动到此处加载</span>
   <template v-if="ready&&!error">
    <template v-if="image">
     <button v-if="openable" type="button" class="image-trigger" :aria-label="'打开大图：'+label" @click.stop="emit('open-image')">
-     <img :src="url" alt="" draggable="false" @load="loaded" @error="failed"/>
+     <img :key="(clearImage.active.value?'clear:':'watermark:')+displayURL" :src="displayURL" alt="" draggable="false" @load="loaded" @error="failed"/>
     </button>
     <template v-else-if="rotatable">
      <div class="rotation-stage">
-      <img :src="url" :alt="label" :class="{sideways}" :style="{transform:'rotate('+angle+'deg)'}" @load="loaded" @error="failed"/>
+      <img :key="(clearImage.active.value?'clear:':'watermark:')+displayURL" :src="displayURL" :alt="label" :class="{sideways}" :style="{transform:'rotate('+angle+'deg)'}" @load="loaded" @error="failed"/>
      </div>
      <div class="rotation-actions" v-if="!mediaLoading">
       <el-button @click="rotate(-90)">向左旋转</el-button>
@@ -92,7 +102,7 @@ onBeforeUnmount(()=>{observer?.disconnect();revision++;controller?.abort();stop(
       <el-button :disabled="angle===0" @click="angle=0">恢复方向</el-button>
      </div>
     </template>
-    <img v-else :src="url" alt="业务媒体预览" @load="loaded" @error="failed"/>
+    <img v-else :key="(clearImage.active.value?'clear:':'watermark:')+displayURL" :src="displayURL" :alt="clearImage.active.value?'无水印业务图片':'业务媒体预览'" @load="loaded" @error="failed"/>
    </template>
    <video v-else ref="video" :src="url" controls preload="metadata" @loadedmetadata="loaded" @play="play" @error="failed"/>
   </template>
@@ -109,6 +119,7 @@ onBeforeUnmount(()=>{observer?.disconnect();revision++;controller?.abort();stop(
 .media-preview.deferred{min-height:40px}
 .media-preview.expanded img{height:auto}
 .media-preview.expanded video{background:#242220}
+.clear-image-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px}
 .image-trigger{display:block;max-width:100%;padding:0;border:0;background:none;cursor:zoom-in;text-align:inherit}
 .image-trigger img{display:block}
 .image-trigger:focus-visible{outline:2px solid var(--brand);outline-offset:-2px}

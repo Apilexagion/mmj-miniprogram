@@ -5,6 +5,8 @@ const ChangePassword=()=>import('../views/ChangePassword.vue');
 const Dashboard=()=>import('../views/Dashboard.vue');
 const MaterialList=()=>import('../views/materials/MaterialList.vue');
 const MaterialForm=()=>import('../views/materials/MaterialForm.vue');
+const MaterialParameterSettings=()=>import('../views/materials/MaterialParameterSettings.vue');
+const MaterialCategories=()=>import('../views/materials/MaterialCategories.vue');
 const DictionaryList=()=>import('../views/dictionaries/DictionaryList.vue');
 const ContentList=()=>import('../views/designs/ContentList.vue');
 const DesignPlans=()=>import('../views/designs/DesignPlans.vue');
@@ -16,12 +18,18 @@ const AuditLogList=()=>import('../views/audit/AuditLogList.vue');
 const DesignWorkList=()=>import('../views/design-work/DesignWorkList.vue');
 const DesignWorkForm=()=>import('../views/design-work/DesignWorkForm.vue');
 const DesignReview=()=>import('../views/design-work/DesignReview.vue');
+const WatermarkSettings=()=>import('../views/watermark/WatermarkSettings.vue');
+const EsaCache=()=>import('../views/esa/EsaCache.vue');
 export const router=createRouter({history:createWebHistory('/admin/'),routes:[{path:'/login',name:'login',component:Login},{path:'/change-password',name:'password',component:ChangePassword},{path:'/',name:'dashboard',component:Dashboard},
  {path:'/materials',name:'materials',component:MaterialList},{path:'/materials/new',name:'material-new',component:MaterialForm},{path:'/materials/:id/edit',name:'material-edit',component:MaterialForm},
+ {path:'/material-parameter-settings',name:'material-parameter-settings',component:MaterialParameterSettings,meta:{adminOnly:true}},
+ {path:'/material-categories',name:'material-categories',component:MaterialCategories},
  ...['plans','cases'].flatMap(contentType=>[{path:'/'+contentType,name:contentType,component:contentType==='plans'?DesignPlans:ContentList,meta:{contentType,...(contentType==='plans'?{work:true}:{})}},{path:'/'+contentType+'/new',name:contentType+'-new',component:ContentForm,meta:{contentType}},{path:'/'+contentType+'/:id/edit',name:contentType+'-edit',component:ContentForm,meta:{contentType}}]),
  ...['categories','brands','tags'].map(dictionary=>({path:'/dictionaries/'+dictionary,name:'dictionary-'+dictionary,component:DictionaryList,meta:{dictionary}})),
  {path:'/media',name:'media',component:MediaList},{path:'/home-management',name:'home-management',component:HomeManagement,meta:{adminOnly:true}},
  {path:'/accounts',name:'accounts',component:AccountList,meta:{adminOnly:true}},{path:'/audit-logs',name:'audit-logs',component:AuditLogList,meta:{adminOnly:true}},
+ {path:'/watermark-settings',name:'watermark-settings',component:WatermarkSettings,meta:{superAdminOnly:true}},
+ {path:'/esa-cache',name:'esa-cache',component:EsaCache,meta:{superAdminOnly:true}},
  {path:'/design-work',name:'design-work',redirect:{name:'plans',query:{section:'works'}}},
  {path:'/plans/works/new',alias:'/design-work/new',name:'design-work-new',component:DesignWorkForm,meta:{work:true}},
  {path:'/plans/works/drafts/:id',alias:'/design-work/drafts/:id',name:'design-work-edit',component:DesignWorkForm,meta:{work:true}},
@@ -43,5 +51,6 @@ router.beforeEach(async(to,from)=>{
  }
  if(to.meta.work&&to.name!=='plans'&&!['designer','admin','super_admin'].includes(session.user.role))return{name:'dashboard'};
  if(to.meta.adminOnly&&!['admin','super_admin'].includes(session.user.role))return{name:'dashboard'};
+ if(to.meta.superAdminOnly&&session.user.role!=='super_admin')return{name:'dashboard'};
  return true;
 });

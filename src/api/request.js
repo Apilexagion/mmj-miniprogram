@@ -15,10 +15,11 @@ let hooks={csrf:()=>'',generation:()=>0,unauthorized(){},passwordRequired(){}};
 // HTTP仅供指定内网部署；最终来源准入、CSRF及权限仍由后端逐请求校验。
 function localHTTP(){const h=globalThis.location?.hostname||'',n=h.split('.').map(Number);return globalThis.location?.protocol==='http:'&&n.length===4&&n.every(v=>Number.isInteger(v)&&v>=0&&v<=255)&&(n[0]===127||n[0]===10||(n[0]===172&&n[1]>=16&&n[1]<=31)||(n[0]===192&&n[1]===168));}
 export function bindSession(value){hooks=value;}
-export async function request(path,{method='GET',data,query,signal,timeout=10000,ifMatch,onUploadProgress,onDigestProgress}={}){
+export async function request(path,{method='GET',data,query,signal,timeout=10000,ifMatch,onUploadProgress,onDigestProgress,responseType='json'}={}){
  if(!['GET','POST','PATCH','PUT','DELETE'].includes(method)||!/^\/[a-zA-Z0-9_/-]+$/.test(path)||path.includes('..')||path.startsWith('//'))throw new ApiError('INVALID_REQUEST','请求地址或方法无效');
  if(globalThis.location?.protocol!=='https:'&&!localHTTP())throw new ApiError('HTTPS_REQUIRED','管理后台仅支持HTTPS或已配置的内网IP地址');
- const versionedAction=method==='POST'&&/^\/admin\/(designer\/plans\/([1-9][0-9]{0,19}\/(edit|submit|publish|rebase)|from-plan\/[1-9][0-9]{0,19})|design-reviews\/[1-9][0-9]{0,19}\/(return|approve))$/.test(path);
+ if(!['json','blob'].includes(responseType)||(responseType==='blob'&&!(method==='POST'&&path==='/admin/watermark/preview')))throw new ApiError('INVALID_REQUEST','响应类型无效');
+ const versionedAction=method==='POST'&&(/^\/admin\/(designer\/plans\/([1-9][0-9]{0,19}\/(edit|submit|publish|rebase)|from-plan\/[1-9][0-9]{0,19})|design-reviews\/[1-9][0-9]{0,19}\/(return|approve))$/.test(path)||path==='/admin/watermark/template');
  if(ifMatch!==undefined&&(typeof ifMatch!=='string'||!/^"[A-Za-z0-9_-]{1,120}"$/.test(ifMatch)||!['PATCH','PUT','DELETE'].includes(method)&&!versionedAction))throw new ApiError('INVALID_VERSION','版本条件无效，请重新读取详情');
  const params=new URLSearchParams();for(const[key,value]of Object.entries(query||{})){if(value!==undefined&&value!==null){if(!(typeof value==='string'||typeof value==='boolean'||Number.isSafeInteger(value)))throw new ApiError('INVALID_QUERY','查询参数无效');params.set(key,String(value));}}
  const creates=method==='POST'&&(/^\/admin\/contents\/(materials|plans|cases)$/.test(path)||['/admin/media','/admin/designer/media','/admin/designer/plans'].includes(path)||/^\/admin\/dictionaries\/(categories|brands|tags)$/.test(path));
@@ -34,7 +35,7 @@ export async function request(path,{method='GET',data,query,signal,timeout=10000
   if(controller.signal.aborted)throw Error('CANCELLED');
  if(creates){
   let identity=generation+':'+path+':'+JSON.stringify(data);
-  if(typeof FormData!=='undefined'&&data instanceof FormData){const file=data.get('file');if(file instanceof Blob){const digest=await fileDigest(file,controller.signal,onDigestProgress);identity=generation+':'+path+':'+file.name+':'+digest;}}
+  if(typeof FormData!=='undefined'&&data instanceof FormData){const file=data.get('file');if(file instanceof Blob){const digest=await fileDigest(file,controller.signal,onDigestProgress);identity=generation+':'+path+':'+file.name+':'+digest;if(mediaUpload&&data.get('watermarkEnabled')==='false')identity+=':watermarkEnabled=false';}}
   const digest=await operationDigest(new TextEncoder().encode(identity));operationSlot='mmj-operation-'+Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
   try{operation=sessionStorage.getItem(operationSlot);}catch{}
   operation=operation||pendingOperations.get(operationSlot)||operationUUID();pendingOperations.set(operationSlot,operation);try{sessionStorage.setItem(operationSlot,operation);}catch{}
@@ -58,6 +59,12 @@ export async function request(path,{method='GET',data,query,signal,timeout=10000
   const etag=response.headers.get('etag')||null;
   if(response.status===204)return{data:null,status:204,requestId,...(etag?{etag}:{})};
   if(response.status===401&&generation===hooks.generation())hooks.unauthorized();
+  if(response.ok&&responseType==='blob'){
+   if(response.headers.get('content-type')?.split(';')[0]!=='image/jpeg')throw new ApiError('INVALID_RESPONSE','水印预览响应格式无效',{status:response.status,requestId});
+   const blob=await response.blob();
+   if(controller.signal.aborted||generation!==hooks.generation())throw new ApiError('CANCELLED','会话或预览任务已变化');
+   return{data:blob,status:response.status,requestId,etag};
+  }
   let body;try{body=await response.json();}catch{throw new ApiError('INVALID_RESPONSE','服务响应格式无效',{status:response.status,requestId});}
   const id=typeof body?.requestId==='string'?body.requestId:requestId;
   if(!response.ok){if(generation===hooks.generation()){if(body?.error?.code==='PASSWORD_CHANGE_REQUIRED')hooks.passwordRequired();}

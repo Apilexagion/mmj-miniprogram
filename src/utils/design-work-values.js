@@ -3,7 +3,7 @@ import {validId,requireId,signedOrder} from './material-values.js';
 import {displayDesignerName} from './designer-name.js';
 export const workStates={draft:'私人草稿',submitted:'待发布（历史提交）',returned:'可修改',published:'已发布',pending:'待发布（历史提交）',approved:'已发布'};
 const invalid=message=>{throw new ApiError('INVALID_WORKFLOW',message);};
-export const emptyWorkPayload=()=>({title:'',description:null,publicDescription:null,designerName:null,sortOrder:0,tagIds:[],media:[],coverMediaId:null,materials:[]});
+export const emptyWorkPayload=()=>({title:'',description:null,publicDescription:null,designerName:null,area:null,address:null,sortOrder:0,tagIds:[],media:[],coverMediaId:null,materials:[]});
 function text(value,max,field){if(value===null)return null;if(typeof value!=='string'||[...value].length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value))invalid(field+'无效或超出字符限制');return value.trim()||null;}
 export function workPayload(value){if(!value||typeof value!=='object'||Array.isArray(value))invalid('未取得完整稿件内容，禁止保存');
  const allowed=Object.keys(emptyWorkPayload());if(allowed.some(key=>!Object.hasOwn(value,key))||Object.keys(value).some(key=>!allowed.includes(key)))invalid('稿件字段不完整或含未知字段，禁止覆盖');
@@ -13,7 +13,7 @@ export function workPayload(value){if(!value||typeof value!=='object'||Array.isA
  const links=new Set(),materials=value.materials.map(row=>{if(!row||Object.keys(row).some(k=>!['materialId','sortOrder'].includes(k)))invalid('材料集合无效');const materialId=requireId(row.materialId);if(links.has(materialId))invalid('材料重复');links.add(materialId);return{materialId,sortOrder:signedOrder(row.sortOrder)};});
  const name=value.designerName;if(name!==null&&name!==''&&(typeof name!=='string'||displayDesignerName(name)!==name.trim()))invalid('公开署名须为单行、最多40个Unicode字符，不能含控制或格式字符');
  if(value.coverMediaId!==null&&(!validId(value.coverMediaId)||!seen.has(value.coverMediaId)))invalid('封面必须属于当前媒体集合');
- return{title:text(value.title,160,'标题')||'',description:text(value.description,12000,'详细介绍'),publicDescription:text(value.publicDescription,1000,'公开简介'),designerName:typeof name==='string'?name.trim()||null:null,sortOrder:signedOrder(value.sortOrder),tagIds,media,coverMediaId:value.coverMediaId,materials};
+ return{title:text(value.title,160,'标题')||'',description:text(value.description,12000,'详细介绍'),publicDescription:text(value.publicDescription,1000,'公开简介'),designerName:typeof name==='string'?name.trim()||null:null,area:text(value.area,80,'面积'),address:text(value.address,200,'地址'),sortOrder:signedOrder(value.sortOrder),tagIds,media,coverMediaId:value.coverMediaId,materials};
 }
 export function workEtag(kind,id,etag){if(!['drafts','reviews'].includes(kind)||!validId(id)||typeof etag!=='string'||!new RegExp('^"'+kind+'-'+id+'-v[1-9][0-9]*"$').test(etag))invalid('未取得当前稿件的真实版本，禁止写入');return etag;}
 export function validateWorkDTO(row,kind='drafts'){if(!row||!validId(row.id)||!Number.isSafeInteger(row.version)||row.version<1||!(kind==='drafts'?['draft','submitted','returned','published']:['pending','returned','approved']).includes(row.state)||!Array.isArray(row.mediaAssets)||row.mediaAssets.length>100)invalid('稿件响应不完整，请重新读取');

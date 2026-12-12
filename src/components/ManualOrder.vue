@@ -1,15 +1,32 @@
 <script setup>
-import {ref,watch} from 'vue';
+// “移到最前”：把外部列表已选中的记录整体移到展示最前。
+// 排序值由服务端自动重排维护；不再展示排序号，也不提供拖拽/手动输入。
+import {ref} from 'vue';
 import {request} from '../api/request.js';
-import {identityRevision} from '../state/session.js';
-const props=defineProps({kind:{type:String,required:true},scope:{type:Object,default:()=>({})},disabled:Boolean}),emit=defineEmits(['changed']);
-const open=ref(false),rows=ref([]),total=ref(0),page=ref(1),busy=ref(false),error=ref(''),notice=ref(''),etag=ref(''),over=ref(null),target=ref(1);let source=null,seq=0;
-async function load(){const n=++seq,rev=identityRevision();busy.value=true;error.value='';try{const r=await request('/admin/order/'+props.kind,{query:{...props.scope,page:page.value,pageSize:20}});if(n!==seq||rev!==identityRevision())return;rows.value=r.data.items;total.value=r.data.total;etag.value=r.etag;}catch(e){if(n===seq)error.value=e.message;}finally{if(n===seq)busy.value=false;}}
-async function move(row,position){if(busy.value||props.disabled||row.position===position)return;const rev=identityRevision(),old=[...rows.value];busy.value=true;error.value='';notice.value='';const from=rows.value.findIndex(r=>r.id===row.id),to=rows.value.findIndex(r=>r.position===position);if(from>=0&&to>=0){const next=[...rows.value],[r]=next.splice(from,1);next.splice(to,0,r);rows.value=next;}
- try{await request('/admin/order/'+props.kind,{method:'PUT',query:{...props.scope,page:page.value,pageSize:20},data:{id:row.id,position},ifMatch:etag.value});if(rev!==identityRevision())return;notice.value='排序已保存';await load();emit('changed');}catch(e){if(rev===identityRevision()){rows.value=old;error.value=e.message;}}finally{busy.value=false;source=null;over.value=null;}}
-function drag(e,row){if(busy.value||props.disabled){e.preventDefault();return;}source=row;e.dataTransfer.setData('application/x-mmj-order',row.id);e.dataTransfer.effectAllowed='move';}
-function drop(e,row){const code=e.dataTransfer.getData('application/x-mmj-order');over.value=null;if(source?.id===code)move(source,row.position);}
-watch(()=>JSON.stringify([props.kind,props.scope]),()=>{seq++;open.value=false;rows.value=[];});
+import {identityRevision,session} from '../state/session.js';
+const props=defineProps({kind:{type:String,required:true},scope:{type:Object,default:()=>({})},selected:{type:Array,default:()=>[]},disabled:Boolean}),emit=defineEmits(['changed']);
+const busy=ref(false),error=ref(''),notice=ref('');
+const path=()=>'/admin/order/'+props.kind;
+const canOrder=()=>['admin','super_admin'].includes(session.user?.role);
+async function moveToFront(){
+ if(busy.value||props.disabled)return;
+ error.value='';notice.value='';
+ if(!canOrder()){error.value='仅管理员或超级管理员可调整排序';return;}
+ const ids=props.selected.map(String);
+ if(!ids.length){error.value='请先勾选要移到最前的记录';return;}
+ if(ids.length>100){error.value='每次最多选择100项';return;}
+ const rev=identityRevision();busy.value=true;
+ try{
+  const first=await request(path(),{query:{...props.scope,page:1,pageSize:100}});
+  if(rev!==identityRevision())return;
+  const r=await request(path()+'/front',{method:'PUT',query:{...props.scope,page:1,pageSize:100},data:{ids},ifMatch:first.etag});
+  if(rev!==identityRevision())return;
+  const skipped=Number(r.data.skipped)||0,skipHint=skipped>0?`（已跳过${skipped}项不参与排序：已删除等非展示记录）`:'';
+  if(r.data.changed>0){notice.value='已将选中项移到最前'+skipHint;emit('changed');}
+  else notice.value='所选可排序记录已在最前，无需调整'+skipHint;
+ }catch(e){if(rev===identityRevision())error.value=e.message;}
+ finally{if(rev===identityRevision())busy.value=false;}
+}
 </script>
-<template><el-button :disabled="disabled" @click="open=true;page=1;load()">拖动排序</el-button><el-dialog v-model="open" title="人工展示排序" width="min(780px,94vw)" :close-on-click-modal="false" :show-close="!busy" :close-on-press-escape="!busy"><p class="muted small">按展示顺序排列；不使用搜索筛选或收藏量排行。拖动手柄后自动保存；跨页可填写目标位置。</p><el-alert v-if="error" :title="error" type="error" :closable="false"/><el-alert v-if="notice" :title="notice" type="success" :closable="false"/><p v-if="busy" role="status">正在读取或保存排序…</p><div class="order-dest">跨页目标位置 <el-input-number v-model="target" :min="1" :max="Math.max(1,total)" :precision="0" :disabled="busy"/></div><div v-for="row in rows" :key="row.id" class="order-row" :class="{'drop-over':over===row.id}" @dragover.prevent="over=row.id" @dragleave="over=null" @drop.prevent="drop($event,row)"><button class="order-handle" :disabled="busy" draggable="true" @dragstart="drag($event,row)" @dragend="source=null;over=null" :aria-label="'拖动'+row.name">⠿</button><span>{{row.position}}. {{row.name}}</span><el-button size="small" :disabled="busy||row.position===1" @click="move(row,row.position-1)">上移</el-button><el-button size="small" :disabled="busy||row.position===total" @click="move(row,row.position+1)">下移</el-button><el-button size="small" :disabled="busy" @click="move(row,target)">移至目标位置</el-button></div><el-pagination v-model:current-page="page" :total="total" :page-size="20" :disabled="busy" layout="total,prev,pager,next" @current-change="load"/></el-dialog></template>
-<style scoped>.order-row{display:flex;align-items:center;gap:10px;padding:10px 4px;border-bottom:1px solid #eee}.order-row>span{flex:1;min-width:0;overflow-wrap:anywhere}.order-handle{cursor:grab;flex:none;width:36px;height:36px;border:1px solid #ddd;border-radius:8px;background:white;color:#c4181f;font-size:24px}.drop-over{box-shadow:inset 0 3px #c4181f;background:#fff5f4}.order-dest{display:flex;align-items:center;gap:10px;margin:15px 0}</style>
+<template><div class="move-front"><el-button :disabled="disabled||busy||!selected.length||!canOrder()" :loading="busy" @click="moveToFront">移到最前</el-button><span v-if="!canOrder()" class="muted small">仅管理员/超管可调整排序</span><span v-else-if="selected.length" class="muted small">已选{{selected.length}}项</span><p v-if="error" class="field-error">{{error}}</p><p v-else-if="notice" class="muted small">{{notice}}</p></div></template>
+<style scoped>.move-front{display:inline-flex;align-items:center;gap:10px;flex-wrap:wrap}.field-error{color:#c4181f;font-size:12px;margin:0}</style>

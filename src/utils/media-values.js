@@ -10,6 +10,17 @@ export function checkFile(file){
  // 扩展名和浏览器MIME仅作预检查，实际签名、尺寸和MP4结构由服务端确认。
  return file;
 }
+export function mediaUploadData(file,{watermarkEnabled=true}={}){
+ checkFile(file);if(typeof watermarkEnabled!=='boolean')invalid('请选择有效的图片水印设置');
+ const data=new FormData();data.append('file',file);
+ if(!file.name.toLowerCase().endsWith('.mp4'))data.append('watermarkEnabled',String(watermarkEnabled));
+ return data;
+}
+export function confirmUploadPolicy(result,data){
+ const expected=data.get('watermarkEnabled');
+ if(expected!==null&&result.data?.watermarkEnabled!==(expected==='true'))throw new ApiError('INVALID_MEDIA_POLICY','上传水印设置未确认，请刷新核查媒体',{requestId:result.requestId});
+ return result;
+}
 export function mediaURL(media,type,id){
  if(!media||!validId(media.id)||typeof media.url!=='string'||!Object.hasOwn(ownerTypes,type)||!validId(id))return '';
  try{const u=new URL(media.url,'https://same-origin.invalid');return u.origin==='https://same-origin.invalid'&&u.pathname===`/api/v1/media/${media.id}/content`&&u.searchParams.size===2&&!u.hash&&u.searchParams.get('ownerType')===ownerTypes[type]&&u.searchParams.get('ownerId')===id?u.pathname+u.search:'';}catch{return '';}

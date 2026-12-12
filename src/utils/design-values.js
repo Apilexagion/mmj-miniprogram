@@ -3,12 +3,12 @@ import {validId,requireId,signedOrder} from './material-values.js';
 export const designNames={plans:'设计方案',cases:'装修案例'};
 const kinds=['label','scene','style'];
 export const draftNameField=kind=>({label:'tagNames',scene:'sceneNames',style:'styleNames'})[kind];
-export const emptyDesign=()=>({title:'',description:'',publicDescription:'',sortOrder:0,label:[],scene:[],style:[],tagNames:[],sceneNames:[],styleNames:[]});
+export const emptyDesign=()=>({title:'',description:'',publicDescription:'',area:'',address:'',sortOrder:0,label:[],scene:[],style:[],tagNames:[],sceneNames:[],styleNames:[]});
 function invalid(message='内容响应不完整，请重新读取；已停止保存'){throw new ApiError('INVALID_CONTENT',message);}
 function text(value,max,required=false){if(typeof value!=='string'||[...value].length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)||required&&!value.trim())throw new ApiError('INVALID_INPUT',`请检查必填内容及字符上限（${max}字符）`);return value.trim()||null;}
 export function designDraft(row){
  if(!row||!validId(row.id)||!Object.hasOwn(designNames,row.type)||typeof row.title!=='string'||!(row.description===null||typeof row.description==='string')||!Array.isArray(row.tags)||row.tags.length>100)invalid();
- const value={...emptyDesign(),title:row.title,description:row.description||'',publicDescription:row.type==='plans'?row.publicDescription||'':'',sortOrder:row.sortOrder},seen=new Set();
+ const value={...emptyDesign(),title:row.title,description:row.description||'',publicDescription:row.type==='plans'?row.publicDescription||'':'',area:row.type==='plans'?row.area||'':'',address:row.type==='plans'?row.address||'':'',sortOrder:row.sortOrder},seen=new Set();
  for(const tag of row.tags){if(!tag||!validId(tag.id)||!kinds.includes(tag.kind)||typeof tag.name!=='string'||typeof tag.enabled!=='boolean'||seen.has(tag.id))invalid();seen.add(tag.id);value[tag.kind].push(tag.id);}
  return value;
 }
@@ -19,7 +19,7 @@ function normalize(draft){
  tagIds.sort((a,b)=>BigInt(a)<BigInt(b)?-1:1);
  return{title:text(draft.title,160,true),description:text(draft.description,12000),sortOrder:signedOrder(draft.sortOrder),tagIds,...pending};
 }
-export function designChanges(draft,original,type=original?.type){const next=normalize(draft);if(type==='plans')next.publicDescription=text(draft.publicDescription,1000);if(!original)return next;const before=normalize(designDraft(original));if(type==='plans')before.publicDescription=text(original.publicDescription||'',1000);return Object.fromEntries(Object.entries(next).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(before[key])));}
+export function designChanges(draft,original,type=original?.type){const next=normalize(draft);if(type==='plans'){next.publicDescription=text(draft.publicDescription,1000);next.area=text(draft.area||'',80);next.address=text(draft.address||'',200);}if(!original)return next;const before=normalize(designDraft(original));if(type==='plans'){before.publicDescription=text(original.publicDescription||'',1000);before.area=text(original.area||'',80);before.address=text(original.address||'',200);}return Object.fromEntries(Object.entries(next).filter(([key,value])=>JSON.stringify(value)!==JSON.stringify(before[key])));}
 export function designImage(media,type,ownerId){
  if(!Object.hasOwn(designNames,type)||media?.kind!=='image'||!validId(media.id)||!validId(ownerId)||typeof media.url!=='string'||!media.url.startsWith('/api/v1/media/'))return '';
  try{const url=new URL(media.url,'https://same-origin.invalid');return url.origin==='https://same-origin.invalid'&&url.pathname===`/api/v1/media/${media.id}/content`&&!url.hash&&url.searchParams.size===2&&url.searchParams.get('ownerType')===({plans:'plan',cases:'case'})[type]&&url.searchParams.get('ownerId')===ownerId?url.pathname+url.search:'';}catch{return '';}
