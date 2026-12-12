@@ -1,0 +1,15 @@
+**
+!package.json
+!package-lock.json
+!src/
+!src/**
+!db/
+!db/migrations/
+!db/migrations/*.sql
+!admin-public/
+!admin-public/index.html
+!admin-public/assets/
+!admin-public/assets/**
+!admin-templates/
+!admin-templates/*.xlsx
+!admin-templates/*示例.zip

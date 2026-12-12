@@ -1,0 +1,6 @@
+# 迁移台账校验原始字节；本轮008不随Windows检出转换换行。
+db/migrations/008_home_display.sql -text
+db/migrations/010_watermark.sql -text
+
+# 所有迁移按生产台账原始字节检出，禁止换行转换。
+db/migrations/*.sql -text

@@ -1,0 +1,10 @@
+﻿{
+  "Version": "1",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Action": ["ecs:DescribeSecurityGroupAttribute", "ecs:ModifySecurityGroupRule"],
+      "Resource": "acs:ecs:cn-chengdu:1924879153331498:securitygroup/sg-2vcbxaw5izcch3wx0362"
+    }
+  ]
+}

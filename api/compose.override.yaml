@@ -1,0 +1,14 @@
+# 本机已批准的内网后台入口。保留基础文件的127.0.0.1绑定，不使用0.0.0.0。
+services:
+  api:
+    ports:
+      - "192.168.169.98:13102:13102"
+    environment:
+      DESIGNER_WORKFLOW_ENABLED: 'true'
+      WATERMARK_ENABLED: 'true'
+      ESA_CACHE_ENABLED: 'true'
+      MATERIAL_PARAMETERS_ENABLED: 'true'
+      ADMIN_LAN_HTTP_ORIGINS: "http://127.0.0.1:13102,http://192.168.169.98:13102,http://10.126.126.3:13102"
+      ADMIN_PROXY_HTTPS_ORIGINS: "https://xcx.mmjai.cn"
+
+    volumes: !override [{"type":"bind","source":"E:/MMJ_MP_STORAGE/uploads","target":"/srv/mmj/uploads","bind":{"create_host_path":false}},{"type":"bind","source":"E:/MMJ_MP_STORAGE/logs/mmj_renovation","target":"/srv/mmj/logs","bind":{"create_host_path":false}},{"type":"bind","source":"E:/MMJ_MP_STORAGE/media","target":"/srv/mmj/media","bind":{"create_host_path":false}}]

@@ -1,0 +1,36 @@
+{
+  "name": "mmj-renovation-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "UNLICENSED",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "start": "node --env-file=.env src/server.js",
+    "check": "node scripts/check-all.mjs",
+    "test": "node --test test/*.test.mjs",
+    "db:check": "node src/migrate.js --check",
+    "db:migrate": "node src/migrate.js --apply --confirm-development",
+    "db:watermark:check": "node src/migrate-watermark.js --check",
+    "test:isolated": "node ../Codex_Work_Github/05_Tests/后端审计整改_20261125/隔离回归入口.mjs",
+    "verify": "npm run check && npm test",
+    "db:verify": "npm run db:check && node scripts/runtime-readonly.mjs security",
+    "maintenance:report": "node scripts/runtime-readonly.mjs maintenance"
+  },
+  "dependencies": {
+    "@alicloud/esa20240910": "3.16.2",
+    "@alicloud/openapi-core": "1.0.10",
+    "@darabonba/typescript": "1.0.7",
+    "express": "5.3.0",
+    "fast-xml-parser": "5.12.1",
+    "fflate": "0.8.3",
+    "file-type": "22.2.0",
+    "image-size": "2.0.4",
+    "mp4box": "2.4.1",
+    "multer": "2.5.0",
+    "mysql2": "3.24.6",
+    "sharp": "0.35.5"
+  }
+}
