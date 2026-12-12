@@ -3,3 +3,5 @@
 .header-row image { display: block; width: 55rpx; height: 55rpx; flex: none; }
 .header-row text { font-size: 23rpx; font-weight: 700; letter-spacing: 3rpx; }
 .main-header.dark { background: #443C37; color: #FFFFFF; }
+
+.header-row{padding-left:18px;padding-right:110px;gap:8px}.header-row image{width:28px;height:28px}.header-row text{font-size:12px;letter-spacing:2px}

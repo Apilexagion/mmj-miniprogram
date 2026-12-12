@@ -10,27 +10,20 @@ const auth = require('../../../utils/auth');
 const session = require('../../../utils/session');
 const favorites = require('../../../services/favorites');
 const { updateMainLayout } = require('../../../utils/main-layout');
-const LOCAL_APP_VERSION = '1.7.0';
-function getAppVersion() {
-  try {
-    const { version, envVersion } = wx.getAccountInfoSync().miniProgram;
-    if (typeof version === 'string' && version.trim()) return 'v' + version.trim().replace(/^v/i, '');
-    if (envVersion === 'develop') return 'v' + LOCAL_APP_VERSION;
-  } catch (_) {}
-  return '暂不可用';
-}
+const { createTapGate } = require('../../../utils/tap-gate');
+const { getAppVersion } = require('../../../utils/app-version');
 const guest = { loggedIn: false, verified: false, checking: false, userLabel: '', userId: '', accountCode:'', counts: null, total: null, error: '', requestId: '',region:[],gender:'undisclosed',maskedPhone:'',phoneProvided:false,contactPhoneValid:false,contactCompleted:false,profileCompleted:false,draftRegion:[],draftGenderIndex:0,draftPhone:'',phoneChanged:false };
 const token = () => session.getSession()?.token || '';
 const definition = {
   data: { ...guest, mainTop: 88, safeBottom: 0, appVersion: '', authBusy: false, message: '', editorOpen: false, editorMounted:false,editorClosing:false,menuMounted:false,menuClosing:false,menuView:'', draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy:false,avatarSupported:false,avatarUrl:'',profileNickname:'',profileLoaded:false,saveBusy:false,saveUnknown:false,sceneCount:null,menuPanel:'',historyItems:[],genderLabels:['不透露','男','女'] },
   onLoad() {
-    updateMainLayout(this); this.avatarSequence = 0; this.setData({ appVersion: getAppVersion(), avatarSupported: !!(wx.canIUse && wx.canIUse('button.open-type.chooseAvatar')) });
-    this.sequence = 0; this.authWorking = false; this.identityToken = token();
+    updateMainLayout(this); this.avatarSequence = 0; this.setData({ appVersion: getAppVersion(wx), avatarSupported: !!(wx.canIUse && wx.canIUse('button.open-type.chooseAvatar')) });
+    this.sequence = 0; this.authWorking = false; this.identityToken = token(); this.versionTapGate = createTapGate({ threshold: 5, windowMs: 3000 });
     this.unsubscribe = session.subscribe(() => { const next = token(); if (next === this.identityToken) return; this.identityToken = next; const overlayReset=overlayMotion.reset(this,['editor','menu']); this.sequence++; this.avatarSequence++; this.saveOperation=null; this.resumeEditor=false; this.editorIdentity=''; this.setData({ ...guest, ...overlayReset, saveBusy:false,saveUnknown:false,menuView:'', loggedIn: !!next, message: '', editorOpen: false, draftAvatar: '', draftNickname: '', fieldErrors:form.emptyErrors(),formError:'',nicknameRejected:false,editorScrollTarget:'', avatarBusy: false, avatarUrl:'',profileNickname:'', menuPanel:'', historyItems:[], profileLoaded:false }); if (this.visible && next && !this.authWorking) this.refresh(); });
   },
   onShow() { this.visible = true; this.identityToken = token(); if(this.saveOperation && this.saveOperation.identity===token()){return this.settleSave();} if(this.resumeEditor && this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=false;return;} this.resumeEditor=false;this.setData({ authBusy: this.authWorking, message: '' }); return this.refresh(); },
-  onHide() { this.visible = false; this.sequence++; if(this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=true;if(!this.data.active){this.avatarSequence++;this.setData({avatarBusy:false});}return;} this.resumeEditor=false;this.avatarSequence++; this.setData({ ...guest, ...overlayMotion.reset(this,['editor','menu']),menuView:'', avatarUrl:'',profileNickname:'',profileLoaded:false, menuPanel:'', historyItems:[], message: '', editorOpen: false, draftAvatar: '', draftNickname: '', avatarBusy: false }); },
-  onUnload() { overlayMotion.reset(this,['editor','menu']); this.visible = false; this.sequence++; this.avatarSequence++; if (this.unsubscribe) this.unsubscribe(); },
+  onHide() { this.visible = false; this.versionTapGate?.reset(); this.sequence++; if(this.data.editorOpen && this.editorIdentity===token()){this.resumeEditor=true;if(!this.data.active){this.avatarSequence++;this.setData({avatarBusy:false});}return;} this.resumeEditor=false;this.avatarSequence++; this.setData({ ...guest, ...overlayMotion.reset(this,['editor','menu']),menuView:'', avatarUrl:'',profileNickname:'',profileLoaded:false, menuPanel:'', historyItems:[], message: '', editorOpen: false, draftAvatar: '', draftNickname: '', avatarBusy: false }); },
+  onUnload() { this.versionTapGate?.reset(); overlayMotion.reset(this,['editor','menu']); this.visible = false; this.sequence++; this.avatarSequence++; if (this.unsubscribe) this.unsubscribe(); },
   onResize() { updateMainLayout(this); },
   async refresh() {
     // 系统选择器返回或收藏通知不能覆盖尚未提交的自愿资料草稿。
@@ -66,6 +59,7 @@ const definition = {
   async loadSceneCount(){try{const r=await designs.catalog('plans');if(this.visible)this.setData({sceneCount:r.scenes.length});}catch(_){if(this.visible)this.setData({sceneCount:null});}},
   onScenes(){this.emitSection('plans');},
   onConsultError(){this.setData({message:'微信客服暂未可用，请稍后再试'});},
+  onVersionTap() { if (!this.versionTapGate?.tap()) return; try { const app = getApp(); if (typeof app.requestManualUpdate === 'function') return app.requestManualUpdate(); } catch (_) {} wx.showToast({ title: '更新功能暂不可用', icon: 'none' }); },
   onMenu(e){const name=e.currentTarget.dataset.panel;if(!['history','privacy','about'].includes(name))return;overlayMotion.open(this,'menu',{menuPanel:name,menuView:name,historyItems:name==='history'?historyStore.list().map(row=>({...row,key:row.type+':'+row.id,coverUrl:'',coverFailed:false,coverLoading:true})):[]});if(name==='history')this.loadHistoryCovers();},
   async loadHistoryCovers(){
     const saved=token(),seq=this.historySequence=(this.historySequence||0)+1,rows=this.data.historyItems.slice();

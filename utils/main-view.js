@@ -14,6 +14,7 @@ function createMainView(key, definition) {
       entryOptions: { type: Object, value: {}, observer(value) { if (this.viewReady && key === 'materials' && value.categoryId) this.applyCategoryLink(value.categoryId); if(this.viewReady&&this.onEntryOptions)this.onEntryOptions(value); } }
     },
     data: { ...data, refreshing: false, retainedScrollTop: 0 },
+    pageLifetimes: { resize() { if (onResize) onResize.call(this); } },
     lifetimes: {
       attached() {
         this.viewInstanceId = ++instanceSequence; this.viewReady = true; this.viewLoaded = false; this.viewActive = false; this.favoriteDirty = true; this.contentRevision = contentRefresh.version(key);
@@ -34,9 +35,13 @@ function createMainView(key, definition) {
         if (!active) { if (onHide) onHide.call(this); this.setData({ refreshing: false }); return; }
         this.visible = true;
         const now=Date.now(),day=Math.floor((now+8*3600000)/86400000);const expired = ['home','materials','plans'].includes(key) && (now - (this.contentLoadedAt || 0) >= PUBLIC_CONTENT_TTL_MS || key==='home'&&this.contentDay!==day);
-        if (!this.viewLoaded || this.data.error || expired || this.contentRevision !== contentRefresh.version(key) || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || this.interruptedRead || key === 'profile') this.loadView(onShow);
+        if (!this.viewLoaded || this.data.error || expired || this.contentRevision !== contentRefresh.version(key) || this.data.loading || this.data.categoryLoading || this.data.catalogBusy || this.interruptedRead || key === 'profile') {
+          const refreshPublic = this.flow && (expired || this.contentRevision !== contentRefresh.version(key));
+          this.loadView(refreshPublic ? this.reload : onShow);
+        }
         else {
           if (Object.prototype.hasOwnProperty.call(data, 'authBusy')) this.setData({ authBusy: !!this.authWorking });
+          if (this.renderFlow) this.renderFlow();
           if (this.refreshIdentity) this.refreshIdentity();
           if (this.updateNavigationColor) this.updateNavigationColor(this.data.navSolid);
           if (this.loadFeatured && this.data.featuredLoading) this.loadFeatured();

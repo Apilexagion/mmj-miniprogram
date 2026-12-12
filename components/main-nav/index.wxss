@@ -7,3 +7,5 @@
 .nav-item.active image { transform: translateY(-2rpx); }
 .nav-item image { transition: transform 120ms ease-out; }
 .nav-item:active { background: #F9F4EF; }
+
+.nav-row{height:54px;padding:4px 10px 0}.nav-row .nav-item{height:46px;font-size:11px;gap:3px;padding:2px 0 4px}.nav-item image{width:22px;height:22px}

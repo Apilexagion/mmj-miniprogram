@@ -8,8 +8,9 @@ const all = name => ({ id: '', name });
 function listPage(type) {
   if (!['plans', 'cases'].includes(type)) throw new Error('内容类型无效');
   return {
-    data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, items: [], windowFull:false, loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
-    onLoad() { this.sequence = 0; },
+    data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, items: [], loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
+    onLoad() { this.sequence = 0; require('./main-layout').updateMainLayout(this); },
+    onResize() { require('./main-layout').updateMainLayout(this); this.resizeFlow(); },
     onShow() { this.visible = true; if (this.interruptedRead) return this.resumeList(); if(this.data.page && Date.now() - (this.listLoadedAt || 0) < 300000 && this.listRevision === contentRefresh.version(type)) return; this.listRevision = contentRefresh.version(type); return this.reload(); },
     onHide() { this.visible = false; this.cancelListRead(); this.sequence++; }, onUnload() { this.visible = false; this.cancelListRead(); this.sequence++; },
     query(page, data = this.data) { const q = { page }; for (const key of ['q', 'sceneId', 'styleId']) if (data[key]) q[key] = data[key]; if (data.tagId) q.tagIds = [data.tagId]; return q; },
@@ -24,7 +25,7 @@ function listPage(type) {
     }),
     onFilterChange(event) {
       const key = event.currentTarget.dataset.kind, raw = event.detail.value;
-      if (!['scene', 'style', 'tag'].includes(key) || this.data.catalogBusy || !/^\d+$/.test(String(raw))) return;
+      if (!['scene', 'style', 'tag'].includes(key) || !/^\d+$/.test(String(raw))) return;
       const options = this.data[{ scene: 'scenes', style: 'styles', tag: 'tags' }[key]], row = options[Number(raw)]; if (!row) return;
       this.setData({ [key + 'Id']: row.id }); return this.reload();
     },
@@ -39,16 +40,16 @@ function listPage(type) {
 function detailPage(type) {
   if (!['plans', 'cases'].includes(type)) throw new Error('内容类型无效');
   return {
-    data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] },
+    data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [], area: '', address: '' },
     ...media.methods, ...favorite.methods,
     onLoad(options) { this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, unavailable:true, error: '内容编号无效' }); } },
     onShow() { this.visible = true; if (this.contentId) return this.reload(); },
     onHide() { this.visible = false; this.sequence++; this.hideFavorite(); this.stopVideos(); }, onUnload() { this.visible = false; this.sequence++; this.destroyFavorite(); this.stopVideos(); },
     async reload() {
-      this.nextWindow=false;const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [] });
+      this.nextWindow=false;const seq = ++this.sequence; this.showFavorite(); this.stopVideos(); this.setData({ loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [], area: '', address: '' });
       try {
         const content = await designs.detail(type, this.contentId); if (!this.visible || seq !== this.sequence) return;
-        this.setData({ content: { id: content.id, title: content.title, description: content.description }, images: content.images, videos: content.videos, materials: type === 'plans' ? content.materials : [], labels: content.tags.filter(row => row.kind === 'label'), scenes: content.tags.filter(row => row.kind === 'scene'), styles: content.tags.filter(row => row.kind === 'style') });
+        this.setData({ content: { id: content.id, title: content.title, description: content.description, area: content.area, address: content.address }, images: content.images, videos: content.videos, materials: type === 'plans' ? content.materials : [], labels: content.tags.filter(row => row.kind === 'label'), scenes: content.tags.filter(row => row.kind === 'scene'), styles: content.tags.filter(row => row.kind === 'style'), area: content.area, address: content.address });
         this.loadFavorite();
       } catch (e) { if (this.visible && seq === this.sequence) this.setData(detailError(e,type,this.contentId)); }
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }

@@ -15,7 +15,11 @@ const leases = new WeakMap();
 let initialized = false, restoring = false, storageEnabled = false, taskStorageEnabled = false;
 
 function validUrl(url) {
-  return typeof url === 'string' && /^https:\/\/(esa-api-test\.media\.mmjai\.cn|api-test\.mmjai\.cn|xcx\.mmjai\.cn)\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(url);
+  if (typeof url !== 'string') return false;
+  const legacy = /^https:\/\/(esa-api-test\.media\.mmjai\.cn|api-test\.mmjai\.cn|xcx\.mmjai\.cn)\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(url);
+  if (legacy) return true;
+  const match = /^https:\/\/(esa-api-test\.media\.mmjai\.cn|api-test\.mmjai\.cn|xcx\.mmjai\.cn)\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=plan&ownerId=[1-9][0-9]{0,19}&size=original&public=1&v=([1-9][0-9]{0,9})(?:&wmv=([1-9][0-9]{0,9}))?$/.exec(url);
+  return !!match && Number(match[2]) <= 4294967295 && (!match[3] || Number(match[3]) <= 4294967295);
 }
 function filePrefix() {
   const directory = wx.env?.USER_DATA_PATH;

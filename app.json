@@ -15,8 +15,10 @@
     "navigationBarTitleText": "美美佳电竞空间",
     "navigationBarBackgroundColor": "#C4181F",
     "navigationBarTextStyle": "white",
-    "backgroundColor": "#F5F5F5"
+    "backgroundColor": "#F5F5F5",
+    "pageOrientation": "auto"
   },
   "style": "v2",
-  "sitemapLocation": "sitemap.json"
+  "sitemapLocation": "sitemap.json",
+  "resizable": true
 }

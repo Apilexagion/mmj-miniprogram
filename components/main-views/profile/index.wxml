@@ -1,19 +1,19 @@
 <scroll-view class="view-scroll" style="height:{{viewportHeight}}px" scroll-y="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}" scroll-top="{{retainedScrollTop}}" bindscroll="onViewScroll" refresher-enabled="{{active && hostVisible}}" refresher-triggered="{{refreshing}}" bindrefresherrefresh="onViewRefresh">
 <view class="main-page profile-page">
- <main-header dark="{{true}}"/>
+ <main-header/>
  <view class="profile-cover" style="padding-top:{{mainTop + 22}}px"><view class="profile-line"><button class="avatar-button" bindtap="onOpenEditor" aria-label="编辑个人资料"><image wx:if="{{avatarUrl}}" src="{{avatarUrl}}" mode="aspectFill"/><view wx:else class="avatar-placeholder">美</view></button><view class="identity"><text class="profile-name">{{verified ? userLabel : (loggedIn ? '微信用户' : '未登录')}}</text><view wx:if="{{verified && accountCode}}" class="profile-code-row"><text class="profile-id">客户编号：{{accountCode}}</text><button class="profile-code-copy" bindtap="onCopyCode" aria-label="复制客户编号">复制</button></view><text wx:elif="{{verified}}" class="profile-id">客户编号待更新</text></view><button wx:if="{{loggedIn}}" class="profile-edit" bindtap="onOpenEditor">编辑 ›</button></view>
   <button wx:if="{{!loggedIn}}" class="profile-login" bindtap="onLogin" disabled="{{authBusy}}" loading="{{authBusy}}">使用微信登录</button>
   <view class="profile-metrics"><button class="metric" bindtap="onFavorites"><text class="metric-number">{{verified ? total : '—'}}</text><text>我的收藏</text></button><button class="metric" bindtap="onScenes"><text class="metric-number">{{sceneCount === null ? '—' : sceneCount}}</text><text>空间场景</text></button></view>
  </view>
  <view class="profile-body"><view wx:if="{{checking}}" class="profile-notice">正在加载个人资料…</view><view wx:if="{{error}}" class="profile-notice"><text class="error">{{error}}</text><button class="retry" bindtap="refresh">重试</button></view><text wx:if="{{message}}" class="profile-notice">{{message}}</text>
- <view wx:if="{{verified && profileLoaded}}" class="profile-summary {{!contactCompleted ? 'contact-incomplete' : ''}}" bindtap="onOpenEditor"><text class="summary-title">{{contactCompleted ? '我的资料' : '完善联系信息'}}</text><text>{{region.length ? region[0]+' · '+region[1]+' · '+region[2] : '地区未填写'}} · {{gender === 'male' ? '男' : gender === 'female' ? '女' : '性别不透露'}}</text><text>{{maskedPhone ? '联系电话 ' + maskedPhone + '' : '联系电话未填写'}}</text><text wx:if="{{!contactCompleted}}" class="summary-contact-hint">请填写联系电话和所在地区，方便我们为您提供更合适的装修服务。</text><text class="summary-action">{{contactCompleted ? '编辑资料' : '去完善'}} ›</text></view>
+ <view wx:if="{{verified && profileLoaded}}" class="profile-summary {{!contactCompleted ? 'contact-incomplete' : ''}}" bindtap="onOpenEditor"><text class="summary-title">{{contactCompleted ? '我的资料' : '完善联系信息'}}</text><text>{{region.length ? region[0]+' · '+region[1]+' · '+region[2] : '地区未填写'}} · {{gender === 'male' ? '男' : gender === 'female' ? '女' : '性别不透露'}}</text><text>{{maskedPhone ? '联系电话 ' + maskedPhone + '' : '联系电话未填写'}}</text><text class="summary-action">{{contactCompleted ? '编辑资料' : '去完善'}} ›</text></view>
  <view class="profile-menu">
   <button class="menu-row" bindtap="onFavorites"><view class="menu-icon"><image src="/assets/界面/收藏.svg"/></view><text class="grow">我的收藏</text><text wx:if="{{verified}}" class="menu-value">{{total}}</text><text class="menu-arrow">›</text></button>
   <button class="menu-row" open-type="contact" binderror="onConsultError"><view class="menu-icon"><image src="/assets/界面/咨询.svg"/></view><text class="grow">联系我们</text><text class="menu-arrow">›</text></button>
   <button class="menu-row" data-panel="history" bindtap="onMenu"><view class="menu-icon"><image src="/assets/界面/记录.svg"/></view><text class="grow">浏览记录</text><text class="menu-arrow">›</text></button>
   <button class="menu-row" data-panel="privacy" bindtap="onMenu"><view class="menu-icon"><image src="/assets/界面/隐私.svg"/></view><text class="grow">账号与隐私</text><text class="menu-arrow">›</text></button>
-  <button class="menu-row" data-panel="about" bindtap="onMenu"><view class="menu-icon"><image src="/assets/界面/关于.svg"/></view><text class="grow">关于美美佳</text><text class="menu-arrow">›</text></button>
- </view><button wx:if="{{loggedIn}}" class="logout-button profile-logout" bindtap="onLogout" loading="{{authBusy}}" disabled="{{authBusy}}">退出登录</button></view>
+  <button class="menu-row" data-panel="about" bindtap="onMenu"><view class="menu-icon"><image src="/assets/界面/关于.svg"/></view><text class="grow">关于</text><text class="menu-arrow">›</text></button>
+ </view><view wx:if="{{loggedIn}}" class="profile-logout-spacer"></view><button wx:if="{{loggedIn}}" class="logout-button profile-logout" bindtap="onLogout" loading="{{authBusy}}" disabled="{{authBusy}}">退出登录</button></view>
 </view></scroll-view>
 <view wx:if="{{editorMounted || menuMounted}}" class="main-page overlay-host">
  <view wx:if="{{editorMounted}}" class="sheet-mask {{editorClosing ? 'motion-closing' : ''}}" catchtap="onEditorMask">
@@ -32,19 +32,19 @@
    <button wx:if="{{saveUnknown}}" bindtap="onCheckSavedProfile">重新读取已保存资料</button><view class="sheet-bottom"><button class="secondary-button" bindtap="onCloseEditor" disabled="{{saveBusy && !saveUnknown || editorClosing}}">{{saveUnknown ? '取消编辑（不撤销已提交请求）' : '取消'}}</button><button class="primary-button" bindtap="onSaveProfile" loading="{{saveBusy}}" disabled="{{saveBusy || avatarBusy || editorClosing}}">保存资料</button></view>
   </view>
  </view>
-<view wx:if="{{menuMounted}}" class="sheet-mask {{menuClosing ? 'motion-closing' : ''}}" catchtap="onCloseMenu"><view class="sheet menu-sheet {{menuView === 'about' ? 'about-sheet' : ''}}" style="padding-bottom:calc(30rpx + {{safeBottom}}px)" catchtap="onSheetTap"><view wx:if="{{menuClosing}}" class="sheet-closing-shield" catchtap="onSheetTap" catchtouchmove="onSheetTap"/><view class="sheet-top"><text class="sheet-title">{{menuView === 'history' ? '浏览记录' : menuView === 'privacy' ? '账号与隐私' : '关于美美佳'}}</text><button class="sheet-close" aria-label="关闭弹窗" bindtap="onCloseMenu">×</button></view>
+<view wx:if="{{menuMounted}}" class="sheet-mask {{menuClosing ? 'motion-closing' : ''}}" catchtap="onCloseMenu"><view class="sheet menu-sheet {{menuView === 'about' ? 'about-sheet' : ''}}" style="padding-bottom:calc(30rpx + {{safeBottom}}px)" catchtap="onSheetTap"><view wx:if="{{menuClosing}}" class="sheet-closing-shield" catchtap="onSheetTap" catchtouchmove="onSheetTap"/><view class="sheet-top"><text class="sheet-title">{{menuView === 'history' ? '浏览记录' : menuView === 'privacy' ? '账号与隐私' : '关于'}}</text><button class="sheet-close" aria-label="关闭弹窗" bindtap="onCloseMenu">×</button></view>
  <scroll-view scroll-y="{{true}}" class="menu-scroll {{menuView === 'about' ? 'about-scroll' : ''}}">
  <block wx:if="{{menuView === 'history'}}"><text class="menu-explanation">最近50项浏览记录仅保存在本机，按账号区分。</text><view wx:for="{{historyItems}}" wx:key="key" class="history-row"><button class="history-title" data-type="{{item.type}}" data-id="{{item.id}}" bindtap="onHistoryOpen"><image wx:if="{{item.coverUrl && !item.coverFailed}}" class="history-cover" src="{{item.coverUrl}}" mode="aspectFill" data-type="{{item.type}}" data-id="{{item.id}}" binderror="onHistoryImageError"/><view wx:else class="history-cover history-placeholder">{{item.coverLoading ? '加载中' : '暂无图片'}}</view><view class="history-copy"><text class="history-kind">{{item.type === 'materials' ? '材料' : '方案'}}</text><text class="history-name">{{item.title}}</text></view><text class="history-arrow">›</text></button><button class="history-remove" data-type="{{item.type}}" data-id="{{item.id}}" catchtap="onHistoryRemove">删除</button></view><text wx:if="{{!historyItems.length}}" class="menu-explanation">{{loggedIn ? '暂无浏览记录' : '登录后可查看本机记录'}}</text><button wx:if="{{historyItems.length}}" class="secondary-button" bindtap="onHistoryClear">清空本机记录</button></block>
  <block wx:elif="{{menuView === 'privacy'}}"><text class="menu-explanation">微信身份用于登录，收藏保存在服务端。你提交的头像、昵称经内容安全检查后，与联系资料保存在公司本地服务器。性别选填；主动保存联系资料时需手填联系电话并选择所在地区，用于业务联系及所在地区相关服务，不获取GPS位置。电话默认脱敏显示，格式校验不代表号码真实性或实名认证。可在个人资料修改；删除申请渠道请查看微信隐私保护指引。联系资料不公开。浏览记录仅存本机并按账号区分，退出会撤销当前会话。</text><button class="privacy-action" bindtap="onManageProfile">管理个人资料</button><button class="privacy-action" bindtap="onPrivacyContract">查看微信用户隐私保护指引</button><button class="privacy-action" bindtap="onHistoryClear">清除本人本机浏览记录</button></block>
  <block wx:else>
   <view class="about-card">
    <view class="about-brand"><image class="about-logo" src="/assets/首页/美美佳透明标志.png" mode="aspectFit"/><view class="about-heading"><text class="about-name">美美佳装饰</text><text class="about-position">装修材料 · 空间设计 · 灵感展示</text></view></view>
-   <text class="about-description">便捷浏览装修材料与空间设计方案，发现适合自己的装修灵感。</text>
+
    <view class="about-links"><button class="about-link" data-section="materials" bindtap="onAboutSection"><text>选材</text><text class="about-arrow">›</text></button><button class="about-link" data-section="plans" bindtap="onAboutSection"><text>灵感</text><text class="about-arrow">›</text></button></view>
    <button class="about-contact" open-type="contact" binderror="onConsultError">联系我们</button>
-   <view class="about-version"><text>版本号</text><text class="about-version-value">{{appVersion}}</text></view>
+   <view class="about-version"><text>版本号</text><button class="about-version-value" bindtap="onVersionTap" aria-label="版本号，连续点击五次打开更新">{{appVersion}}</button></view>
   </view>
-  <text class="about-disclosure">技术测试方案及示意图不代表实际装修作品，请以内容标识为准。</text>
+
  </block>
  </scroll-view></view></view>
 

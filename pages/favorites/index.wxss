@@ -1,3 +1,4 @@
+@import "../../styles/main.wxss";
 page{background:#FBFAF8;color:#242220}button{margin:0;padding:0;line-height:1.4;background:none}button::after{border:0}.favorites-page{padding:40rpx}.page-title{display:block;font-size:56rpx;font-weight:750;margin:0 0 28rpx}.result-summary{display:block;color:#8F8983;font-size:23rpx;margin-bottom:26rpx}.result-summary text{color:#C4181F;font-weight:700}.material-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24rpx}.product-card{min-width:0}.product-photo{height:322rpx;position:relative;border-radius:34rpx;overflow:hidden;background:#EEEAE5}.product-photo image,.design-photo image{width:100%;height:100%}.placeholder{display:flex;align-items:center;justify-content:center;color:#8F8983;height:100%;background:#EEEAE5;font-size:22rpx}.product-title{display:block;margin:18rpx 2rpx 10rpx;font-size:24rpx;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.product-desc{display:block;color:#8F8983;font-size:21rpx;line-height:1.6;overflow:hidden;text-overflow:ellipsis}.design-list{display:flex;flex-direction:column;gap:26rpx;margin-top:30rpx}.design-card{border-radius:34rpx;background:white;overflow:hidden;box-shadow:0 6rpx 28rpx #24222006}.design-photo{height:360rpx;position:relative}.design-label{position:absolute;left:20rpx;top:20rpx;background:#FFFFFFEB;border-radius:10rpx;padding:8rpx 14rpx;font-size:19rpx}.design-info{padding:24rpx;display:flex;gap:16rpx;align-items:center}.design-copy{flex:1;min-width:0}.design-title{display:block;font-size:29rpx;font-weight:700;margin-bottom:10rpx}.empty-state{padding:100rpx 20rpx;text-align:center;display:flex;align-items:center;flex-direction:column}.empty-symbol{color:#C4181F;background:#F8EEEC;border-radius:50%;width:120rpx;height:120rpx;font-size:70rpx;line-height:110rpx;margin-bottom:32rpx}.empty-title{font-size:32rpx;font-weight:700;margin-bottom:20rpx}.muted{font-size:24rpx;color:#8F8983;line-height:1.8}.mobile-primary{margin-top:32rpx;background:#C4181F;color:white;padding:24rpx 36rpx;border-radius:22rpx;font-size:25rpx}.error-card{padding:32rpx;background:white;border-radius:28rpx;color:#C4181F}.error-card button,.load-more{margin-top:24rpx;font-size:24rpx;color:#C4181F}.legacy-case{display:flex;justify-content:space-between;margin-top:24rpx}
 .back-entry{color:#8F8983;font-size:23rpx;margin-bottom:18rpx!important;text-align:left}
 
@@ -10,3 +11,20 @@ page{background:#FBFAF8;color:#242220}button{margin:0;padding:0;line-height:1.4;
 .designer-byline{display:flex;align-items:baseline;gap:10rpx;margin:8rpx 0 14rpx;font-size:22rpx;line-height:1.6;}
 .designer-label,.designer-separator{flex:none;color:#8F8983;}.designer-separator{color:#D3C8BD;}
 .designer-name{min-width:0;color:#514C46;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+
+
+.flow-canvas{position:relative!important;display:block!important;width:100%;min-height:1px;overflow:hidden}
+.flow-canvas .flow-card{position:absolute!important;box-sizing:border-box;display:block;margin:0;border:0;border-radius:12px;background:#fff;overflow:hidden}
+.flow-canvas .card-cover,.flow-canvas .design-photo{width:100%;border-radius:12px 12px 0 0;min-height:0;background:#eeeae5}
+.flow-canvas .card-copy,.flow-canvas .design-info{padding:9px 10px;display:block}
+.flow-canvas .card-title{font-size:14px;line-height:21px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-weight:600}
+.flow-canvas .card-desc,.flow-canvas .designer-byline{font-size:11px;line-height:16px;margin:4px 0;color:#888}
+.flow-canvas .favorite-toggle,.main-page .flow-canvas .favorite-toggle{position:absolute;top:8px;right:8px;width:30px;height:30px;border:0;background:rgba(255,255,255,.9)}
+.flow-canvas .favorite-toggle image{width:17px!important;height:17px!important}
+.flow-canvas .design-copy{padding-right:0}.flow-canvas .cover-empty{font-size:11px;min-height:0}
+.channel-row{display:flex;align-items:center;gap:24px;font-size:15px;margin:0 0 18px;color:#888}
+.channel-row .channel-active{color:#242220;font-weight:600;border-bottom:2px solid #c4181f;padding-bottom:7px}
+
+.flow-card .card-cover image{width:100%;height:100%}.flow-card .favorite-toggle image{width:17px;height:17px}
+
+.favorites-page{padding-left:14px;padding-right:14px}.flow-card .card-cover{position:relative}

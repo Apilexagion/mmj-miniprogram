@@ -2,102 +2,414 @@ const { createMainView } = require('../../../utils/main-view');
 const materials = require('../../../services/materials');
 const overlayMotion = require('../../../utils/overlay-motion');
 const { updateMainLayout } = require('../../../utils/main-layout');
+const { viewport } = require('../../../utils/viewport');
 const cardFavorites = require('../../../utils/card-favorites');
 const all = name => ({ id: '', name });
+const COVER_RETRY_DELAY = 1000;
+const COVER_RETRY_LIMIT = 5;
+const COVER_RETRY_MAX_ACTIVE = 2;
+const COVER_RETRY_JITTER = 120;
+
+function toMap(values) { return Object.fromEntries((values || []).map(value => [value, true])); }
+function withSelectionMaps(patch, current) {
+  const brands = patch.brandIds !== undefined ? patch.brandIds : current.brandIds;
+  const specs = patch.filter1Values !== undefined ? patch.filter1Values : current.filter1Values;
+  const materials = patch.filter2Values !== undefined ? patch.filter2Values : current.filter2Values;
+  return { ...patch, selectedBrands: toMap(brands), selectedSpecs: toMap(specs), selectedMaterials: toMap(materials) };
+}
+function activeCount(data) { return (data.q ? 1 : 0) + (data.categoryId && data.categoryId !== data.primaryId ? 1 : 0) + (data.brandIds || []).length + (data.filter1Values || []).length + (data.filter2Values || []).length; }
+function groupSpecs(values, counts = {}) {
+  const groups = [
+    { label: '全部规格', values: [] }, { label: '大规格', values: [] }, { label: '主流中大', values: [] },
+    { label: '常规规格', values: [] }, { label: '小规格 / 长条', values: [] }, { label: '其他规格', values: [] },
+  ];
+  for (const raw of values || []) {
+    const value = String(raw);
+    if (value === '不限') { groups[0].values.push(value); continue; }
+    const nums = (value.match(/\d+/g) || []).map(Number);
+    const max = nums.length ? Math.max(...nums) : 0;
+    let index = 5;
+    if (/[×xX]/.test(value) && nums.length >= 2) index = max >= 1200 ? 1 : max >= 750 ? 2 : max >= 600 ? 3 : 4;
+    else if (/长条|条形/.test(value)) index = 4;
+    groups[index].values.push(value);
+  }
+  return groups.filter(group => group.values.length).map(group => ({ label: group.label, items: group.values.map(value => ({ value, count: Number(counts[value]) || 0 })) }));
+}
+function scopedFilter(directory, categoryId, primaryId) {
+  return directory.filters.find(row => row.categoryId === categoryId) || directory.filters.find(row => row.categoryId === primaryId) || {};
+}
+function draftOptions(directory, primaryId, categoryId) {
+  const primary = directory.categories.find(row => row.id === primaryId) || null;
+  const filter = scopedFilter(directory, categoryId, primaryId);
+  return {
+    draftSecondaryOptions: [all('全部品类'), ...(primary?.children || [])],
+    draftBrandOptions: directory.brands,
+    draftSpecGroups: groupSpecs(filter.filter1Values, filter.filter1Counts),
+    draftMaterialGroups: groupSpecs(filter.filter2Values, filter.filter2Counts),
+    draftFilter1Label: filter.filter1Label || '规格/尺寸', draftFilter2Label: filter.filter2Label || '材质/类型',
+    draftHint: filter.filter1Values?.length ? '' : '当前分类未配置规格筛选',
+  };
+}
+
 const definition = {
-  data: { ...cardFavorites.initial, draftFieldErrors:{category:"",filter1:"",filter2:""},specScrollTarget:"", filter1Values:[],filter2Values:[],draftFilter1Values:[],draftFilter2Values:[],sort:'default', mainTop: 88, safeBottom: 0, railOpen: true, filterOpen: false, filterMounted:false,filterClosing:false, listMode: false, draftCategoryId: '', draftFilter1: '', draftFilter2: '', draftSecondaryIndex: 0, draftFilter1Index: 0, draftFilter2Index: 0, draftFilter1Label: '', draftFilter2Label: '', draftFilter1Options: ['不限'], draftFilter2Options: ['不限'], draftBusy: false, draftError: '', currentCategory: '全部材料', currentBrand: '', selectedFilters: [], keywordInput: '', q: '', primaryId: '', categoryId: '', brandId: '', filter1: '', filter2: '',
-    primaryOptions: [all('全部分类')], secondaryOptions: [all('全部子分类')], brandOptions: [all('全部品牌')], primaryIndex: 0, secondaryIndex: 0, brandIndex: 0,
-    filter1Options: ['不限'], filter2Options: ['不限'], filter1Index: 0, filter2Index: 0, filter1Label: '', filter2Label: '', filterHint: '',
-    items: [], windowFull:false, page: 0, total: 0, hasMore: false, loading: false, loadingMore: false, catalogBusy: false, error: '', requestId: '' },
+  data: {
+    ...cardFavorites.initial,
+    mainTop: 88, safeBottom: 0, railOpen: true, railExpandedId: '', railScrollTop: 0, flowReflow: false,
+    filterOpen: false, filterMounted: false, filterClosing: false, draftBusy: false, draftError: '',
+    draftPrimaryId: '', draftCategoryId: '', draftBrandIds: [], draftSelectedBrands: {},
+    draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {},
+    draftSecondaryOptions: [all('全部品类')], draftBrandOptions: [], draftSpecGroups: [], draftMaterialGroups: [],
+    draftFilter1Label: '规格/尺寸', draftFilter2Label: '材质/类型', draftHint: '',
+    primaryId: '', categoryId: '', brandIds: [], filter1Values: [], filter2Values: [],
+    selectedBrands: {}, selectedSpecs: {}, selectedMaterials: {},
+    primaryOptions: [all('全部分类')], secondaryOptions: [all('全部品类')], brandOptions: [],
+    specGroups: [], materialGroups: [], filter1Label: '规格/尺寸', filter2Label: '材质/类型', filterHint: '',
+    selectedFilters: [], appliedFilterCount: 0, currentPrimary: '全部材料', currentCategory: '全部材料',
+    q: '', keywordInput: '', sort: 'default',
+    items: [], page: 0, total: 0, hasMore: false, loading: false, loadingMore: false, catalogBusy: false, error: '', requestId: '',
+    staleResults: false, flowHeight: 0, showBackTop: false, backTopAnimating: false,
+  },
   ...cardFavorites.methods,
-  onLoad(options = {}) { this.sequence = 0; this.draftSequence = 0; this.directory = null; this.pendingPage = null; updateMainLayout(this); this.initCardFavorites('materials'); this.initialCategoryId = ''; if (options.categoryId) { try { this.initialCategoryId = materials.checkId(options.categoryId); } catch (_) {} } },
-  onShow() { return this.resumeList(); },
-  onHide() { this.visible = false; this.cancelListRead(); this.sequence++; this.draftSequence++; this.pendingPage = null; this.hideCardFavorites(); this.setData({ ...overlayMotion.reset(this,['filter']), filterOpen: false, draftBusy: false, draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:'' }); },
-  onUnload() { overlayMotion.reset(this,['filter']); this.visible = false; this.cancelListRead(); this.sequence++; this.pendingPage = null; this.destroyCardFavorites(); },
-  onResize() { updateMainLayout(this); },
-  query(page, data = this.data) { const query = { page }; for (const key of ['q','categoryId','brandId'])if(data[key])query[key]=data[key];for(const key of ['filter1Values','filter2Values'])if(data[key].length)query[key]=data[key];query.sort=data.sort;return query; },
+  pulseFlow() {
+    clearTimeout(this.flowPulseTimer);
+    this.setData({ flowReflow: true });
+    this.flowPulseTimer = setTimeout(() => this.setData({ flowReflow: false }), 340);
+  },
+  clearCoverRetries() {
+    for (const timer of (this.coverRetries || new Map()).values()) clearTimeout(timer);
+    this.coverRetries?.clear();
+    this.coverRetryQueue = [];
+    this.coverRetryActive = new Set();
+  },
+  cancelCoverRetry(id) {
+    clearTimeout(this.coverRetries?.get(id));
+    this.coverRetries?.delete(id);
+    this.coverRetryQueue = (this.coverRetryQueue || []).filter(job => job.id !== id);
+    this.coverRetryActive?.delete(id);
+  },
+  drainCoverRetryQueue() {
+    if (!this.visible || this.data.staleResults) return;
+    if (!this.coverRetryQueue) this.coverRetryQueue = [];
+    if (!this.coverRetryActive) this.coverRetryActive = new Set();
+    while (this.coverRetryActive.size < COVER_RETRY_MAX_ACTIVE && this.coverRetryQueue.length) {
+      const job = this.coverRetryQueue.shift();
+      const i = this.data.items.findIndex(item => item.id === job.id && item.coverUrl === job.url);
+      const current = this.data.items[i];
+      if (i < 0 || !current.coverFailed || (current.coverAttempt || 0) !== job.attempt || this.coverRetryActive.has(job.id)) continue;
+      this.coverRetryActive.add(job.id);
+      this.setData({
+        ['items[' + i + '].coverFailed']: false,
+        ['items[' + i + '].coverRetrying']: true,
+        ['items[' + i + '].coverAttempt']: job.attempt + 1,
+      });
+    }
+  },
+  releaseCoverRetry(id, attempt) {
+    const current = (this.data.items || []).find(row => row.id === id);
+    if (!current || (attempt !== undefined && Number(attempt) !== (current.coverAttempt || 0))) return;
+    if (this.coverRetryActive?.delete(id)) this.drainCoverRetryQueue();
+  },
+  resetFailedCovers() {
+    this.clearCoverRetries();
+    this.flow?.clearCoverState?.();
+    const patch = {};
+    (this.data.items || []).forEach((row, i) => {
+      if (!row.coverFailed && !row.coverAttempt && !row.coverRetrying) return;
+      patch['items[' + i + '].coverFailed'] = false;
+      patch['items[' + i + '].coverAttempt'] = 0;
+      patch['items[' + i + '].coverRetrying'] = false;
+    });
+    if (Object.keys(patch).length) this.setData(patch);
+  },
+  scheduleCoverRetry(index, row, url) {
+    if (!this.coverRetries) this.coverRetries = new Map();
+    if (!this.coverRetryQueue) this.coverRetryQueue = [];
+    const key = row.id, attempt = row.coverAttempt || 0;
+    clearTimeout(this.coverRetries.get(key));
+    this.coverRetryQueue = this.coverRetryQueue.filter(job => job.id !== key);
+    // 1秒基准 + 位置/次数错峰，避免整屏失败卡片在同一时刻一起重试。
+    const delay = COVER_RETRY_DELAY + (index % 8) * COVER_RETRY_JITTER + (attempt % 3) * 40;
+    const timer = setTimeout(() => {
+      if (this.coverRetries?.get(key) !== timer) return;
+      this.coverRetries.delete(key);
+      if (!this.visible || this.data.staleResults) return;
+      const i = this.data.items.findIndex(item => item.id === key && item.coverUrl === url);
+      const current = this.data.items[i];
+      if (i < 0 || !current.coverFailed || (current.coverAttempt || 0) !== attempt) return;
+      this.coverRetryQueue.push({ id: key, url, attempt });
+      this.drainCoverRetryQueue();
+    }, delay);
+    this.coverRetries.set(key, timer);
+  },
+  resetRailScroll() {
+    if (this.data.railScrollTop !== 0) { this.setData({ railScrollTop: 0 }); return; }
+    this.setData({ railScrollTop: 1 }, () => wx.nextTick(() => this.setData({ railScrollTop: 0 })));
+  },
+  onLoad(options = {}) {
+    this.sequence = 0; this.draftSequence = 0; this.directory = null; this.draftDirectory = null; this.coverRetries = new Map();
+    this.pendingPage = null; updateMainLayout(this); this.initCardFavorites('materials');
+    this.initialCategoryId = '';
+    if (options.categoryId) { try { this.initialCategoryId = materials.checkId(options.categoryId); } catch (_) {} }
+  },
+  onShow() { this.resetFailedCovers(); return this.resumeList(); },
+  onHide() { this.stopBackTopScroll(); this.clearCoverRetries(); this.visible = false; this.cancelListRead(); this.sequence = (this.sequence || 0) + 1; this.draftSequence = (this.draftSequence || 0) + 1; this.pendingPage = null; this.hideCardFavorites(); this.setData({ ...overlayMotion.reset(this, ['filter']), filterOpen: false, draftBusy: false, draftError: '' }); },
+  onUnload() { overlayMotion.reset(this, ['filter']); this.stopBackTopScroll(); this.clearCoverRetries(); this.visible = false; this.cancelListRead(); clearTimeout(this.flowPulseTimer); this.sequence = (this.sequence || 0) + 1; this.draftSequence = (this.draftSequence || 0) + 1; this.pendingPage = null; this.destroyCardFavorites(); },
+  onResize() { updateMainLayout(this); this.resizeFlow(); },
+  query(page, data = this.data) {
+    const query = { page, sort: data.sort };
+    if (data.q) query.q = data.q;
+    if (data.categoryId || data.primaryId) query.categoryId = data.categoryId || data.primaryId;
+    if (data.brandIds?.length) query.brandIds = data.brandIds;
+    if (data.filter1Values?.length) query.filter1Values = data.filter1Values;
+    if (data.filter2Values?.length) query.filter2Values = data.filter2Values;
+    return query;
+  },
   applyCatalog(directory) {
-    let { primaryId, categoryId, brandId, filter1, filter2 } = this.data;
-    // 首页快捷分类仅复用原筛选逻辑，不改变列表视觉或接口契约。
+    let { primaryId, categoryId } = this.data;
     if (this.initialCategoryId) {
       const initial = materials.findCategory(directory, this.initialCategoryId);
-      if (initial) { primaryId = initial.parentId || initial.id; categoryId = initial.id; }
+      if (initial) { primaryId = initial.parentId || initial.id; categoryId = initial.id; this.data.railExpandedId = primaryId; }
       this.initialCategoryId = '';
     }
-    const primary = directory.categories.find(row => row.id === primaryId);
-    if (!primary) { primaryId = ''; categoryId = ''; filter1 = ''; filter2 = ''; }
-    else if (categoryId !== primaryId && !primary.children.some(row => row.id === categoryId)) { categoryId = primaryId; filter1 = ''; filter2 = ''; }
-    const current = materials.findCategory(directory, categoryId), exactChild = current && current.parentId !== null;
-    const filter = exactChild ? directory.filters.find(row => row.categoryId === categoryId) : null;
-    const labels = [filter?.filter1Label || '', filter?.filter2Label || ''];
-    const options = [labels[0] ? ['不限', ...filter.filter1Values] : ['不限'], labels[1] ? ['不限', ...filter.filter2Values] : ['不限']];
-    if (!options[0].slice(1).includes(filter1) || labels[0] !== this.data.filter1Label) filter1 = '';
-    if (!options[1].slice(1).includes(filter2) || labels[1] !== this.data.filter2Label) filter2 = '';
-    if (!directory.brands.some(row => row.id === brandId)) brandId = '';
-    const primaryOptions = [{...all('全部分类'),count:directory.categories.reduce((n,r)=>n+r.count,0)}, ...directory.categories], secondaryOptions = [all('全部子分类'), ...(primary?.children || [])], brandOptions = [all('全部品牌'), ...directory.brands];
+    const primary = directory.categories.find(row => row.id === primaryId) || null;
+    if (!primary) { primaryId = ''; categoryId = ''; }
+    else if (categoryId !== primaryId && !primary.children.some(row => row.id === categoryId)) categoryId = primaryId;
+    const current = materials.findCategory(directory, categoryId) || primary;
+    const filter = scopedFilter(directory, categoryId, primaryId);
+    const brandOptions = directory.brands;
+    const validBrands = this.data.brandIds.filter(id => brandOptions.some(row => row.id === id));
+    const valid1 = this.data.filter1Values.filter(value => filter.filter1Values?.includes(value));
+    const valid2 = this.data.filter2Values.filter(value => filter.filter2Values?.includes(value));
+    const primaryOptions = [{ ...all('全部分类'), count: directory.categories.reduce((n, row) => n + row.count, 0) }, ...directory.categories];
+    const secondaryOptions = [all('全部品类'), ...(primary?.children || [])];
+    let railExpandedId = this.data.railExpandedId;
+    if (railExpandedId && !primaryOptions.some(row => row.id === railExpandedId)) railExpandedId = '';
+    const selectedFilters = [
+      this.data.q && { key: 'q', value: '', label: '搜索：' + this.data.q },
+      current && categoryId && { key: 'categoryId', value: current.id, label: '分类：' + current.name },
+      ...validBrands.map(id => ({ key: 'brandId', value: id, label: '品牌：' + (brandOptions.find(row => row.id === id)?.name || id) })),
+      ...valid1.map(value => ({ key: 'filter1Values', value, label: (filter.filter1Label || '规格') + '：' + value })),
+      ...valid2.map(value => ({ key: 'filter2Values', value, label: (filter.filter2Label || '材质') + '：' + value })),
+    ].filter(Boolean);
     this.directory = directory;
-    const v1=this.data.filter1Values.filter(v=>options[0].includes(v)&&labels[0]===this.data.filter1Label),v2=this.data.filter2Values.filter(v=>options[1].includes(v)&&labels[1]===this.data.filter2Label);
-    this.setData({ filter1Values:v1,filter2Values:v2,primaryId, categoryId, brandId, filter1, filter2, primaryOptions, secondaryOptions, brandOptions, currentCategory: current?.name || primary?.name || '全部材料', currentBrand: brandOptions.find(row => row.id === brandId)?.name || '', selectedFilters: [this.data.q && {key:'q',value:'',label:'搜索：'+this.data.q}, brandId && {key:'brandId',value:'',label:brandOptions.find(row=>row.id===brandId)?.name}, ...v1.map(v=>({key:'filter1Values',value:v,label:labels[0]+'：'+v})),...v2.map(v=>({key:'filter2Values',value:v,label:labels[1]+'：'+v}))].filter(Boolean),
-      primaryIndex: Math.max(0, primaryOptions.findIndex(row => row.id === primaryId)), secondaryIndex: Math.max(0, secondaryOptions.findIndex(row => row.id === categoryId)), brandIndex: Math.max(0, brandOptions.findIndex(row => row.id === brandId)),
-      filter1Label: labels[0], filter2Label: labels[1], filter1Options: options[0], filter2Options: options[1], filter1Index: filter1 ? options[0].slice(1).indexOf(filter1) + 1 : 0, filter2Index: filter2 ? options[1].slice(1).indexOf(filter2) + 1 : 0,
-      filterHint: !exactChild ? '选择具体二级分类后，可使用对应行业属性筛选' : filter?.valuesTruncated ? '当前显示前100个属性候选值' : '' });
+    const patch = withSelectionMaps({
+      primaryId, categoryId, railExpandedId, brandIds: validBrands, filter1Values: valid1, filter2Values: valid2,
+      primaryOptions, secondaryOptions, brandOptions,
+      specGroups: groupSpecs(filter.filter1Values, filter.filter1Counts), materialGroups: groupSpecs(filter.filter2Values, filter.filter2Counts),
+      filter1Label: filter.filter1Label || '规格/尺寸', filter2Label: filter.filter2Label || '材质/类型',
+      filterHint: filter.filter1Values?.length ? '' : '当前分类未配置规格筛选',
+      selectedFilters, currentPrimary: primary?.name || '全部材料', currentCategory: current?.name || '全部材料',
+    }, { brandIds: validBrands, filter1Values: valid1, filter2Values: valid2 });
+    patch.appliedFilterCount = activeCount({ ...this.data, ...patch });
+    this.setData(patch);
   },
   showError(e) { this.setData({ error: e.code === 'AMBIGUOUS_FILTER' ? '请选择具体规格后重试' : e.message || '材料加载失败', requestId: e.requestId || '' }); },
-  choose(event, options) { const value = event.detail.value; if (!/^\d+$/.test(String(value))) return null; const index = Number(value); return Number.isSafeInteger(index) && index < options.length ? options[index] : null; },
-  onPrimaryChange(event) { const row = this.choose(event, this.data.primaryOptions); if (!row) return; this.setData({ primaryId: row.id, categoryId: row.id, filter1: '', filter2: '',filter1Values:[],filter2Values:[] }); return this.reload(); },
-  onSecondaryChange(event) { const row = this.choose(event, this.data.secondaryOptions); if (!row || !this.data.primaryId) return; this.setData({ categoryId: row.id || this.data.primaryId, filter1: '', filter2: '',filter1Values:[],filter2Values:[] }); return this.reload(); },
-  onBrandChange(event) { const row = this.choose(event, this.data.brandOptions); if (!row || this.data.catalogBusy) return; this.setData({ brandId: row.id }); return this.reload(); },
-  onFilterChange(event) { const slot = event.currentTarget.dataset.slot; if (!['1', '2'].includes(String(slot)) || this.data.catalogBusy) return; const key = 'filter' + slot; const value = this.choose(event, this.data[key + 'Options']); if (value === null) return; this.setData({ [key]: Number(event.detail.value) === 0 ? '' : value }); return this.reload(); },
-  onKeywordInput(event) { this.setData({ keywordInput: event.detail.value }); },
   onSearch() { const q = this.data.keywordInput.trim(); if ([...q].length > 100) { this.setData({ error: '关键词最多100个字符' }); return; } this.setData({ q }); return this.reload(); },
-  onClear() { this.setData({ q: '', keywordInput: '', primaryId: '', categoryId: '', brandId: '', filter1: '', filter2: '',filter1Values:[],filter2Values:[] }); return this.reload(); },
-  onRailToggle() { this.setData({ railOpen: !this.data.railOpen }); },
-  onCategoryTap(event) { const id = event.currentTarget.dataset.id; if (this.data.catalogBusy || !this.data.primaryOptions.some(row => row.id === id)) return; this.setData({ primaryId: id, categoryId: id, filter1: '', filter2: '',filter1Values:[],filter2Values:[], railOpen: false }); return this.reload(); },
-  onBrandTap(event) { const id = event.currentTarget.dataset.id; if (this.data.catalogBusy || !this.data.brandOptions.some(row => row.id === id)) return; this.setData({ brandId: id }); return this.reload(); },
-  onViewToggle() { this.setData({ listMode: !this.data.listMode }); },
-  onFilterOpen() { this.draftSequence++;this.setData({draftSelected1:Object.fromEntries(this.data.filter1Values.map(v=>[v,true])),draftSelected2:Object.fromEntries(this.data.filter2Values.map(v=>[v,true]))}); overlayMotion.open(this,'filter',{draftFilter1Values:[...this.data.filter1Values],draftFilter2Values:[...this.data.filter2Values], filterOpen: true, draftBusy: false, draftError: '', draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:'', draftCategoryId: this.data.categoryId, draftFilter1: this.data.filter1, draftFilter2: this.data.filter2, draftSecondaryIndex: this.data.secondaryIndex, draftFilter1Index: this.data.filter1Index, draftFilter2Index: this.data.filter2Index, draftFilter1Label: this.data.filter1Label, draftFilter2Label: this.data.filter2Label, draftFilter1Options: this.data.filter1Options, draftFilter2Options: this.data.filter2Options }); },
-  onFilterClose() { this.draftSequence++; overlayMotion.close(this,'filter',{filterOpen:false,draftBusy:false},{draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:''}); },
-  onSheetTap() {},
-  async onDraftSecondary(event) {
-    const row = this.choose(event, this.data.secondaryOptions); if (!row) return;
-    const seq = ++this.draftSequence, categoryId = row.id || this.data.primaryId;
-    this.setData({ draftSelected1:{},draftSelected2:{},draftFilter1Values:[],draftFilter2Values:[],draftCategoryId: categoryId, draftSecondaryIndex: Number(event.detail.value), draftFilter1: '', draftFilter2: '', draftFilter1Index: 0, draftFilter2Index: 0, draftFilter1Label: '', draftFilter2Label: '', draftFilter1Options: ['不限'], draftFilter2Options: ['不限'], draftBusy: !!row.id, draftError: '',draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:'' });
-    if (!row.id) return;
-    const current = () => this.visible && this.data.filterOpen && seq === this.draftSequence;
-    try { const directory = await materials.catalog(categoryId); if (!current()) return; const f = directory.filters.find(item => item.categoryId === categoryId); this.setData({ draftFilter1Label: f?.filter1Label || '', draftFilter2Label: f?.filter2Label || '', draftFilter1Options: f?.filter1Label ? ['不限', ...f.filter1Values] : ['不限'], draftFilter2Options: f?.filter2Label ? ['不限', ...f.filter2Values] : ['不限'] }); }
-    catch (_) { if (current()) this.setData({ 'draftFieldErrors.category': '规格暂未加载，请重新选择分类' }); }
-    finally { if (current()) this.setData({ draftBusy: false }); }
+  onKeywordInput(event) { this.setData({ keywordInput: event.detail.value }); },
+  onSort() { this.setData({ sort: this.data.sort === 'latest' ? 'default' : 'latest' }); return this.reload(); },
+  onClear() { this.pulseFlow(); this.setData(withSelectionMaps({ q: '', keywordInput: '', primaryId: '', categoryId: '', railExpandedId: '', brandIds: [], filter1Values: [], filter2Values: [] }, this.data)); return this.reload(); },
+  onRailToggle() { const opening = !this.data.railOpen; this.pulseFlow(); this.setData({ railOpen: opening }, () => { if (opening) this.resetRailScroll(); this.resizeFlow(); }); },
+  onPrimaryTap(event) {
+    const id = event.currentTarget.dataset.id;
+    if (!this.data.primaryOptions.some(row => row.id === id)) return;
+    if (id && this.data.primaryId === id) {
+      const expanded = this.data.railExpandedId === id ? '' : id;
+      this.setData({ railExpandedId: expanded }, () => { if (expanded) this.resetRailScroll(); });
+      return;
+    }
+    this.pulseFlow();
+    this.setData(withSelectionMaps({ primaryId: id, categoryId: id, railExpandedId: id || '', brandIds: [], filter1Values: [], filter2Values: [] }, this.data), () => { this.resetRailScroll(); this.resizeFlow(); });
+    return this.reload();
   },
-  onDraftFilter(event) { const slot = String(event.currentTarget.dataset.slot); if (!['1', '2'].includes(slot) || this.data.draftBusy) return; const value = this.choose(event, this.data['draftFilter' + slot + 'Options']); if (value === null) return; this.setData({ ['draftFilter' + slot]: Number(event.detail.value) ? value : '', ['draftFilter' + slot + 'Index']: Number(event.detail.value) }); },
-  onDraftReset() { this.draftSequence++; this.setData({draftSelected1:{},draftSelected2:{},draftFilter1Values:[],draftFilter2Values:[], draftCategoryId: this.data.primaryId, draftSecondaryIndex: 0, draftFilter1: '', draftFilter2: '', draftFilter1Index: 0, draftFilter2Index: 0, draftFilter1Label: '', draftFilter2Label: '', draftFilter1Options: ['不限'], draftFilter2Options: ['不限'], draftBusy: false, draftError: '',draftFieldErrors:{category:'',filter1:'',filter2:''},specScrollTarget:'' }); },
-  onSort(){this.setData({sort:this.data.sort==='latest'?'default':'latest'});return this.reload();},
-  onRemoveFilter(e){const {key,value}=e.currentTarget.dataset;if(['filter1Values','filter2Values'].includes(key))this.setData({[key]:this.data[key].filter(v=>v!==value)});else if(key==='q')this.setData({q:'',keywordInput:''});else if(key==='brandId')this.setData({brandId:''});else return;return this.reload();},
-  onDraftToggle(e){const {slot,value}=e.currentTarget.dataset;if(!['1','2'].includes(String(slot))||this.data.draftBusy)return;const options=this.data['draftFilter'+slot+'Options'];if(!options.slice(1).includes(value))return;const key='draftFilter'+slot+'Values',set=new Set(this.data[key]);set.has(value)?set.delete(value):set.add(value);if(set.size>10){this.setData({['draftFieldErrors.filter'+slot]:'每项规格最多选择10个条件'});this.locateSpecField('filter'+slot);return;}this.setData({[key]:[...set],['draftSelected'+slot]:Object.fromEntries([...set].map(v=>[v,true])),['draftFieldErrors.filter'+slot]:'',draftError:''});},
-  locateSpecField(field){this.setData({specScrollTarget:''},()=>wx.nextTick(()=>{if(this.viewReady&&this.data.filterOpen)this.setData({specScrollTarget:'spec-field-'+field});}));},
-  onFilterApply() { if (!this.data.filterOpen || this.data.filterClosing || this.data.draftBusy || this.data.draftError) return; const first=Object.keys(this.data.draftFieldErrors).find(k=>this.data.draftFieldErrors[k]);if(first){this.locateSpecField(first);return;} this.onFilterClose(); this.setData({filter1Values:this.data.draftFilter1Values,filter2Values:this.data.draftFilter2Values, categoryId: this.data.draftCategoryId, filter1: this.data.draftFilter1, filter2: this.data.draftFilter2, filter1Label: this.data.draftFilter1Label, filter2Label: this.data.draftFilter2Label, filterOpen: false }); return this.reload(); },
-  onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); },
-
-  onOpenMaterial(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; try { materials.checkId(id); this.emitDetail('materials', id, (this.data.items.find(row => row.id === id) || {}).title || ''); } catch (_) {} },
-  onCoverError(event) { if (!this.visible) return; const id = event.currentTarget.dataset.id, index = this.data.items.findIndex(row => row.id === id); if (index >= 0) this.setData({ ['items[' + index + '].coverFailed']: true }); }
+  onCategoryTap(event) { return this.onPrimaryTap(event); },
+  onSecondaryTap(event) { const id = event.currentTarget.dataset.id; if (!this.data.secondaryOptions.some(row => row.id === id)) return; this.pulseFlow(); this.setData(withSelectionMaps({ categoryId: id || this.data.primaryId, railExpandedId: this.data.primaryId || '', brandIds: [], filter1Values: [], filter2Values: [] }, this.data)); return this.reload(); },
+  onBrandTap(event) { const id = event.currentTarget.dataset.id; if (id === '') { if (!this.data.brandIds.length) return; this.pulseFlow(); this.setData(withSelectionMaps({ brandIds: [] }, this.data)); return this.reload(); } if (!id || !this.data.brandOptions.some(row => row.id === id)) return; const brandIds = this.data.brandIds.includes(id) ? this.data.brandIds.filter(v => v !== id) : [...this.data.brandIds, id]; this.pulseFlow(); this.setData(withSelectionMaps({ brandIds }, this.data)); return this.reload(); },
+  onRailSpecTap(event) { const value = event.currentTarget.dataset.value; if (value === undefined) return; const filter1Values = value === '不限' ? [] : this.data.filter1Values.includes(value) ? [] : [value]; this.pulseFlow(); this.setData(withSelectionMaps({ filter1Values, filter2Values: [], railOpen: filter1Values.length ? false : this.data.railOpen }, this.data), () => this.resizeFlow()); return this.reload(); },
+  onRemoveFilter(event) {
+    const { key, value } = event.currentTarget.dataset;
+    let patch = null;
+    if (key === 'q') patch = { q: '', keywordInput: '' };
+    else if (key === 'categoryId') patch = { categoryId: this.data.primaryId };
+    else if (key === 'brandId') patch = { brandIds: this.data.brandIds.filter(v => v !== value) };
+    else if (key === 'filter1Values') patch = { filter1Values: this.data.filter1Values.filter(v => v !== value) };
+    else if (key === 'filter2Values') patch = { filter2Values: this.data.filter2Values.filter(v => v !== value) };
+    if (!patch) return;
+    this.pulseFlow();
+    this.setData(withSelectionMaps(patch, this.data));
+    return this.reload();
+  },
+  onFilterOpen() {
+    this.draftSequence = (this.draftSequence || 0) + 1; this.draftDirectory = this.directory;
+    const data = this.data;
+    overlayMotion.open(this, 'filter', {
+      filterOpen: true, draftBusy: false, draftError: '', draftPrimaryId: data.primaryId, draftCategoryId: data.categoryId || data.primaryId,
+      draftBrandIds: [...data.brandIds], draftSelectedBrands: toMap(data.brandIds), draftFilter1Values: [...data.filter1Values], draftFilter2Values: [...data.filter2Values],
+      draftSelected1: toMap(data.filter1Values), draftSelected2: toMap(data.filter2Values),
+      ...draftOptions(this.directory || { categories: [], brands: [], filters: [] }, data.primaryId, data.categoryId || data.primaryId),
+    });
+  },
+  onFilterClose() { this.draftSequence = (this.draftSequence || 0) + 1; overlayMotion.close(this, 'filter', { filterOpen: false, draftBusy: false }, { draftError: '' }); },
+  async loadDraftCatalog(categoryId) {
+    const seq = this.draftSequence = (this.draftSequence || 0) + 1;
+    this.setData({ draftBusy: true, draftError: '' });
+    try {
+      const directory = await materials.catalog(categoryId);
+      if (!this.visible || !this.data.filterOpen || seq !== this.draftSequence) return;
+      this.draftDirectory = directory;
+      this.setData(draftOptions(directory, this.data.draftPrimaryId, this.data.draftCategoryId));
+    } catch (e) { if (this.visible && this.data.filterOpen && seq === this.draftSequence) this.setData({ draftError: e.message || '分类加载失败' }); }
+    finally { if (this.visible && this.data.filterOpen && seq === this.draftSequence) this.setData({ draftBusy: false }); }
+  },
+  onDraftPrimary(event) { const id = event.currentTarget.dataset.id; if (!this.data.primaryOptions.some(row => row.id === id)) return; this.setData({ draftPrimaryId: id, draftCategoryId: id, draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {} }); return this.loadDraftCatalog(id); },
+  onDraftSecondary(event) { const id = event.currentTarget.dataset.id; if (!this.data.draftSecondaryOptions.some(row => row.id === id)) return; const categoryId = id || this.data.draftPrimaryId; this.setData({ draftCategoryId: categoryId, draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {} }); return this.loadDraftCatalog(categoryId); },
+  onDraftToggle(event) {
+    const { slot, value } = event.currentTarget.dataset;
+    if (!['1', '2'].includes(String(slot))) return;
+    const key = 'draftFilter' + slot + 'Values', selectedKey = 'draftSelected' + slot;
+    const set = new Set(this.data[key]);
+    if (set.has(value)) set.delete(value); else { if (set.size >= 10) { this.setData({ draftError: '每项规格最多选择10个条件' }); return; } set.add(value); }
+    this.setData({ [key]: [...set], [selectedKey]: toMap([...set]), draftError: '' });
+  },
+  onDraftBrand(event) {
+    const id = event.currentTarget.dataset.id;
+    if (id === '') { this.setData({ draftBrandIds: [], draftSelectedBrands: {}, draftError: '' }); return; }
+    if (!id) return;
+    const set = new Set(this.data.draftBrandIds);
+    if (set.has(id)) set.delete(id); else { if (set.size >= 10) { this.setData({ draftError: '品牌最多选择10个' }); return; } set.add(id); }
+    this.setData({ draftBrandIds: [...set], draftSelectedBrands: toMap([...set]), draftError: '' });
+  },
+  onDraftClear() { const id = this.data.draftCategoryId || this.data.draftPrimaryId; this.setData({ draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {}, draftError: '' }); return this.loadDraftCatalog(id); },
+  onSheetTap() {},
+  onFilterApply() {
+    if (!this.data.filterOpen || this.data.filterClosing || this.data.draftBusy) return;
+    this.pulseFlow();
+    this.draftSequence = (this.draftSequence || 0) + 1;
+    const patch = withSelectionMaps({
+      categoryId: this.data.draftCategoryId || this.data.draftPrimaryId,
+      brandIds: [...this.data.draftBrandIds], filter1Values: [...this.data.draftFilter1Values], filter2Values: [...this.data.draftFilter2Values],
+      railOpen: this.data.draftFilter1Values.length ? false : this.data.railOpen,
+    }, this.data);
+    overlayMotion.close(this, 'filter', { ...patch, filterOpen: false }, { draftError: '' });
+    this.resizeFlow();
+    return this.reload();
+  },
+  onRefreshCover(event) {
+    if (!this.visible) return;
+    const id = event.currentTarget.dataset.id;
+    const index = this.data.items.findIndex(row => row.id === id);
+    if (index < 0) return;
+    const row = this.data.items[index];
+    if (!row.coverUrl) return;
+    this.cancelCoverRetry(id);
+    this.setData({
+      ['items[' + index + '].coverFailed']: false,
+      ['items[' + index + '].coverAttempt']: 0,
+      ['items[' + index + '].coverRetrying']: true,
+    });
+  },
+  stopBackTopScroll() { clearTimeout(this.backTopTimer); this.backTopTimer = null; },
+  async onBackToTop() {
+    this.stopBackTopScroll();
+    const start = Math.max(0, Number(this.viewScrollTop) || 0);
+    if (start <= 0) { this.viewScrollTop = 0; this.setData({ showBackTop: false, retainedScrollTop: 0 }); this.renderFlow?.(true, 0); return; }
+    this.setData({ showBackTop: false, backTopAnimating: true, retainedScrollTop: start });
+    // 深滚动后首页可能已被缓存淘汰；先静默恢复，避免动画途中出现空列表。
+    try { await this.renderFlow?.(true, 0); } catch (_) {}
+    if (!this.visible) { this.stopBackTopScroll(); this.setData({ backTopAnimating: false }); return; }
+    const duration = Math.min(520, Math.max(240, start * .16));
+    const steps = Math.max(6, Math.ceil(duration / 32));
+    let step = 0;
+    const tick = () => {
+      if (!this.visible) { this.stopBackTopScroll(); this.setData({ backTopAnimating: false }); return; }
+      step += 1;
+      const progress = Math.min(1, step / steps);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const top = Math.round(start * (1 - eased));
+      this.viewScrollTop = top;
+      this.flowTop = Math.max(0, top - (this.flowOrigin || 0));
+      this.setData({ retainedScrollTop: top });
+      this.renderFlow?.();
+      if (progress < 1) { this.backTopTimer = setTimeout(tick, 32); return; }
+      this.stopBackTopScroll();
+      this.setData({ retainedScrollTop: 0, backTopAnimating: false, showBackTop: false });
+      this.renderFlow?.();
+    };
+    this.backTopTimer = setTimeout(tick, 16);
+  },
+  onOpenMaterial(event) {
+    if (this.data.staleResults || this.data.loading) return;
+    const id = event.currentTarget.dataset.id;
+    const row = this.data.items.find(item => item.id === id);
+    if (row?.coverUrl && row.coverFailed) { this.onRefreshCover(event); return; }
+    try { materials.checkId(id); this.emitDetail('materials', id, row?.title || ''); } catch (_) {}
+  },
+  onCoverError(event) {
+    if (!this.visible) return;
+    const id = event.currentTarget.dataset.id, url = event.currentTarget.dataset.url, attempt = event.currentTarget.dataset.attempt;
+    const index = this.data.items.findIndex(row => row.id === id && (!url || row.coverUrl === url));
+    if (index < 0) return;
+    const row = this.data.items[index];
+    if (!row.coverUrl || row.coverFailed) return;
+    // 忽略上一轮图片事件，避免旧失败把新重试又打回等待态。
+    if (attempt !== undefined && Number(attempt) !== (row.coverAttempt || 0)) return;
+    this.releaseCoverRetry(id, attempt);
+    // 冷启动并发请求 size=screen 可能触发 PREVIEW_BUSY(429)，先用详情页同款原图兜底。
+    if (row.coverUrl.endsWith('&size=screen')) {
+      this.setData({
+        ['items[' + index + '].coverUrl']: row.coverUrl.replace(/&size=screen$/, ''),
+        ['items[' + index + '].coverAttempt']: 0,
+        ['items[' + index + '].coverFailed']: false,
+        ['items[' + index + '].coverRetrying']: true,
+      });
+      return;
+    }
+    // 原图也可能撞衍生图并发上限；错峰重试最多5次，同时只放行2张，避免重试风暴。
+    if ((row.coverAttempt || 0) < COVER_RETRY_LIMIT) {
+      this.setData({ ['items[' + index + '].coverFailed']: true, ['items[' + index + '].coverRetrying']: true });
+      this.scheduleCoverRetry(index, row, row.coverUrl);
+      return;
+    }
+    this.cancelCoverRetry(id);
+    this.setData({ ['items[' + index + '].coverFailed']: true, ['items[' + index + '].coverRetrying']: false });
+  },
+  onCoverLoad(event) {
+    if (!this.visible || !this.flow || this.data.staleResults) return;
+    const id = event.currentTarget.dataset.id, url = event.currentTarget.dataset.url, attempt = event.currentTarget.dataset.attempt;
+    this.releaseCoverRetry(id, attempt);
+    const index = this.data.items.findIndex(row => row.id === id && (!url || row.coverUrl === url));
+    const patch = {};
+    if (index >= 0 && this.data.items[index].coverRetrying) patch['items[' + index + '].coverRetrying'] = false;
+    if (id && this.coverRetries?.has(id)) { clearTimeout(this.coverRetries.get(id)); this.coverRetries.delete(id); }
+    const width = Number(event.detail?.width), height = Number(event.detail?.height);
+    if (!id || !width || !height) { if (Object.keys(patch).length) this.setData(patch); return; }
+    const aspect = Math.max(.65, Math.min(1.85, height / width));
+    if (this.flow.setAspect(id, aspect)) { patch.flowHeight = this.flow.height; if (Object.keys(patch).length) this.setData(patch); this.publishFlow(); return; }
+    if (Object.keys(patch).length) this.setData(patch);
+  },
 };
 
 Object.assign(definition, require('../../../utils/catalog-list').catalogList({
-  prepare() {
-    if (!this.initialCategoryId) return;
-    this.setData({ primaryId: this.initialCategoryId, categoryId: this.initialCategoryId, brandId: '', filter1: '', filter2: '', filter1Values: [], filter2Values: [] });
-    this.initialCategoryId = '';
-  },
+  prepare() { if (!this.initialCategoryId) return; this.setData({ primaryId: this.initialCategoryId, categoryId: this.initialCategoryId, brandIds: [], filter1Values: [], filter2Values: [] }); this.initialCategoryId = ''; },
   async catalog(snapshot, scope, current) {
     let directory;
-    try { directory = await materials.catalog(snapshot.categoryId, scope); }
-    catch(e) { if(e.code !== 'INVALID_CATEGORY' || !current()) throw e; Object.assign(snapshot,{primaryId:'',categoryId:'',brandId:'',filter1Values:[],filter2Values:[]}); directory=await materials.catalog('',scope); }
+    try { directory = await materials.catalog(snapshot.categoryId || '', scope); }
+    catch (e) { if (e.code !== 'INVALID_CATEGORY' || !current()) throw e; Object.assign(snapshot, { primaryId: '', categoryId: '', brandIds: [], filter1Values: [], filter2Values: [] }); directory = await materials.catalog('', scope); }
     const category = materials.findCategory(directory, snapshot.categoryId);
-    if(category)snapshot.primaryId = category.parentId || category.id;
+    if (category) snapshot.primaryId = category.parentId || category.id;
     const patch = {};
     const shadow = { data: snapshot, setData(value) { Object.assign(patch, value); } };
     definition.applyCatalog.call(shadow, directory);
     return { directory, patch };
   },
-  list: (query, scope) => materials.list(query, scope), card: (row, directory) => materials.card(row, directory)
+  columns: 2,
+  persistCache: true,
+  cacheScope: 'materials',
+  flowWidth() { const v = viewport(); const rail = this.data.railOpen ? (v.width >= 700 ? 222 : 168) : 0; return Math.max(160, v.contentWidth - 28 - rail); },
+  list: (query, scope) => materials.list(query, scope), card: (row, directory) => materials.card(row, directory),
 }));
+const catalogScroll = definition.onPageScroll;
+definition.onPageScroll = function(event) {
+  if (catalogScroll) catalogScroll.call(this, event);
+  if (!this.data.backTopAnimating) this.setData({ showBackTop: (event?.scrollTop || 0) > 300 });
+};
 Component(createMainView('materials', definition));

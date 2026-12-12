@@ -47,7 +47,7 @@
 .overlay-host{min-height:0!important;padding:0!important;background:transparent}.overlay-host button{font-size:25rpx}.overlay-host .sheet-mask{z-index:300}
 .menu-icon image{width:35rpx;height:35rpx}.profile-cover{background:linear-gradient(145deg,#493B34,#1F2228 90%)}
 
-.profile-logout{margin-top:64rpx;margin-bottom:20rpx}
+.profile-logout-spacer{height:160rpx}
 .profile-summary{position:relative;background:#fff;border:1rpx solid #EEEAE5;border-radius:34rpx;padding:26rpx;margin-bottom:24rpx}.profile-summary>text{display:block;font-size:22rpx;color:#8F8983;line-height:1.8}.profile-summary>.summary-title{font-size:28rpx;font-weight:600;color:#242220;margin-bottom:8rpx}.profile-summary>.summary-action{color:#C4181F;margin-top:10rpx}.profile-editor-scroll{max-height:59vh}.profile-sheet{max-height:86vh}.profile-picker{min-height:84rpx;padding:0 24rpx;display:flex;align-items:center;justify-content:space-between;gap:14rpx;border:1rpx solid #EEEAE5;border-radius:22rpx;font-size:24rpx;background:#fff}.sheet-field{margin:18rpx 0}.field-help{display:block;color:#8F8983;font-size:21rpx;line-height:1.7;margin-top:12rpx}.main-page .field-clear{font-size:21rpx;color:#C4181F;text-align:left;padding:12rpx 0}.profile-sheet .sheet-bottom{flex-shrink:0}
 
 .profile-code-row{display:flex;align-items:center;gap:12rpx;flex-wrap:wrap}.profile-code-row .profile-id{margin:0}.profile-cover .profile-code-copy{display:flex;align-items:center;justify-content:center;flex:none;width:auto;min-height:0;height:42rpx;line-height:1;margin:0;padding:0 12rpx;border-radius:12rpx;font-size:20rpx;background:rgba(255,255,255,.12);color:#fff}.profile-code-copy::after{border:0}
@@ -70,7 +70,8 @@
 .main-page .about-contact{display:flex;align-items:center;justify-content:center;width:100%;min-height:88rpx;padding:18rpx 24rpx;border-radius:20rpx;background:#C4181F;color:#FFFFFF;font-size:27rpx;font-weight:600;text-align:center}
 .about-disclosure{display:block;margin:22rpx 8rpx 0;font-size:20rpx;line-height:1.8;color:#8F8983}
 .about-version{display:flex;align-items:center;justify-content:space-between;gap:20rpx;margin-top:25rpx;padding-top:22rpx;border-top:1rpx solid #EEE6DF;font-size:21rpx;line-height:1.6;color:#8F8983}
-.about-version-value{flex:none;color:#655F59;font-variant-numeric:tabular-nums}
+.main-page .about-version-value{flex:none;margin:0;padding:8rpx 0;background:transparent;border:0;color:#655F59;font-size:21rpx;line-height:1.6;font-variant-numeric:tabular-nums;text-align:right}
+.main-page .about-version-value::after{border:0}
 .history-row{gap:18rpx;padding:20rpx 0}
 .main-page .history-title{display:flex;align-items:center;gap:20rpx;min-width:0}
 .history-cover{display:block;flex:none;width:116rpx;height:96rpx;border-radius:16rpx;background:#F0ECE7}
@@ -83,3 +84,11 @@
 .profile-summary.contact-incomplete{border-color:#E8B6B8;background:#FFF5F3}
 .profile-summary.contact-incomplete>.summary-title{color:#C4181F}
 .profile-summary>.summary-contact-hint{margin-top:10rpx;font-size:22rpx;line-height:1.7}
+
+.profile-cover{background:#faf9f6;color:#242220;padding-left:22px;padding-right:22px;padding-bottom:22px}
+.main-page .profile-edit,.profile-id,.profile-code-row .profile-id{color:#888}.profile-name{font-size:23px}
+.profile-metrics{margin-top:24px;gap:12px}.main-page .metric{background:#fff;border-color:#eeeae5;color:#242220;border-radius:12px;padding:16px}
+.metric>text,.metric>.metric-number{color:#242220}.metric>text{font-size:12px}.metric>.metric-number{font-size:24px}
+.profile-body{padding:16px 14px}.profile-menu{border-radius:12px}.main-page .menu-row{min-height:58px;font-size:14px;padding:12px 16px;gap:12px}
+.menu-icon{width:30px;height:30px;background:transparent}.menu-icon image{width:21px;height:21px}.menu-arrow{font-size:23px}
+.profile-summary{padding:14px;border-radius:12px}.profile-summary>.summary-title{font-size:15px}.profile-summary>text{font-size:12px}

@@ -11,7 +11,7 @@ const identity = () => session.getSession()?.token || '';
 const imageWindow = (index,count) => count ? [...new Set([index,(index+1)%count,(index+count-1)%count])] : [];
 const removeTemporary = file => { if (file) { try { wx.getFileSystemManager().unlink({filePath:file,fail(){}}); } catch (_) {} } };
 const blank = {
-  loading:false, error:'', unavailable:false, errorDiagnostic:'', type:'', targetId:'', title:'正在加载详情', description:'', designerName:'',
+  loading:false, error:'', unavailable:false, errorDiagnostic:'', type:'', targetId:'', title:'正在加载详情', description:'', designerName:'', area:'', address:'',
   labels:[], attributes:[], gallery:[], related:[], relatedError:'', relatedPage:0,relatedTotal:0,relatedHasMore:false,relatedBusy:false, mediaIndex:0, scrollTop:0,
   favoriteKnown:null, favoriteBusy:false, favoriteError:'', loggedIn:false, hasBack:false, imageViewer:null
 };
@@ -22,7 +22,7 @@ Component({
     if (!value) this.suspend();
     else if (this.opened) this.resume();
   }} },
-  data: { ...blank, sheetHeight:420, bodyHeight:300, safeBottom:0, windowHeight:0 },
+  data: { ...blank, sheetHeight:420, bodyHeight:300, safeBottom:0, windowHeight:0, landscape:false },
   lifetimes: {
     attached() {
       this.drawerReady = true;
@@ -54,22 +54,28 @@ Component({
       this.unsubscribeFavorites?.();
     }
   },
+  pageLifetimes: { resize() { this.setMetrics(); } },
   methods: {
     setMetrics() {
-      const w = wx.getWindowInfo();
-      this.maximumHeight = Math.round(w.windowHeight * .85);
-      const sheetHeight = Math.min(this.maximumHeight, 420);
-      this.setData({sheetHeight,bodyHeight:sheetHeight-120,safeBottom:w.safeArea?Math.max(0,w.screenHeight-w.safeArea.bottom):0,windowHeight:w.windowHeight});
+      const w = wx.getWindowInfo(), v = require('../../utils/viewport').viewport(w);
+      this.maximumHeight = w.windowHeight;
+      const sheetHeight = w.windowHeight;
+      const capsule = wx.getMenuButtonBoundingClientRect?.();
+      const topInset = Math.max(w.statusBarHeight || 0, capsule?.bottom || 0) + 4;
+      this.setData({safeLeft:v.safeLeft,safeRight:v.safeRight,landscape:v.landscape,sheetHeight,topInset,tablet:w.windowWidth>=700,bodyHeight:Math.max(100,sheetHeight-topInset-(v.landscape?48:120)),safeBottom:w.safeArea?Math.max(0,w.screenHeight-w.safeArea.bottom):0,windowHeight:w.windowHeight},()=>this.measure());
     },
+    readingState() { return {scrollTop:this.readingTop||0,mediaIndex:this.data.mediaIndex,relatedPage:this.data.relatedPage,descriptionOpen:!!this.data.descriptionOpen}; },
+    onDescriptionToggle() { this.setData({descriptionOpen:!this.data.descriptionOpen}); },
     publicTarget() { return this.data.targetId ? {type:this.data.type,id:this.data.targetId,title:this.data.title} : null; },
     open(target, nested = false) {
       if (!['materials','plans'].includes(target.type) || !session.validId(target.id)) return;
-      if (nested && this.publicTarget()) { this.history.push(this.publicTarget()); if (this.history.length > 10) this.history.shift(); }
+      this.pendingRestore = target.reading || null;
+      if (nested && this.publicTarget()) { this.history.push({...this.publicTarget(),reading:this.readingState()}); if (this.history.length > 10) this.history.shift(); }
       else if (!nested) this.history = [];
       this.stopVideos();
       this.opened = true;
       this.favoriteSequence++;
-      this.setData({...blank,type:target.type,targetId:target.id,title:target.title||blank.title,loading:true,loggedIn:!!identity(),hasBack:!!this.history.length});
+      this.setData({...blank,descriptionOpen:false,type:target.type,targetId:target.id,title:target.title||blank.title,loading:true,loggedIn:!!identity(),hasBack:!!this.history.length});
       this.started=Date.now();this.imageTimings=[];this.mediaSwitches=[];this.mediaFrames=[];
       this.measure();
       return this.load();
@@ -83,7 +89,7 @@ Component({
       const current = () => this.opened && seq === this.sequence && this.data.hostVisible;
       this.stopVideos();
       this.favoriteSequence++;
-      this.setData({loading:true,error:'',unavailable:false,errorDiagnostic:'',designerName:'',relatedError:'',mediaIndex:0,imageViewer:null,favoriteBusy:false});
+      this.setData({loading:true,error:'',unavailable:false,errorDiagnostic:'',designerName:'',area:'',address:'',relatedError:'',mediaIndex:0,imageViewer:null,favoriteBusy:false});
       try {
         const detail = type === 'plans' ? await designs.detail('plans', id, scope) : await materials.detail(id, scope);
         if (!current()) return;
@@ -94,7 +100,10 @@ Component({
           ...display.videos.map(row => ({...row,kind:'video',playing:false}))
         ];
         const related = type === 'plans' ? detail.materials.map(row => ({...row,type:'materials'})) : [];
-        this.setData({title:detail.title,description:detail.description,designerName:type === 'plans' ? designerName(detail.designerName) : '',labels:[...new Set(labels.filter(Boolean))],attributes:[],related,gallery,loading:false}, () => {
+        const restore = this.pendingRestore; this.pendingRestore = null;
+        const mediaIndex = Math.max(0,Math.min(restore?.mediaIndex||0,gallery.length-1));
+        this.readingTop=restore?.scrollTop||0;
+        this.setData({mediaIndex,scrollTop:this.readingTop,descriptionOpen:!!restore?.descriptionOpen,title:detail.title,description:detail.description,designerName:type === 'plans' ? designerName(detail.designerName) : '',area:type === 'plans' ? (detail.area || '') : '',address:type === 'plans' ? (detail.address || '') : '',labels:[...new Set(labels.filter(Boolean))],attributes:[],related,gallery,loading:false}, () => {
           if (!current()) return;
           this.detailReadyMs = Date.now() - this.started;
           this.prepareImages();
@@ -102,18 +111,18 @@ Component({
         });
         historyStore.record({type,id,title:detail.title});
         this.loadFavorite();
-        if (type === 'materials') this.loadMaterialExtras(detail, scope, current);
+        if (type === 'materials') this.loadMaterialExtras(detail, scope, current, restore?.relatedPage || 1);
       } catch (e) {
         if (!current() || e.code === 'CANCELLED') return;
         this.setData({loading:false,...detailError(e,type,id),gallery:[],related:[]});
         this.measure();
       }
     },
-    loadMaterialExtras(detail, scope, current) {
+    loadMaterialExtras(detail, scope, current, page = 1) {
       materials.catalog('', scope).catch(() => null).then(directory => {
         if (current()) this.setData({attributes:materials.attributes(detail,directory)},()=>this.measure());
       });
-      this.loadRelatedPlans(detail.id, scope, current);
+      this.loadRelatedPlans(detail.id, scope, current, page);
     },
     async loadRelatedPlans(id, scope, current, page = 1) {
       if(this.relatedJob)return;
@@ -165,7 +174,7 @@ Component({
     },
     measure() {
       wx.nextTick(()=>{if(!this.opened)return;wx.createSelectorQuery().in(this).select('.drawer-content').boundingClientRect().select('.drawer-header').boundingClientRect().select('.drawer-actions').boundingClientRect().exec(rows=>{
-        if(!this.opened||!rows[0]||!rows[1]||!rows[2])return;const fixed=rows[1].height+rows[2].height;const height=Math.min(this.maximumHeight,Math.max(260,rows[0].height+fixed));this.setData({sheetHeight:height,bodyHeight:Math.max(100,height-fixed)});
+        if(!this.opened||!rows[0]||!rows[1]||(!this.data.landscape&&!rows[2]))return;const fixed=rows[1].height+(this.data.landscape?0:rows[2].height);const height=this.maximumHeight;this.setData({sheetHeight:height,bodyHeight:Math.max(100,height-fixed)});
       });});
     },
     onRelated(event) {const row=this.data.related.find(row=>row.id===event.currentTarget.dataset.id);if(row)this.open({type:row.type||'materials',id:row.id,title:row.title},true);},
@@ -182,6 +191,7 @@ Component({
       this.setData({hasBack:!!saved.length});
     },
     onClose() { this.dismiss(); this.triggerEvent('close'); },
+    onContactError() { wx.showToast({title:'暂时无法打开客服',icon:'none'}); },
     onRetry() { return this.load(); },
     onRefreshDirectory() {
       if (!this.opened || !this.data.hostVisible || !this.data.unavailable) return;
@@ -204,7 +214,7 @@ Component({
     onMediaSettled(event) {
       if (event.target.id === 'detail-media') this.mediaFrames.push({index:event.detail.current,at:Date.now()});
     },
-    onBodyScroll(event) { if (event.detail.scrollTop >= 220) this.stopVideos(); },
+    onBodyScroll(event) { this.readingTop=event.detail.scrollTop||0; if (event.detail.scrollTop >= 220) this.stopVideos(); },
     prepareImages() {
       if (!this.opened || !this.data.hostVisible || !this.requestScope || this.data.loading || this.data.imageViewer) return;
       const {gallery,mediaIndex} = this.data;
@@ -340,7 +350,7 @@ Component({
       if (this.data.favoriteBusy) this.setData({favoriteBusy:false});
     },
     dismiss() { this.opened=false;this.suspend(); },
-    resume() { if (this.opened) this.load(); },
+    resume() { if (this.opened) { this.pendingRestore=this.readingState();this.load(); } },
     reset() { this.dismiss();this.history=[];this.setData({...blank}); }
   }
 });

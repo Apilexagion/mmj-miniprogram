@@ -1,7 +1,7 @@
 const { request } = require('../utils/request');
 const auth = require('../utils/auth');
 const { validId, getSession } = require('../utils/session');
-const { gallery } = require('../utils/content-media');
+const { gallery, toScreenUrl } = require('../utils/content-media');
 const { designerName } = require('../utils/designer-name');
 const names = { materials: '装修材料', plans: '设计方案', cases: '装修案例' };
 const PAGE_SIZE = 20;
@@ -16,7 +16,7 @@ function item(row) {
   const c = row.content;
   if (row.available !== true || !c || c.id !== row.id || c.type !== row.type || c.state !== 'normal' || typeof c.title !== 'string') throw bad();
   const images = gallery(c, row.type).images;
-  return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', designerName: row.type === 'plans' ? designerName(c.designerName) : '', coverUrl: images[0] ? (images[0].previewUrl || images[0].url.replace(/&size=original$/, '') + '&size=screen') : '' };
+  return { ...base, title: c.title, description: typeof c.description === 'string' ? c.description.slice(0, 120) : '', designerName: row.type === 'plans' ? designerName(c.designerName) : '', coverUrl: images[0] ? (images[0].previewUrl || toScreenUrl(images[0].url)) : '' };
 }
 async function list(input = {}, scope) {
   if (Object.keys(input).some(key => !['type', 'page'].includes(key))) throw bad();

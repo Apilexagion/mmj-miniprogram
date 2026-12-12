@@ -73,3 +73,14 @@ page { background: #FBFAF8; color: #242220; }
 .main-page .primary-button:active,.main-page .secondary-button:active { transform:scale(.98);opacity:.85; }
 .main-page .favorite-toggle image,.main-page .home-favorite image { transition:transform 220ms cubic-bezier(.2,.8,.3,1); }
 .main-page .favorite-toggle.saved image,.main-page .home-favorite.saved image { transform:scale(1.08); }
+
+/* 四栏共用的原生简约尺度，平板按实际像素避免rpx导致字号和控件膨胀。 */
+.main-page{padding-left:14px;padding-right:14px;background:#faf9f6}
+.main-page .page-title{font-size:26px;margin-bottom:18px;line-height:1.3}
+.main-page .search-box{height:42px;padding:0 12px;gap:8px;border-radius:12px;margin-bottom:16px}
+.main-page .search-box input{height:40px;font-size:12px}.main-page .search-action{font-size:12px}
+.main-page .chip{font-size:12px;padding:7px 12px}.main-page .chip-row{gap:8px}
+.main-page .section-label{font-size:13px;margin:14px 0 9px}.main-page .result-line{font-size:11px;margin:12px 0}
+.main-page .result-line button{font-size:11px}.main-page .footer-note{font-size:11px;margin:16px 0}
+.main-page .status-card,.main-page .empty-card{font-size:12px;padding:20px;border-radius:12px}
+.main-page .error,.main-page .retry{font-size:12px}.main-page .empty-card .empty-title{font-size:14px}

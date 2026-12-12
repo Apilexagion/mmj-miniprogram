@@ -1,0 +1,85 @@
+const MAX_PAGES = 24, MAX_NODES = 100;
+// 仅保留编号和几何元数据；业务正文驻留更多已浏览页，渲染最多100卡，不落盘。
+class FlowWindow {
+  constructor(width, columns = 1) {
+    this.pages = []; this.cache = new Map(); this.seen = new Set(); this.height = 0;
+    this.width = width; this.columns = columns === 2 ? 2 : 1; this.configure();
+  }
+  configure() {
+    // 选材固定双列，其余固定单列；双列按行等高排列，不使用最短列瀑布流。
+    this.gap = 10; this.cardWidth = (this.width - this.gap * (this.columns - 1)) / this.columns;
+    this.ends = Array(this.columns).fill(0); this.nextColumn = 0;
+  }
+  layout(slot) {
+    const column = this.nextColumn; this.nextColumn = (column + 1) % this.columns;
+    slot.left = column * (this.cardWidth + this.gap); slot.top = this.ends[column]; slot.width = this.cardWidth;
+    const lines = slot.titleUnits > Math.max(6, (this.cardWidth - 20) / 14) ? 2 : 1;
+    slot.copy = 46 + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
+    const baseImage = this.columns === 2 ? this.cardWidth : Math.round(Math.min(260, this.width * .5));
+    const aspect = Math.max(.65, Math.min(1.85, Number(slot.aspect) || 1));
+    const maxImage = this.columns === 2 ? Math.round(this.cardWidth * 1.8) : Math.round(Math.min(340, this.width * .9));
+    const measured = Math.min(maxImage, Math.max(baseImage * .62, baseImage * aspect));
+    // 默认比例必须保留双列的精确 cardWidth，避免奇数宽度取整后同行不等高。
+    slot.imageHeight = aspect === 1 ? baseImage : Math.round(measured);
+    slot.height = slot.imageHeight + slot.copy;
+    this.ends[column] += slot.height + this.gap;
+  }
+  add(page, rows) {
+    const slots = [];
+    for (const row of rows) {
+      const id = row.key || row.id;
+      if (this.seen.has(id)) continue;
+      this.seen.add(id);
+      const titleUnits = [...row.title].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .55), 0);
+      // 固定封面框，图片下载或原始比例不同均不改变旧卡片位置。
+      const slot = { id, titleUnits, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
+      this.layout(slot); slots.push(slot);
+    }
+    this.pages.push({ page, slots }); this.put(page, rows); this.height = Math.max(...this.ends, 0);
+  }
+  put(page, rows) { this.cache.delete(page); this.cache.set(page, rows); while (this.cache.size > MAX_PAGES) this.cache.delete(this.cache.keys().next().value); }
+  range(top, viewport) { const low = Math.max(0, top - viewport), high = top + viewport * 2; return this.pages.filter(p => p.slots.some(s => s.top + s.height >= low && s.top <= high)); }
+  missing(top, viewport) { return this.range(top, viewport).filter(p => !this.cache.has(p.page)).map(p => p.page).slice(0, MAX_PAGES); }
+  restore(page, rows) { this.put(page, rows); }
+  clearCoverState() {
+    for (const rows of this.cache.values()) for (const row of rows) {
+      row.coverFailed = false; row.coverAttempt = 0; row.coverRetrying = false;
+    }
+  }
+  remember(items) {
+    const previous = new Map(items.map(row => [row.key || row.id, row]));
+    for (const rows of this.cache.values()) for (const row of rows) {
+      const old = previous.get(row.key || row.id);
+      if (old && !old.flowPending && !old.flowUnavailable) for (const key of ['coverFailed', 'coverAttempt', 'coverRetrying']) if (old[key] !== undefined) row[key] = old[key];
+    }
+  }
+  visible(top, viewport) {
+    const result = [], low = Math.max(0, top - viewport), high = top + viewport * 2;
+    for (const p of this.range(top, viewport)) {
+      const rows = this.cache.get(p.page);
+      if (rows) { this.cache.delete(p.page); this.cache.set(p.page, rows); }
+      const byId = new Map((rows || []).map(row => [row.key || row.id, row]));
+      for (const slot of p.slots) {
+        if (slot.top + slot.height < low || slot.top > high) continue;
+        const row = byId.get(slot.id);
+        result.push({ ...(row || { id: slot.id, key: slot.id, title: '', flowPending: !rows, flowUnavailable: !!rows }), flowStyle: `left:${slot.left}px;top:${slot.top}px;width:${slot.width}px;height:${slot.height}px`, flowImageHeight: slot.imageHeight, flowDelay: `${Math.min(result.length * 16, 160)}ms` });
+        if (result.length >= MAX_NODES) return result;
+      }
+    }
+    return result;
+  }
+  anchor(top) { let best; for (const p of this.pages) for (const slot of p.slots) if (slot.top <= top && (!best || slot.top > best.top)) best = slot; return { id: best?.id, delta: best ? top - best.top : 0 }; }
+  anchorTop(anchor) { for (const p of this.pages) { const slot = p.slots.find(s => s.id === anchor.id); if (slot) return Math.max(0, slot.top + anchor.delta); } return 0; }
+  setAspect(id, aspect) {
+    let changed = false;
+    for (const p of this.pages) for (const slot of p.slots) if (slot.id === id && slot.aspect !== aspect) { slot.aspect = aspect; changed = true; }
+    if (!changed) return false;
+    this.configure();
+    for (const p of this.pages) for (const slot of p.slots) this.layout(slot);
+    this.height = Math.max(...this.ends, 0);
+    return true;
+  }
+  resize(width) { this.width = width; this.configure(); for (const p of this.pages) for (const slot of p.slots) this.layout(slot); this.height = Math.max(...this.ends, 0); }
+  setColumns(columns, width = this.width) { this.columns = columns === 2 ? 2 : 1; this.width = width; this.configure(); for (const p of this.pages) for (const slot of p.slots) this.layout(slot); this.height = Math.max(...this.ends, 0); }
+}
+module.exports = { FlowWindow, MAX_PAGES, MAX_NODES };

@@ -10,5 +10,6 @@
     "main-nav": "/components/main-nav/index",
     "main-header": "/components/main-header/index"
   },
-  "navigationStyle": "custom"
+  "navigationStyle": "custom",
+  "pageOrientation": "auto"
 }

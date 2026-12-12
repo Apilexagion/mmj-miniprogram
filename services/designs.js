@@ -1,6 +1,6 @@
 const { request } = require('../utils/request');
 const { validId } = require('../utils/session');
-const { gallery } = require('../utils/content-media');
+const { gallery, toScreenUrl } = require('../utils/content-media');
 const { designerName } = require('../utils/designer-name');
 const PAGE_SIZE = 20;
 const invalid = () => new Error('内容数据或查询参数无效');
@@ -18,7 +18,8 @@ function content(row, type, detail = false) {
   const recognized=type!=='plans'||['public','full','public-full'].includes(row.accessMode);
   const value = { id: row.id, type, title: row.title, description: recognized&&typeof row.description === 'string' ? row.description : '', tags: row.tags.map(row => tag(row)), media:recognized?row.media:[], cover:recognized?row.cover:null, version: row.version };
   const display = gallery(value, type);
-  const result = { id: value.id, type, title: value.title, description: value.description, designerName: type === 'plans' ? designerName(row.designerName) : '', tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.previewUrl || display.images[0]?.url || '' };
+  const plain = key => row[key] === null || row[key] === undefined || typeof row[key] === 'string' ? (row[key] || '') : invalid();
+  const result = { id: value.id, type, title: value.title, description: value.description, designerName: type === 'plans' ? designerName(row.designerName) : '', area: type === 'plans' ? plain('area') : '', address: type === 'plans' ? plain('address') : '', tags: value.tags, version: value.version, accessMode:row.accessMode||'public', ...display, coverUrl: display.images[0]?.previewUrl || display.images[0]?.url || '' };
   if (detail && type === 'plans') {
     if (!Array.isArray(row.materials)) throw invalid();
     const seen = new Set();
@@ -43,7 +44,8 @@ async function list(type, input = {}, scope) {
   if (input.tagIds) { if (!Array.isArray(input.tagIds) || input.tagIds.length > 100 || new Set(input.tagIds).size !== input.tagIds.length) throw invalid(); if (input.tagIds.length) query.tagIds = input.tagIds.map(checkId); }
   const response = await request('/contents/' + type, { query, scope }), data = response.data;
   if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
-  return { items: data.items.map(row => { const item = content(row, type); return { id: item.id, title: item.title, description: item.description.slice(0, 120), designerName: item.designerName, coverUrl: item.coverUrl, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
+  // 方案公开封面本身是服务端480缩略图；案例旧DTO未给previewUrl，显式使用现有screen变体。
+  return { items: data.items.map(row => { const item = content(row, type); const cover = toScreenUrl(item.coverUrl); return { id: item.id, title: item.title, description: item.description.slice(0, 120), designerName: item.designerName, area: item.area, address: item.address, styles: (item.tags || []).filter(t => t && t.kind === 'style'), coverUrl: type === 'cases' && cover && !cover.includes('&size=screen') ? cover + '&size=screen' : cover, coverFailed: false, tags:item.tags }; }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
 async function detail(type, id, scope) {
   const path = '/contents/' + typeName(type) + '/' + checkId(id);

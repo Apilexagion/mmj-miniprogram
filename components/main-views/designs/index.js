@@ -12,11 +12,12 @@ const definition = {
   onShow() { return this.resumeList(); },
   onHide() { base.onHide.call(this); this.clearCoverRetries(); this.hideCardFavorites(); },
   onUnload() { base.onUnload.call(this); this.clearCoverRetries(false); this.destroyCardFavorites(); },
-  onResize() { updateMainLayout(this); },
+  onResize() { updateMainLayout(this); this.resizeFlow(); },
   async reload() { const seq = this.sequence + 1; this.clearCoverRetries(); this.resetCardFavorites(); await base.reload.call(this); if (this.visible && seq === this.sequence) this.syncCardFavorites(); },
   async loadMore() { await base.loadMore.call(this); if (this.visible) this.syncCardFavorites(); },
-  onSceneTap(event) { const id = event.currentTarget.dataset.id; if (this.data.catalogBusy) return; const index = this.data.scenes.findIndex(row => row.id === id); if (index < 0) return; this.setData({ sceneId: id, sceneIndex: index }); return this.reload(); },
-  onStyleTap(event) { const id = event.currentTarget.dataset.id; if (this.data.catalogBusy) return; const index = this.data.styles.findIndex(row => row.id === id); if (index < 0) return; this.setData({ styleId: id, styleIndex: index }); return this.reload(); },
+  onSceneTap(event) { const id = event.currentTarget.dataset.id; const index = this.data.scenes.findIndex(row => row.id === id); if (index < 0) return; this.setData({ sceneId: id, sceneIndex: index }); return this.reload(); },
+  onStyleTap(event) { const id = event.currentTarget.dataset.id; const index = this.data.styles.findIndex(row => row.id === id); if (index < 0) return; this.setData({ styleId: id, styleIndex: index }); return this.reload(); },
+  onSaved() { wx.navigateTo({url:'/pages/favorites/index?type=plans'}); },
   onBrowseCases() { wx.navigateTo({ url: '/pages/cases/list' }); },
 
   clearCoverRetries(update = true) {

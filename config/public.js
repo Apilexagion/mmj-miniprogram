@@ -41,13 +41,30 @@ function getConfig() {
   return { apiBase, environment, timeout: 10000, secure, origin: apiBase.slice(0, -7), productionPreview, manualLogin: productionPreview };
 }
 
-function mediaUrl(media) {
+const mediaPath = /^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}$/;
+const mediaScreenPath = /^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan)&ownerId=[1-9][0-9]{0,19}&size=screen$/;
+const mediaOriginalPath = /^\/api\/v1\/media\/([1-9][0-9]{0,19})\/content\?ownerType=plan&ownerId=([1-9][0-9]{0,19})&size=original(?:&public=1&v=([1-9][0-9]{0,9})(?:&wmv=([1-9][0-9]{0,9}))?)?$/;
+function validVersion(value) { return /^[1-9][0-9]{0,9}$/.test(value || '') && Number(value) <= 4294967295; }
+function validVersionedOriginal(value) {
+  const match = mediaOriginalPath.exec(value);
+  return !!match && (!match[3] || validVersion(match[3])) && (!match[4] || validVersion(match[4]));
+}
+function mediaUrl(media, value = media?.url) {
   if (!media) return '';
   // 仅接受后端精确 owner 鉴权入口，不接受任意外链或静态文件路径。
-  if (typeof media.url !== 'string' || !/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}$/.test(media.url)) {
+  if (typeof value !== 'string' || (!mediaPath.test(value) && !mediaScreenPath.test(value) && !validVersionedOriginal(value))) {
     const e = new Error('媒体地址无效'); e.code = 'INVALID_MEDIA_URL'; throw e;
   }
-  return getConfig().origin + media.url;
+  // 新版公开水印原图必须仍指向 DTO 声明的同一媒体和 plan owner。
+  const original = mediaOriginalPath.exec(value);
+  if (original?.[4]) {
+    const base = mediaPath.exec(media.url || '');
+    const baseId = /^\/api\/v1\/media\/([1-9][0-9]{0,19})\/content\?ownerType=plan&ownerId=([1-9][0-9]{0,19})$/.exec(media.url || '');
+    if (!base || !baseId || baseId[1] !== original[1] || baseId[2] !== original[2] || String(media.id) !== original[1] || !validVersion(media.watermarkVersion) || String(media.watermarkVersion) !== original[4]) {
+      const e = new Error('媒体地址与水印原图不匹配'); e.code = 'INVALID_MEDIA_URL'; throw e;
+    }
+  }
+  return getConfig().origin + value;
 }
 
 module.exports = { getConfig, getEnvironment, mediaUrl };

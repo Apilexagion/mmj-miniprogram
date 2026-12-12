@@ -16,3 +16,5 @@ page { background:#FBFAF8;overflow:hidden; }
 .guide-actions .guide-skip { background:#F5F2EE;color:#8F8983; }
 .guide-actions button::after { border:0; }
 .guide-note { display:block;margin-top:18rpx;font-size:20rpx;color:#8F8983;line-height:1.7;text-align:center; }
+
+.main-shell{box-sizing:border-box}

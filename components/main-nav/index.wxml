@@ -1,3 +1,3 @@
-<view class="main-nav" style="padding-bottom:{{safeBottom}}px">
+<view class="main-nav" style="padding-bottom:{{safeBottom}}px;padding-left:{{safeLeft || 0}}px;padding-right:{{safeRight || 0}}px">
   <view class="nav-row"><button wx:for="{{items}}" wx:key="key" class="nav-item nav-{{item.key}} {{active === item.key ? 'active' : ''}}" data-key="{{item.key}}" bindtap="onSelect" aria-label="{{item.label}}{{active === item.key ? '，当前页' : ''}}"><image src="/assets/导航/{{item.icon}}{{active === item.key ? '选中' : '默认'}}.svg"/><text>{{item.label}}</text></button></view>
 </view>

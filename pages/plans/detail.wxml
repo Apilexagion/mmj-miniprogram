@@ -5,9 +5,9 @@
     <swiper wx:if="{{images.length}}" class="gallery" indicator-dots="{{true}}"><swiper-item wx:for="{{images}}" wx:key="id"><image wx:if="{{!item.failed}}" src="{{item.url}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/><view wx:else class="placeholder">图片暂不可用</view></swiper-item></swiper>
     <view wx:else class="placeholder empty-image">暂无图片</view>
     <view class="panel"><view class="title">{{content.title}}</view>
-      <view wx:if="{{scenes.length}}" class="tags"><text class="tag-label">场景</text><text wx:for="{{scenes}}" wx:key="id" class="tag">{{item.name}}</text></view>
       <view wx:if="{{styles.length}}" class="tags"><text class="tag-label">风格</text><text wx:for="{{styles}}" wx:key="id" class="tag">{{item.name}}</text></view>
-      <view wx:if="{{labels.length}}" class="tags"><text class="tag-label">标签</text><text wx:for="{{labels}}" wx:key="id" class="tag">{{item.name}}</text></view>
+      <view wx:if="{{area}}" class="tags"><text class="tag-label">面积</text><text class="tag">{{area}}㎡</text></view>
+      <view wx:if="{{address}}" class="tags"><text class="tag-label">地址</text><text class="tag">{{address}}</text></view>
     </view>
     <view class="favorite-panel"><button class="primary" bindtap="onFavorite" loading="{{favoriteBusy}}" disabled="{{favoriteBusy}}">{{favoriteLabel}}</button><text wx:if="{{favoriteMessage}}">{{favoriteMessage}}</text><text wx:if="{{favoriteError}}" class="favorite-error">{{favoriteError}}</text><text wx:if="{{favoriteRequestId}}" class="favorite-trace">请求编号：{{favoriteRequestId}}</text></view>
     <view class="panel"><view class="section-title">设计方案介绍</view><text class="description">{{content.description || '暂无描述'}}</text></view>

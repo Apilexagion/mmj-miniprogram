@@ -25,7 +25,8 @@ const definition = {
       const menu = typeof wx.getMenuButtonBoundingClientRect === 'function' ? wx.getMenuButtonBoundingClientRect() : null;
       const navHeight = menu && menu.height > 0 && menu.top >= statusBarHeight ? Math.max(44, (menu.top - statusBarHeight) * 2 + menu.height) : 44;
       const safeBottom = info.safeArea && info.screenHeight ? Math.max(0, info.screenHeight - info.safeArea.bottom) : 0;
-      this.setData({ statusBarHeight, navHeight, safeBottom, heroHeight: Math.max(Math.round(width * 404 / 393), statusBarHeight + navHeight + 230) });
+      const v=require('../../../utils/viewport').viewport(info);
+      this.setData({safeLeft:v.safeLeft,safeRight:v.safeRight, statusBarHeight, navHeight, safeBottom, heroHeight: Math.max(Math.min(info.windowHeight * .72, width * 1.03), statusBarHeight + navHeight + 230) });
     } catch (_) {} // 保留可用布局，不因设备信息失败阻断真实首页请求。
   },
   onResize() { this.updateMetrics(); },

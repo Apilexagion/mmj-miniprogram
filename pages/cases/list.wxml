@@ -1,20 +1,6 @@
-<view class="content-page">
-  <view wx:if="{{staleResults}}">上次查询结果，新条件加载未完成</view><view class="heading">装修案例</view>
-  <view class="search"><input value="{{keywordInput}}" maxlength="100" placeholder="搜索标题或描述" confirm-type="search" bindinput="onKeywordInput" bindconfirm="onSearch"/><button class="primary" bindtap="onSearch">搜索</button></view>
-  <view class="filters">
-    <picker range="{{scenes}}" range-key="name" value="{{sceneIndex}}" disabled="{{catalogBusy}}" data-kind="scene" bindchange="onFilterChange"><view class="choice">场景：{{scenes[sceneIndex].name}}</view></picker>
-    <picker range="{{styles}}" range-key="name" value="{{styleIndex}}" disabled="{{catalogBusy}}" data-kind="style" bindchange="onFilterChange"><view class="choice">装修风格：{{styles[styleIndex].name}}</view></picker>
-    <picker range="{{tags}}" range-key="name" value="{{tagIndex}}" disabled="{{catalogBusy}}" data-kind="tag" bindchange="onFilterChange"><view class="choice">标签：{{tags[tagIndex].name}}</view></picker>
-    <button class="clear" bindtap="onClear">清除搜索和筛选</button>
-  </view>
-  <view wx:if="{{loading && !items.length}}" class="status">正在加载…</view>
-  <view wx:elif="{{!items.length && !error}}" class="status">暂无符合条件的装修案例</view>
-  <view wx:for="{{items}}" wx:key="id" class="content-card" data-id="{{item.id}}" bindtap="onOpenContent">
-    <image wx:if="{{item.coverUrl && !item.coverFailed}}" src="{{item.coverUrl}}" mode="aspectFill" data-id="{{item.id}}" binderror="onCoverError"/><view wx:else class="cover-placeholder">暂无封面</view>
-    <view class="copy"><text class="card-title">{{item.title}}</text><text class="summary">{{item.description}}</text></view>
-  </view>
-  <button wx:if="{{windowStart > 1}}" bindtap="onPreviousWindow" disabled="{{loading || loadingMore || staleResults}}">查看上一组</button><button wx:if="{{windowFull && hasMore}}" bindtap="onNextWindow">查看下一组（本组最多200条）</button>
-  <view wx:if="{{error}}" class="status"><text class="error">{{error}}</text><text wx:if="{{requestId}}" class="trace">请求编号：{{requestId}}</text><button bindtap="onRetry">重试</button></view>
-  <view wx:elif="{{loadingMore}}" class="status">正在加载更多…</view>
-  <view wx:elif="{{items.length && !hasMore && !loading}}" class="status">没有更多内容了</view>
-</view>
+<view class="main-page" style="padding-top:20px;padding-bottom:40px;padding-left:{{14 + (safeLeft || 0)}}px;padding-right:{{14 + (safeRight || 0)}}px">
+<text class="page-title">案例</text><view class="search-box"><input value="{{keywordInput}}" placeholder="搜索案例" bindinput="onKeywordInput" bindconfirm="onSearch"/><button bindtap="onSearch">搜索</button><button bindtap="onClear">重置</button></view>
+<picker range="{{scenes}}" range-key="name" value="{{sceneIndex}}" data-kind="scene" bindchange="onFilterChange"><view class="choice">{{scenes[sceneIndex].name}}⌄</view></picker><picker range="{{styles}}" range-key="name" value="{{styleIndex}}" data-kind="style" bindchange="onFilterChange"><view class="choice">{{styles[styleIndex].name}}⌄</view></picker><picker range="{{tags}}" range-key="name" value="{{tagIndex}}" data-kind="tag" bindchange="onFilterChange"><view class="choice">{{tags[tagIndex].name}}⌄</view></picker>
+<view wx:if="{{loading}}" class="status-card">加载中…</view><view wx:if="{{error || restoreError}}" class="status-card"><text>{{error || restoreError}}</text><button bindtap="onRetry">重试</button></view><view wx:if="{{!loading && !total && !error}}" class="empty-card">暂无案例</view>
+<view class="flow-canvas" style="height:{{flowHeight}}px"><view wx:for="{{items}}" wx:key="id" class="flow-card" style="{{item.flowStyle}}" data-id="{{item.id}}" bindtap="onOpenContent"><image wx:if="{{item.coverUrl && !item.coverFailed}}" lazy-load="{{true}}" style="height:{{item.flowImageHeight}}px;width:100%" src="{{item.coverUrl}}" mode="aspectFill" data-id="{{item.id}}" binderror="onCoverError"/><view wx:else class="cover-empty" style="height:{{item.flowImageHeight}}px">{{item.flowPending ? '加载中…' : '暂无封面'}}</view><view class="card-copy"><text class="card-title">{{item.title}}</text></view></view></view>
+<text wx:if="{{loadingMore}}" class="footer-note">加载中…</text><text wx:elif="{{page && !hasMore}}" class="footer-note">没有更多</text></view>

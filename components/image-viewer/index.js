@@ -45,6 +45,9 @@ Component({
       this.motionSequence = 0;
       const w = wx.getWindowInfo(), capsule = wx.getMenuButtonBoundingClientRect?.();
       this.setData({topInset:Math.max(w.statusBarHeight||0,capsule?.bottom||0)+6});
+      this.resizeListener=event=>this.onViewportResize(event);
+      wx.onWindowResize?.(this.resizeListener);
+      const v={safeLeft:w.safeArea?.left||0,safeRight:w.safeArea?Math.max(0,(w.screenWidth||w.windowWidth)-(w.safeArea.right??w.windowWidth)):0};this.setData({safeLeft:v.safeLeft,safeRight:v.safeRight});
       this.select(this.data.current);
     },
     ready() {
@@ -57,10 +60,17 @@ Component({
         this.setData({stageWidth:rect.width,stageHeight:rect.height});
       }).exec();
     },
-    detached() { this.clearGestureFrame();this.disposed=true; this.gesture=null; this.cancelTap(); this.cancelClose(); this.clearMotion(false,false); this.cancelDetail(false); }
+    detached() { wx.offWindowResize?.(this.resizeListener); this.clearGestureFrame();this.disposed=true; this.gesture=null; this.cancelTap(); this.cancelClose(); this.clearMotion(false,false); this.cancelDetail(false); }
   },
   pageLifetimes: { hide() { this.flushGestureFrame();this.gesture=null; this.cancelTap(); this.cancelClose(true); this.clearMotion(true); this.cancelDetail(); } },
   methods: {
+    onViewportResize() {
+      if (this.closed || this.disposed) return;
+      this.flushGestureFrame();this.gesture=null;this.cancelTap();this.clearMotion(true);
+      const w=wx.getWindowInfo(),capsule=wx.getMenuButtonBoundingClientRect?.(),v={safeLeft:w.safeArea?.left||0,safeRight:w.safeArea?Math.max(0,(w.screenWidth||w.windowWidth)-(w.safeArea.right??w.windowWidth)):0};
+      this.setData({safeLeft:v.safeLeft,safeRight:v.safeRight,...initialFrame,...emptyDismiss,...direction(0),topInset:Math.max(w.statusBarHeight||0,capsule?.bottom||0)+6,safeBottom:w.safeArea?Math.max(0,w.screenHeight-w.safeArea.bottom):0});
+      wx.nextTick(()=>this.createSelectorQuery().select('.viewer-stage').boundingClientRect(rect=>{if(!this.closed&&!this.disposed&&rect?.width&&rect?.height){this.stage=rect;this.setData({stageWidth:rect.width,stageHeight:rect.height});}}).exec());
+    },
     queueGestureFrame(patch){
       this.gestureBridgeMoves=(this.gestureBridgeMoves||0)+1;
       this.gesturePatch={...this.gesturePatch,...patch};
@@ -221,15 +231,30 @@ Component({
       if (i >= 0) this.setData({['states['+i+']']:'error'});
     },
     onPhotoRetry() { if(this.closed||this.disposed)return; this.cancelTap(); this.setData({['states['+this.data.position+']']:''}); },
-    originalUrlAllowed(url) {
+    originalUrlAllowed(url, photo) {
       const origin=getConfig().origin;
-      return typeof url==='string'&&url.startsWith(origin)&&/^\/api\/v1\/media\/[1-9][0-9]{0,19}\/content\?ownerType=(material|plan|case|home)&ownerId=[1-9][0-9]{0,19}(?:&size=original)?$/.test(url.slice(origin.length));
+      if(typeof url!=='string'||!url.startsWith(origin))return false;
+      const relative=url.slice(origin.length);
+      const legacy=/^\/api\/v1\/media\/([1-9][0-9]{0,19})\/content\?ownerType=(material|plan|case|home)&ownerId=([1-9][0-9]{0,19})(?:&size=original)?$/.exec(relative);
+      const match=/^\/api\/v1\/media\/([1-9][0-9]{0,19})\/content\?ownerType=plan&ownerId=([1-9][0-9]{0,19})&size=original&public=1&v=([1-9][0-9]{0,9})(?:&wmv=([1-9][0-9]{0,9}))?$/.exec(relative);
+      const version=value=>{
+        if(Number.isSafeInteger(value)&&value>0&&value<=4294967295)return String(value);
+        return typeof value==='string'&&/^[1-9][0-9]{0,9}$/.test(value)&&Number(value)<=4294967295?value:'';
+      };
+      if(legacy){return !photo||(legacy[1]===String(photo.id)&&(photo.ownerId===undefined||legacy[3]===String(photo.ownerId)));}
+      if(!match||Number(match[3])>4294967295||match[4]&&Number(match[4])>4294967295)return false;
+      if(!photo)return true;
+      if(match[1]!==String(photo.id)||match[2]!==String(photo.ownerId))return false;
+      if(match[4])return version(photo.planVersion)===match[3]&&version(photo.watermarkVersion)===match[4];
+      // 旧 public/v 地址继续兼容，但仅校验已有的方案版本，不推断其水印版本。
+      if(photo.planVersion!==undefined)return version(photo.planVersion)===match[3];
+      return true;
     },
     restoreOriginalCache() {
       if(this.closed||this.disposed)return;
       const {photos,position}=this.data,photo=photos[position];
       try{
-        if(!this.originalUrlAllowed(photo?.detailSrc))return;
+        if(!this.originalUrlAllowed(photo?.detailSrc,photo))return;
         const lease=originalCache.acquire(photo.detailSrc);
         if(!lease)return;
         const generation=this.originalSequence=(this.originalSequence||0)+1;
@@ -263,7 +288,7 @@ Component({
       this.setData({...emptyDetail,detailState:'loading',detailProgress:0,detailTotal:total,detailGeneration:generation});
       this.armOriginalWait(request);
       try {
-        if (!this.originalUrlAllowed(request.url)) throw new Error('原图地址无效');
+        if (!this.originalUrlAllowed(request.url,photo)) throw new Error('原图地址无效');
         const lease=originalCache.acquire(request.url);
         if(lease){
           request.cacheLease=lease;

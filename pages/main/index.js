@@ -31,9 +31,9 @@ Page({
   },
   editFromGuide() { this.hideProfileGuide(); this.setData({ profileOptions: { editRequest: Date.now() } }); this.selectSection('profile'); },
   onProfileSaved() { const s = session.getSession(); if (s?.verified) this.guideIdentity = s.token; this.hideProfileGuide(); },
-  onResize() { this.windowMetrics(); },
-  windowMetrics() { const w = wx.getWindowInfo(), safe = w.safeArea ? Math.max(0,w.screenHeight-w.safeArea.bottom) : 0; this.setData({ contentHeight: Math.max(240,w.windowHeight - 108*w.windowWidth/750 - safe) }); },
-  updateBar() { try { const home=this.selectComponent('#view-home'),dark = this.data.selected === 'profile' || (this.data.selected === 'home' && !(home && home.data.navSolid)); wx.setNavigationBarColor({ frontColor: dark && !this.data.detailOpen ? '#ffffff' : '#000000', backgroundColor: dark ? '#443C37' : '#FBFAF8' }); } catch (_) {} },
+  onResize() { this.windowMetrics(); this.selectComponent('#detail-drawer')?.setMetrics(); },
+  windowMetrics() { const v = require('../../utils/viewport').viewport(); this.setData({ safeLeft:v.safeLeft,safeRight:v.safeRight,landscape:v.landscape,contentHeight:Math.max(160,v.height-54-v.safeBottom) }); },
+  updateBar() { try { const home=this.selectComponent('#view-home'),dark = (this.data.selected === 'home' && !(home && home.data.navSolid)); wx.setNavigationBarColor({ frontColor: dark && !this.data.detailOpen ? '#ffffff' : '#000000', backgroundColor: dark ? '#443C37' : '#FBFAF8' }); } catch (_) {} },
   onSection(event) { this.selectSection(event.detail.section || event.detail.key, event.detail); },
   selectSection(value, options = {}) {
     const key=normalize(value), index = keys.indexOf(key);

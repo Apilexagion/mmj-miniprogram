@@ -35,6 +35,8 @@ function execute(path, options = {}) {
       const saved = auth ? session.getSession() : null;
       if (auth && !saved) throw failure('UNAUTHORIZED', messages[401], { status: 401 });
       const query = queryString(options.query), header = { 'Accept': 'application/json', 'Content-Type': 'application/json' };
+      // 只协商公开完整方案的媒体 URL 合同；不授予访问权限，不影响旧包及其他接口。
+      if (!auth && method === 'GET' && /^\/contents\/plans\/[1-9][0-9]{0,19}$/.test(path) && options.query?.view === 'complete') header['X-MMJ-Media-Contract'] = 'versioned-original-v1';
       if (saved) header.Authorization = 'Bearer ' + saved.token;
       if (options.ifMatch !== undefined) { if (typeof options.ifMatch !== 'string' || /[\r\n]/.test(options.ifMatch)) throw failure('INVALID_REQUEST', '版本参数无效'); header['If-Match'] = options.ifMatch; }
       const task=wx.request({ url: config.apiBase + path + (query ? '?' + query : ''), method, header, data: options.data, timeout: config.timeout, dataType: 'json', responseType: 'text',
