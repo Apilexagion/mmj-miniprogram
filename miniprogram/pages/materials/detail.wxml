@@ -1,0 +1,31 @@
+<view class="detail-page">
+  <view wx:if="{{loading}}" class="status">正在加载材料详情…</view>
+  <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><text wx:if="{{errorDiagnostic}}" class="detail-diagnostic" selectable="{{true}}">{{errorDiagnostic}}</text><button wx:if="{{unavailable}}" bindtap="onReturnDirectory">返回并刷新目录</button><button wx:else bindtap="onRetry">重试</button></view>
+  <block wx:elif="{{material}}">
+    <swiper wx:if="{{images.length}}" class="gallery" current="{{mediaIndex}}" circular="{{images.length > 1}}" duration="320" easing-function="easeOutCubic" indicator-dots="{{false}}" bindchange="onMediaChange">
+      <swiper-item wx:for="{{images}}" wx:key="id">
+        <image wx:if="{{!item.failed && (index === mediaIndex || index === (mediaIndex + 1) % images.length || index === (mediaIndex + images.length - 1) % images.length)}}" src="{{item.usingOriginal ? item.url : (item.previewUrl || item.url)}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/>
+        <view wx:elif="{{item.failed}}" class="placeholder" data-id="{{item.id}}" bindtap="onPreview">图片暂未加载，打开预览</view>
+      </swiper-item>
+    </swiper>
+    <view wx:else class="placeholder empty-image">暂无图片</view>
+    <view wx:if="{{images.length}}" class="material-gallery-controls">
+      <button wx:if="{{images.length > 1}}" data-step="-1" bindtap="onMediaStep" aria-label="上一张">❮</button>
+      <text>{{mediaIndex + 1}} / {{images.length}}</text>
+      <button wx:if="{{images.length > 1}}" data-step="1" bindtap="onMediaStep" aria-label="下一张">❯</button>
+    </view>
+    <view class="panel"><view class="title">{{material.title}}</view><text class="meta">{{material.categoryName}}<block wx:if="{{material.brandName}}"> · {{material.brandName}}</block></text>
+      <text wx:if="{{labelWarning}}" class="notice">{{labelWarning}}</text><view wx:for="{{attributes}}" wx:key="key" class="attribute">{{item.label}}：{{item.value}}</view>
+      <view wx:if="{{material.tags.length}}" class="tags"><text wx:for="{{material.tags}}" wx:key="id" class="tag">{{item.name}}</text></view>
+    </view>
+    <view class="favorite-panel"><button class="primary" bindtap="onFavorite" loading="{{favoriteBusy}}" disabled="{{favoriteBusy}}">{{favoriteLabel}}</button><text wx:if="{{favoriteMessage}}">{{favoriteMessage}}</text><text wx:if="{{favoriteError}}" class="favorite-error">{{favoriteError}}</text><text wx:if="{{favoriteRequestId}}" class="favorite-trace">请求编号：{{favoriteRequestId}}</text></view>
+    <view class="panel"><view class="section-title">材料介绍</view><text class="description">{{material.description || '暂无描述'}}</text></view>
+    <view wx:if="{{videos.length}}" class="panel"><view class="section-title">视频展示</view>
+      <view wx:for="{{videos}}" wx:key="id" class="video-item">
+        <video wx:if="{{!item.failed}}" id="video-{{item.id}}" src="{{item.url}}" poster="{{item.poster}}" controls="{{true}}" autoplay="{{false}}" object-fit="contain" data-id="{{item.id}}" bindplay="onVideoPlay" binderror="onVideoError"/>
+        <text wx:if="{{item.compatibility}}" class="notice">{{item.compatibility}}</text><text wx:if="{{item.failed}}" class="error">{{item.error}}</text>
+      </view>
+    </view>
+  </block>
+  <image-viewer wx:if="{{imageViewer}}" id="image-viewer" photos="{{imageViewer.photos}}" current="{{imageViewer.current}}" viewer-key="{{imageViewer.viewerKey}}" standalone="{{true}}" safe-bottom="{{safeBottom}}" bindchange="onImageViewerChange" bindclose="closeImageViewer"/>
+</view>

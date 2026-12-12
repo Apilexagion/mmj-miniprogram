@@ -1,0 +1,9 @@
+/* WebView 轻量转场：不挂载中间页，不等待动画后导航，底栏独立固定。 */
+page { background: #FBFAF8; overflow-x: hidden; }
+.main-motion { width: 100%; }
+.main-motion.out-left { transform: translate3d(-18px,0,0); transition: transform 180ms ease-out; }
+.main-motion.out-right { transform: translate3d(18px,0,0); transition: transform 180ms ease-out; }
+.main-motion.enter-right { animation: main-enter-right var(--motion-duration,335ms) cubic-bezier(.30,.05,.20,1) both; }
+.main-motion.enter-left { animation: main-enter-left var(--motion-duration,335ms) cubic-bezier(.30,.05,.20,1) both; }
+@keyframes main-enter-right { from { transform: translate3d(100%,0,0); } to { transform: translate3d(0,0,0); } }
+@keyframes main-enter-left { from { transform: translate3d(-100%,0,0); } to { transform: translate3d(0,0,0); } }

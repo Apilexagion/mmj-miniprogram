@@ -1,0 +1,43 @@
+# 私有配置、凭据与个人数据
+.env
+.env.*
+**/.env
+**/.env.*
+project.private.config.json
+**/project.private.config.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.token
+secrets*.json
+credentials*.json
+# 依赖、工具缓存及临时构建产物
+node_modules/
+miniprogram_npm/
+.npm/
+.yarn/
+.pnpm-store/
+.cache/
+.wx/
+.wechat/
+.wechatdevtools/
+.idea/
+.vscode/
+dist/
+build/
+coverage/
+temp/
+tmp/
+*.log
+*.tmp
+*.bak
+*.wxapkg
+*.map
+.DS_Store
+Thumbs.db
+# 非正式运行源码的测试临时产物
+/tests/
+/test-results/
+/playwright-report/

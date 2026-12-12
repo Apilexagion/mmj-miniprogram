@@ -1,0 +1,7 @@
+{
+  "component": true,
+  "usingComponents": {
+    "main-header": "/components/main-header/index",
+    "favorite-ranking": "/components/favorite-ranking/index"
+  }
+}

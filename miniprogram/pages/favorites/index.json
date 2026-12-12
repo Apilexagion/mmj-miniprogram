@@ -1,0 +1,15 @@
+{
+  "navigationBarTitleText": "我的收藏",
+  "navigationBarBackgroundColor": "#FBFAF8",
+  "navigationBarTextStyle": "black",
+  "backgroundColor": "#FBFAF8",
+  "enablePullDownRefresh": true,
+  "onReachBottomDistance": 120,
+  "usingComponents": {
+    "detail-drawer": "/components/detail-drawer/index",
+    "main-nav": "/components/main-nav/index",
+    "main-header": "/components/main-header/index"
+  },
+  "navigationStyle": "custom",
+  "pageOrientation": "auto"
+}

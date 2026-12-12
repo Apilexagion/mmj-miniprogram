@@ -1,0 +1,6 @@
+{
+  "navigationBarTitleText": "装修案例",
+  "enablePullDownRefresh": true,
+  "onReachBottomDistance": 120,
+  "pageOrientation": "auto"
+}

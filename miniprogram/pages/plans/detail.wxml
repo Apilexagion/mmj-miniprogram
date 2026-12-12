@@ -1,0 +1,24 @@
+<view class="detail-page">
+  <view wx:if="{{loading}}" class="status">正在加载详情…</view>
+  <view wx:elif="{{error}}" class="status"><text class="error">{{error}}</text><text wx:if="{{errorDiagnostic}}" class="detail-diagnostic" selectable="{{true}}">{{errorDiagnostic}}</text><button wx:if="{{unavailable}}" bindtap="onReturnDirectory">返回并刷新目录</button><button wx:else bindtap="onRetry">重试</button></view>
+  <block wx:elif="{{content}}">
+    <swiper wx:if="{{images.length}}" class="gallery" indicator-dots="{{true}}"><swiper-item wx:for="{{images}}" wx:key="id"><image wx:if="{{!item.failed}}" src="{{item.url}}" mode="aspectFit" data-id="{{item.id}}" binderror="onImageError" bindtap="onPreview"/><view wx:else class="placeholder">图片暂不可用</view></swiper-item></swiper>
+    <view wx:else class="placeholder empty-image">暂无图片</view>
+    <view class="panel"><view class="title">{{content.title}}</view>
+      <view wx:if="{{styles.length}}" class="tags"><text class="tag-label">风格</text><text wx:for="{{styles}}" wx:key="id" class="tag">{{item.name}}</text></view>
+      <view wx:if="{{area}}" class="tags"><text class="tag-label">面积</text><text class="tag">{{area}}㎡</text></view>
+      <view wx:if="{{address}}" class="tags"><text class="tag-label">地址</text><text class="tag">{{address}}</text></view>
+    </view>
+    <view class="favorite-panel"><button class="primary" bindtap="onFavorite" loading="{{favoriteBusy}}" disabled="{{favoriteBusy}}">{{favoriteLabel}}</button><text wx:if="{{favoriteMessage}}">{{favoriteMessage}}</text><text wx:if="{{favoriteError}}" class="favorite-error">{{favoriteError}}</text><text wx:if="{{favoriteRequestId}}" class="favorite-trace">请求编号：{{favoriteRequestId}}</text></view>
+    <view class="panel"><view class="section-title">设计方案介绍</view><text class="description">{{content.description || '暂无描述'}}</text></view>
+    <view wx:if="{{videos.length}}" class="panel"><view class="section-title">视频展示</view>
+      <view wx:for="{{videos}}" wx:key="id" class="video-item">
+        <video wx:if="{{!item.failed}}" id="video-{{item.id}}" src="{{item.url}}" poster="{{item.poster}}" controls="{{true}}" autoplay="{{false}}" object-fit="contain" data-id="{{item.id}}" bindplay="onVideoPlay" binderror="onVideoError"/>
+        <text wx:if="{{item.compatibility}}" class="notice">{{item.compatibility}}</text><text wx:if="{{item.failed}}" class="error">{{item.error}}</text>
+      </view>
+    </view>
+    <view wx:if="{{materials.length}}" class="panel"><view class="section-title">关联装修材料</view>
+      <view wx:for="{{materials}}" wx:key="materialId" class="content-card" data-id="{{item.materialId}}" bindtap="onOpenMaterial"><image wx:if="{{item.coverUrl && !item.coverFailed}}" src="{{item.coverUrl}}" mode="aspectFill" data-id="{{item.materialId}}" binderror="onMaterialCoverError"/><view wx:else class="cover-placeholder">暂无封面</view><view class="copy"><text class="card-title">{{item.title}}</text><text class="summary">{{item.categoryName}} {{item.brandName}}</text><text class="summary">{{item.description}}</text></view></view>
+    </view>
+  </block>
+</view>

@@ -1,0 +1,8 @@
+<view class="rank-heading"><text>{{type === 'materials' ? '爆款材料' : '爆款方案'}} · 收藏 TOP 5</text></view>
+<view wx:if="{{items.length}}" class="ranking {{type === 'plans' ? 'ranking-plans' : ''}}">
+ <swiper current="{{current}}" circular="{{items.length > 1}}" autoplay="{{active && items.length > 1}}" interval="5500" duration="400" bindchange="onChange"><swiper-item wx:for="{{items}}" wx:key="id"><view class="rank-slide"><image wx:if="{{item.coverUrl}}" lazy-load="{{true}}" src="{{item.coverUrl}}" mode="aspectFill" data-index="{{index}}" binderror="onCoverError"/><view wx:else class="rank-placeholder">{{type === 'materials' ? '电竞装修选材' : '电竞空间灵感'}}</view><view class="shade"/><text class="rank-stamp">TOP {{index + 1}}</text><view class="caption"><text>♡ {{item.favoriteCount}} 收藏</text><text class="rank-title">{{item.title}}</text><button data-id="{{item.id}}" bindtap="onOpen">查看{{type === 'materials' ? '材料' : '方案'}} →</button></view></view></swiper-item></swiper>
+ <view class="controls"><button data-step="-1" bindtap="onStep" aria-label="上一项">❮</button><text class="rank-count" aria-label="第{{current + 1}}项，共{{items.length}}项">{{current + 1}} / {{items.length}}</text><button data-step="1" bindtap="onStep" aria-label="下一项">❯</button></view>
+</view>
+<view wx:else class="rank-empty"><view class="rank-symbol">♡</view><view><text class="empty-title">{{loading ? '正在加载收藏榜' : error ? '收藏榜暂未加载' : '暂无上榜内容'}}</text><text wx:if="{{error}}" class="empty-sub">{{error}}</text><button wx:if="{{error}}" bindtap="load">重试</button></view></view>
+
+<view wx:if="{{items.length && error}}" class="rank-refresh-error"><text>刷新失败，当前显示上次榜单：{{error}}</text><button bindtap="load" disabled="{{loading}}">重试刷新</button></view>

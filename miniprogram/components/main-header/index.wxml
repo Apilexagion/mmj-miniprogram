@@ -1,0 +1,1 @@
+<view class="main-header {{dark ? 'dark' : ''}}" style="padding-top:{{top}}px"><view class="header-row" style="height:{{height}}px;padding-left:{{18 + (safeLeft || 0)}}px;padding-right:{{110 + (safeRight || 0)}}px"><image src="/assets/首页/美美佳透明标志.png" mode="aspectFit"/><text>美 美 佳</text></view></view>

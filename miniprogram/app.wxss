@@ -1,0 +1,12 @@
+page { background: #f5f5f5; color: #252525; font-family: sans-serif; }
+view, text, button, input, picker { box-sizing: border-box; }
+button { width: 100%; font-size: 28rpx; min-height: 88rpx; border-radius: 12rpx; }
+button[size="mini"] { width: auto; min-height: 72rpx; }
+button::after { border: 0; }
+.primary { color: #fff; background: #C4181F; }
+text, .title, .heading, .card-title, .choice { overflow-wrap: anywhere; word-break: break-word; }
+
+.favorite-panel { background: white; border-radius: 16rpx; padding: 24rpx; margin-top: 24rpx; }
+.favorite-panel > text { display: block; color: #666; font-size: 24rpx; line-height: 1.6; margin-top: 14rpx; }
+.favorite-panel .favorite-error { color: #a3111a; }
+.favorite-panel .favorite-trace { font-size: 20rpx; word-break: break-all; }
