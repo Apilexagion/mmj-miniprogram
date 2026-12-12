@@ -1,0 +1,2 @@
+import {SHA256} from './sha256.js';
+self.onmessage=async({data:file})=>{try{const hash=new SHA256(),step=1024*1024;for(let offset=0;offset<file.size;offset+=step){hash.update(new Uint8Array(await file.slice(offset,offset+step).arrayBuffer()));self.postMessage({progress:Math.min(100,Math.floor((offset+step)/file.size*100))});}self.postMessage({digest:hash.digest()});}catch{self.postMessage({error:'文件摘要读取失败'});}};

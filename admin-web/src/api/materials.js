@@ -1,0 +1,10 @@
+import {request} from './request.js';
+import {requireId} from '../utils/material-values.js';
+const base='/admin/contents/materials';
+export const listMaterials=(query,signal)=>request(base,{query,signal});
+export const getMaterial=(id,signal)=>request(base+'/'+requireId(id),{signal});
+export const createMaterial=data=>request(base,{method:'POST',data});
+export const updateMaterial=(id,data,etag)=>request(base+'/'+requireId(id),{method:'PATCH',data,ifMatch:etag});
+export const materialState=(id,action,etag)=>request(base+'/'+requireId(id)+'/state',{method:'PATCH',data:{action},ifMatch:etag});
+export const deleteMaterial=(id,etag)=>request(base+'/'+requireId(id),{method:'DELETE',ifMatch:etag});
+export const batchMaterialState=(action,items)=>request(base+'/batch-state',{method:'POST',data:{action,items}});

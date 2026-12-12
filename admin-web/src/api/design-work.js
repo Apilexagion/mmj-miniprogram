@@ -1,0 +1,21 @@
+import {request,ApiError} from './request.js';
+import {requireId} from '../utils/material-values.js';
+import {mediaUploadData,confirmUploadPolicy} from '../utils/media-values.js';
+const drafts='/admin/designer/plans',reviews='/admin/design-reviews';
+export const listDrafts=(query,signal)=>request(drafts,{query,signal});
+export const getDraft=(id,signal)=>request(drafts+'/'+requireId(id),{signal});
+export const createDraft=payload=>request(drafts,{method:'POST',data:{payload}});
+export const saveDraft=(id,payload,etag)=>request(drafts+'/'+requireId(id),{method:'PATCH',data:{payload},ifMatch:etag});
+export const publishDraft=(id,etag)=>request(drafts+'/'+requireId(id)+'/publish',{method:'POST',data:{},ifMatch:etag});
+export const submitDraft=(id,etag)=>request(drafts+'/'+requireId(id)+'/submit',{method:'POST',data:{},ifMatch:etag});
+export const editPublished=(id,etag)=>request(drafts+'/'+requireId(id)+'/edit',{method:'POST',data:{},ifMatch:etag});
+export const rebaseDraft=(id,planVersion,etag)=>request(drafts+'/'+requireId(id)+'/rebase',{method:'POST',data:{planVersion},ifMatch:etag});
+export const fromPlan=(id,etag)=>request(drafts+'/from-plan/'+requireId(id),{method:'POST',data:{},ifMatch:etag});
+export const listSubmissions=(query,signal)=>request(reviews,{query,signal});
+export const getSubmission=(id,signal)=>request(reviews+'/'+requireId(id),{signal});
+export const returnSubmission=(id,reason,etag)=>request(reviews+'/'+requireId(id)+'/return',{method:'POST',data:{reason},ifMatch:etag});
+export const approveSubmission=(id,etag)=>request(reviews+'/'+requireId(id)+'/approve',{method:'POST',data:{},ifMatch:etag});
+export const getWorkCatalog=signal=>request('/admin/designer/catalog',{signal});
+export const listWorkMaterials=(query,signal)=>request('/admin/designer/materials',{query,signal});
+export const listWorkMedia=(query,signal)=>request('/admin/designer/media',{query,signal});
+export async function uploadWorkMedia(file,signal,onUploadProgress,onDigestProgress,options){const data=mediaUploadData(file,options);const result=await request('/admin/designer/media',{method:'POST',data,signal,onUploadProgress,onDigestProgress,timeout:600000});if(result.data?.purpose!=='business'||result.data.state!=='ready')throw new ApiError('INVALID_MEDIA_PURPOSE','上传响应未确认，请重新核查媒体');return confirmUploadPolicy(result,data);}
