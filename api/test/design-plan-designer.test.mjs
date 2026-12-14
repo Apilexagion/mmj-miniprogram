@@ -9,6 +9,7 @@ async function fixture(t){
   const plan={id:7,title:'测试方案',description:'',public_description:'',state:'normal',sort_order:0,version:1,created_at:'2026-12-01 00:00:00.000',updated_at:'2026-12-01 00:00:00.000',designer_name:null,owner_account_id:null,created_by:'1',updated_by:'1'};
   const database={transaction:work=>work({query:async(sql,params)=>{
     queries.push({sql,params});
+    if(sql.includes('MIN(sort_order)'))return [{min_order:0}];
     if(sql.startsWith('INSERT INTO design_plans'))return [];
     if(sql.startsWith('INSERT INTO audit_logs'))return [];
     if(sql.includes('CAST(LAST_INSERT_ID()'))return [{id:'7'}];
