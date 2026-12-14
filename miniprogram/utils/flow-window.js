@@ -1,4 +1,17 @@
 const MAX_PAGES = 24, MAX_NODES = 100;
+// 估算 meta 区（风格标签 + 面积 + 地址）在给定卡片宽度下折成几行。
+// 与 index.wxml 的 design-card-meta 渲染保持一致：styles + area + address 一个 flex-wrap 容器。
+function metaRowCount(chips, cardWidth) {
+  if (!chips || !chips.length) return 0;
+  const inner = Math.max(60, cardWidth - 20); // design-info 左右各 10px padding
+  let rows = 1, used = 0;
+  for (const text of chips) {
+    const units = [...text].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .55), 0);
+    const width = units * 10 + 12 + 6; // 字宽 + chip padding + gap
+    if (used > 0 && used + width > inner) { rows++; used = width; } else used += width;
+  }
+  return rows;
+}
 // 仅保留编号和几何元数据；业务正文驻留更多已浏览页，渲染最多100卡，不落盘。
 class FlowWindow {
   constructor(width, columns = 1) {
@@ -14,7 +27,12 @@ class FlowWindow {
     const column = this.nextColumn; this.nextColumn = (column + 1) % this.columns;
     slot.left = column * (this.cardWidth + this.gap); slot.top = this.ends[column]; slot.width = this.cardWidth;
     const lines = slot.titleUnits > Math.max(6, (this.cardWidth - 20) / 14) ? 2 : 1;
-    slot.copy = 46 + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
+    // 文字区高度按实际内容弹性计算：标题 + 可换行的 meta 标签/面积/地址 + 设计师署名行。
+    // 没有这些内容的卡片（如材料卡）保持原有高度公式不变。
+    const metaRows = metaRowCount(slot.metaChips, this.cardWidth);
+    const metaHeight = metaRows ? 6 + metaRows * 17 + (metaRows - 1) * 6 : 0;
+    const designerHeight = slot.hasDesigner ? 28 : 0;
+    slot.copy = 46 + (this.columns === 2 ? 2 : lines) * 21 + metaHeight + designerHeight + (Number(slot.copyExtra) || 0);
     const baseImage = this.columns === 2 ? this.cardWidth : Math.round(Math.min(260, this.width * .5));
     const aspect = Math.max(.65, Math.min(1.85, Number(slot.aspect) || 1));
     const maxImage = this.columns === 2 ? Math.round(this.cardWidth * 1.8) : Math.round(Math.min(340, this.width * .9));
@@ -30,9 +48,14 @@ class FlowWindow {
       const id = row.key || row.id;
       if (this.seen.has(id)) continue;
       this.seen.add(id);
-      const titleUnits = [...row.title].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .55), 0);
+      const titleUnits = [...String(row.title || '')].reduce((n, c) => n + (c.charCodeAt(0) > 255 ? 1 : .55), 0);
       // 固定封面框，图片下载或原始比例不同均不改变旧卡片位置。
-      const slot = { id, titleUnits, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
+      // 存 meta 原始内容，布局时按当前卡片宽度动态算行数（横竖屏切换重排也准确）。
+      const metaChips = [];
+      for (const style of (row.styles || [])) metaChips.push(String(style?.name || ''));
+      if (row.area) metaChips.push('面积 ' + row.area + '㎡');
+      if (row.address) metaChips.push(String(row.address));
+      const slot = { id, titleUnits, metaChips, hasDesigner: !!row.designerName, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
       this.layout(slot); slots.push(slot);
     }
     this.pages.push({ page, slots }); this.put(page, rows); this.height = Math.max(...this.ends, 0);
