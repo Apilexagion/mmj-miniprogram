@@ -3,6 +3,7 @@ import ManualOrder from '../../components/ManualOrder.vue';
 import {computed,ref,watch,nextTick} from 'vue';
 import {useRoute,useRouter,onBeforeRouteLeave} from 'vue-router';
 import {ElMessageBox} from 'element-plus';
+import {useFlash} from '../../utils/use-flash.js';
 import AdminLayout from '../../layouts/AdminLayout.vue';
 import ExcelImport from '../../components/ExcelImport.vue';
 import {beijingTime} from '../../utils/display-time.js';
@@ -19,6 +20,7 @@ import {usePageRequest} from '../../utils/page-request.js';
 const props=defineProps({embedded:{type:Boolean,default:false}});
 const route=useRoute(),router=useRouter(),type=computed(()=>designType(route.meta.contentType)),name=computed(()=>designNames[type.value]),task=usePageRequest();
 const items=ref([]),total=ref(0),page=ref(1),pageSize=ref(20),selection=ref([]),busy=ref(false),uncertain=ref(false),notice=ref(''),actionError=ref(''),actionId=ref(''),batchResult=ref(null);
+useFlash(()=>actionError.value||task.error.value,notice);
 const viewMode=ref('cards'),failedImages=ref({}),table=ref(null),previewCover=ref(null);
 const editable=computed(()=>['super_admin','admin','employee'].includes(session.user?.role));
 const designer=computed(()=>type.value==='plans'&&session.user?.role==='designer');
@@ -96,7 +98,7 @@ watch(()=>[type.value,route.query],([,q])=>{
 <el-form class="filter-bar list-filters" label-position="top" @submit.prevent="search"><el-form-item label="关键词"><el-input v-model="filters.q" aria-label="内容关键词" placeholder="标题或描述，最多100字符" clearable :disabled="busy"/></el-form-item>
 <el-form-item label="电竞场景"><DictionarySelect kind="tags" v-model="filters.sceneId" :filters="{kind:'scene',enabled:true}" :disabled="busy" label="场景筛选"/></el-form-item><el-form-item label="装修风格"><DictionarySelect kind="tags" v-model="filters.styleId" :filters="{kind:'style',enabled:true}" :disabled="busy" label="风格筛选"/></el-form-item><el-form-item label="普通标签"><DictionarySelect kind="tags" v-model="filters.tagIds" :filters="{kind:'label',enabled:true}" :disabled="busy" multiple label="普通标签筛选"/></el-form-item>
 <el-form-item label="状态"><el-select v-model="filters.state" :disabled="busy" aria-label="内容状态筛选" placeholder="正常及归档"><el-option label="正常及归档" value=""/><el-option label="正常" value="normal"/><el-option label="已归档" value="archived"/><el-option v-if="managing&&type==='plans'" label="已删除留档" value="deleted"/></el-select></el-form-item><div class="filter-actions"><el-button type="primary" native-type="submit" :loading="task.loading.value" :disabled="busy">查询内容</el-button><el-button :disabled="busy" @click="clear">清除筛选</el-button><el-button :disabled="busy" @click="load">重新加载</el-button></div></el-form>
-<el-alert v-if="notice" :title="notice" type="success" :closable="false"/><el-alert v-if="actionError||task.error.value" :title="actionError||task.error.value" type="error" :closable="false"/><p v-if="actionId||task.requestId.value" class="trace">请求编号：{{actionId||task.requestId.value}}</p><p v-if="uncertain" class="field-error">写入结果尚未确认，请重新加载核对实际状态，再决定下一步。</p>
+<p v-if="actionId||task.requestId.value" class="trace">请求编号：{{actionId||task.requestId.value}}</p><p v-if="uncertain" class="field-error">写入结果尚未确认，请重新加载核对实际状态，再决定下一步。</p>
 <div class="list-actions"><div class="list-selection"><template v-if="managing"><el-checkbox :model-value="allSelected" :indeterminate="partialSelected" :disabled="busy||!items.length" aria-label="本页全选" @change="selectAll">本页全选</el-checkbox><span>本页已选{{selection.length}}项（最多100）</span><el-button :disabled="busy||uncertain||!eligible('archive').length" @click="batch('archive')">批量归档</el-button><el-button :disabled="busy||uncertain||!eligible('restore').length" @click="batch('restore')">批量恢复</el-button></template></div>
 <div class="list-view-actions"><ManualOrder v-if="managing" :kind="type" :selected="selection.map(row=>row.id)" :disabled="busy" @changed="load"/><ExcelImport v-if="type==='plans'&&editable" type="plans" :disabled="busy" @imported="load"/><el-radio-group v-model="viewMode" aria-label="内容呈现方式"><el-radio-button value="cards">卡片视图</el-radio-button><el-radio-button value="table">表格视图</el-radio-button></el-radio-group><el-button v-if="editable||designer" type="primary" :disabled="busy" @click="router.push({name:designer?'design-work-new':type+'-new'})">新增{{name}}</el-button></div></div>
 <p v-if="selection.length" class="selection-note">选择仅限本页；翻页、筛选或重新加载后清空。批量归档仅处理正常项，恢复仅处理归档项。</p>

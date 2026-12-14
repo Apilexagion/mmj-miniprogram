@@ -9,7 +9,7 @@ export const esaCountKeys=['total','queued','submitting','submitted','succeeded'
 export const esaStateNames={queued:'排队等待',submitting:'正在提交',submitted:'云端处理或缓存验收中',succeeded:'成功',failed:'失败',unknown:'提交结果待核查',skipped:'已跳过',running:'执行中',completed:'已结束',partial:'部分失败',partial_failed:'部分失败',cancelled:'已取消',pending:'等待处理',blocked:'已暂停',paused:'已暂停新提交'};
 export const esaScopeNames={all:'全量',incremental:'增量',plan:'指定方案',resources:'指定资源'};
 export const esaVariantNames={cover:'封面缩略图',screen:'屏幕图',original:'原图',video:'视频'};
-export const defaultEsaForm=()=>({accessKeyId:'',accessKeySecret:'',siteId:'',domain:'',autoPreload:false,workerEnabled:true,preloadPaused:false,preloadConcurrency:1,preloadIntervalSeconds:10,publicCacheEnabled:false,publicCacheMediaIds:[],edgeCacheTtlSeconds:2592000,dailyPreloadLimit:100,dailyPurgeLimit:1000,batchSize:20,requestsPerMinute:10,maxAttempts:3});
+export const defaultEsaForm=()=>({accessKeyId:'',accessKeySecret:'',siteId:'',domain:'',autoPreload:false,workerEnabled:true,publicMutationGuardEnabled:false,preloadPaused:false,preloadConcurrency:1,preloadIntervalSeconds:10,publicCacheEnabled:false,publicCacheMediaIds:[],edgeCacheTtlSeconds:2592000,dailyPreloadLimit:100,dailyPurgeLimit:1000,batchSize:20,requestsPerMinute:10,maxAttempts:3});
 export function esaPublicMediaIds(value){
  if(!Array.isArray(value)||value.length>1000)invalid('公开缓存试点最多1000个媒体编号');
  return [...new Set(value.map(requireId))].sort((a,b)=>BigInt(a)<BigInt(b)?-1:1);
@@ -30,13 +30,15 @@ export function esaSettingsDTO(result){
  const preloadPaused=value.preloadPaused??false,preloadConcurrency=value.preloadConcurrency??1,preloadIntervalSeconds=value.preloadIntervalSeconds??10;
  if(typeof preloadPaused!=='boolean'||!Number.isSafeInteger(preloadConcurrency)||preloadConcurrency<1||preloadConcurrency>2||!Number.isSafeInteger(preloadIntervalSeconds)||preloadIntervalSeconds<0||preloadIntervalSeconds>3600)invalid('预热队列控制响应无效，请重新读取');
  let publicMutation=null;if(value.publicMutation!==null&&value.publicMutation!==undefined){if(typeof value.publicMutation!=='object'||typeof value.publicMutation.createdAt!=='string')invalid('公开缓存失效准备响应无效');publicMutation={jobId:esaJobId(value.publicMutation.jobId),createdAt:value.publicMutation.createdAt};}
- return {...value,preloadPaused,preloadConcurrency,preloadIntervalSeconds,publicCacheEnabled,publicCacheMediaIds,edgeCacheTtlSeconds,publicMutation,etag,capabilities:esaCapabilities(value.capabilities),warnings:strings(value.warnings)};
+ const publicMutationGuardEnabled=value.publicMutationGuardEnabled??false;
+ if(typeof publicMutationGuardEnabled!=='boolean')invalid('公开失效保护开关响应无效，请重新读取');
+ return {...value,preloadPaused,preloadConcurrency,preloadIntervalSeconds,publicCacheEnabled,publicCacheMediaIds,edgeCacheTtlSeconds,publicMutationGuardEnabled,publicMutation,etag,capabilities:esaCapabilities(value.capabilities),warnings:strings(value.warnings)};
 }
 export function esaSettingsBody(form){
- const body={siteId:form.siteId||null,domain:form.domain,autoPreload:form.autoPreload,workerEnabled:form.workerEnabled,preloadPaused:form.preloadPaused??false,publicCacheEnabled:form.publicCacheEnabled??false,publicCacheMediaIds:esaPublicMediaIds(form.publicCacheMediaIds??[]),edgeCacheTtlSeconds:form.edgeCacheTtlSeconds??2592000};
+ const body={siteId:form.siteId||null,domain:form.domain,autoPreload:form.autoPreload,workerEnabled:form.workerEnabled,publicMutationGuardEnabled:form.publicMutationGuardEnabled??false,preloadPaused:form.preloadPaused??false,publicCacheEnabled:form.publicCacheEnabled??false,publicCacheMediaIds:esaPublicMediaIds(form.publicCacheMediaIds??[]),edgeCacheTtlSeconds:form.edgeCacheTtlSeconds??2592000};
  if(body.siteId!==null&&!validSite(body.siteId))invalid('请选择有效的ESA站点');
  if(typeof body.domain!=='string'||body.domain.length>253||body.domain&&(!/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(body.domain)||body.domain!==body.domain.toLowerCase()))invalid('请选择站点已加速的域名，不包含协议或路径');
- if(['autoPreload','workerEnabled','preloadPaused','publicCacheEnabled'].some(key=>typeof body[key]!=='boolean'))invalid('请选择自动化及公开缓存开关状态');
+ if(['autoPreload','workerEnabled','publicMutationGuardEnabled','preloadPaused','publicCacheEnabled'].some(key=>typeof body[key]!=='boolean'))invalid('请选择自动化及公开缓存开关状态');
  if(!Number.isSafeInteger(body.edgeCacheTtlSeconds)||body.edgeCacheTtlSeconds<60||body.edgeCacheTtlSeconds>31536000)invalid('边缘缓存有效期须为60至31536000秒');
  const ranges={dailyPreloadLimit:[0,1000000],dailyPurgeLimit:[0,1000000],batchSize:[1,100],requestsPerMinute:[1,60],maxAttempts:[1,10],preloadConcurrency:[1,2],preloadIntervalSeconds:[0,3600]};
  for(const[key,[min,max]]of Object.entries(ranges)){const value=['preloadConcurrency','preloadIntervalSeconds'].includes(key)?form[key]??defaultEsaForm()[key]:form[key];if(!Number.isSafeInteger(value)||value<min||value>max)invalid('请检查任务控制参数的取值范围');body[key]=value;}
