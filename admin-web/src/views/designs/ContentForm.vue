@@ -9,6 +9,7 @@ import ContentPreview from '../../components/ContentPreview.vue';
 import {beijingTime} from '../../utils/display-time.js';
 import {session} from '../../state/session.js';
 import DictionarySelect from '../../components/DictionarySelect.vue';
+import AddressField from '../../components/AddressField.vue';
 import PlanMaterials from '../../components/PlanMaterials.vue';
 import ContentMediaEditor from '../../components/ContentMediaEditor.vue';
 import {getDesign,createDesign,updateDesign,designType,designState} from '../../api/designs.js';
@@ -95,7 +96,7 @@ watch(()=>[type.value,route.params.id],()=>{previewMedia.value=null;});
  <el-form-item class="full" label="详细介绍（最多12000字符）"><el-input v-model="draft.description" type="textarea" :rows="5" aria-label="内容描述" maxlength="12000" show-word-limit/></el-form-item>
  <el-form-item v-if="type==='plans'" class="full" label="公开简要介绍（最多1000字符）"><el-input v-model="draft.publicDescription" type="textarea" :rows="3" maxlength="1000" aria-label="方案公开简介"/></el-form-item>
  <el-form-item v-if="type==='plans'" label="面积（最多80字符）"><el-input v-model="draft.area" maxlength="80" aria-label="方案面积" placeholder="如：120㎡"/></el-form-item>
- <el-form-item v-if="type==='plans'" label="地址（最多200字符）"><el-input v-model="draft.address" maxlength="200" aria-label="方案地址" placeholder="填写项目地址"/></el-form-item>
+ <el-form-item v-if="type==='plans'" label="地址（最多200字符）"><AddressField v-model="draft.address" :disabled="readOnly||pending||workflowOwned"/></el-form-item>
  <el-form-item v-for="(text,kind) in tagKinds" :key="kind" :label="text" :class="{full:kind==='label'}"><DictionarySelect kind="tags" v-model="draft[kind]" v-model:new-names="draft[draftNameField(kind)]" :allow-create="kind==='label'||canManage(session.user)" :filters="{kind,enabled:true}" :historical="history(kind)" :disabled="readOnly||pending" multiple :label="'内容'+text" @selection="rows=>tagRows[kind]=rows"/></el-form-item>
  </div><p class="editor-slim-note">场景、风格与普通标签合计最多100项，保留历史停用关系。内容只有正常、归档及既有删除流程，没有草稿或审批状态。</p>
  <div v-if="!readOnly&&type!=='plans'" class="form-actions"><el-button native-type="submit" type="primary" :loading="saving" :disabled="pending||conflicted">保存并公开案例</el-button><el-button :disabled="pending" @click="router.back()">取消编辑</el-button></div></el-form>

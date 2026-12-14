@@ -132,7 +132,15 @@ export function createDesigns(config,database,auth){
    keys(req.query,['q','page','pageSize','tagIds','sceneId','styleId',...(admin?['state']:[])]);
    const {page,pageSize}=pagination(req.query),where=[],params=[];
    if(admin){if(own(req.query,'state')){if(!['normal','archived',...(type==='plans'?['deleted']:[])].includes(req.query.state))throw invalid();where.push('c.state=?');params.push(req.query.state);}else where.push("c.state IN ('normal','archived')");}else where.push(type==='plans'?publicPlanSQL('c'):"c.state='normal'");
-   if(own(req.query,'q')){where.push("(c.title LIKE ? ESCAPE '!' OR "+(type==='plans'&&!admin?'c.public_description':'c.description')+" LIKE ? ESCAPE '!')");const q=like(text(req.query.q,100));params.push(q,q);}
+   if(own(req.query,'q')){
+    const q=like(text(req.query.q,100)),fields=['c.title'];
+    if(type==='plans')fields.push(admin?'c.description':'c.public_description','c.address','c.area','c.designer_name');
+    else fields.push('c.description');
+    const parts=fields.map(field=>field+" LIKE ? ESCAPE '!'");for(let i=0;i<fields.length;i++)params.push(q);
+    parts.push("EXISTS(SELECT 1 FROM content_tags sq JOIN tags st ON st.id=sq.tag_id WHERE sq."+column+"=c.id AND st.name LIKE ? ESCAPE '!'"+(!admin?' AND st.enabled=1':'')+')');params.push(q);
+    if(type==='plans'){parts.push("EXISTS(SELECT 1 FROM plan_materials spm JOIN materials sm ON sm.id=spm.material_id WHERE spm.plan_id=c.id AND sm.title LIKE ? ESCAPE '!'"+(!admin?" AND sm.state='normal'":"")+')');params.push(q);}
+    where.push('('+parts.join(' OR ')+')');
+   }
    const filter=(tagId,kind)=>{where.push('EXISTS(SELECT 1 FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+"=c.id AND t.id=? AND t.kind=? AND t.enabled=1)");params.push(tagId,kind);};
    if(own(req.query,'tagIds')){if(typeof req.query.tagIds!=='string')throw invalid();const chosen=ids(req.query.tagIds.split(','));if(!chosen.length)throw invalid();for(const tagId of chosen)filter(tagId,'label');}
    for(const [key,kind] of [['sceneId','scene'],['styleId','style']])if(own(req.query,key))filter(id(req.query[key]),kind);
