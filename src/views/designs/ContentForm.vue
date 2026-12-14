@@ -10,16 +10,18 @@ import {beijingTime} from '../../utils/display-time.js';
 import {session} from '../../state/session.js';
 import DictionarySelect from '../../components/DictionarySelect.vue';
 import AddressField from '../../components/AddressField.vue';
+import DesignerSelect from '../../components/DesignerSelect.vue';
 import PlanMaterials from '../../components/PlanMaterials.vue';
 import ContentMediaEditor from '../../components/ContentMediaEditor.vue';
 import {getDesign,createDesign,updateDesign,designType,designState} from '../../api/designs.js';
+import {getWorkCatalog} from '../../api/design-work.js';
 import {designNames,emptyDesign,designDraft,designChanges,planLinks,planCustomerVisibility,contentEtag,draftNameField} from '../../utils/design-values.js';
 import {mediaCollection} from '../../utils/media-values.js';
 import {validId,stateNames,tagKinds,canManage} from '../../utils/material-values.js';
 import {identityRevision} from '../../state/session.js';
 import {usePageRequest} from '../../utils/page-request.js';
 const route=useRoute(),router=useRouter(),type=computed(()=>designType(route.meta.contentType)),name=computed(()=>designNames[type.value]),editing=computed(()=>route.name===type.value+'-edit'),readOnly=computed(()=>route.query.view==='1'||session.user?.role==='designer'||original.value?.state==='deleted'),task=usePageRequest();
-const draft=reactive(emptyDesign()),original=ref(null),etag=ref(null),ready=ref(false),saving=ref(false),conflicted=ref(false),error=ref(''),requestId=ref(''),notice=ref(''),initialDraft=ref(JSON.stringify(emptyDesign())),relationDirty=ref(false),relationBusy=ref(false),relationKey=ref(0),relationsUpdated=ref(false),imageErrors=ref({});
+const draft=reactive(emptyDesign()),original=ref(null),etag=ref(null),ready=ref(false),saving=ref(false),conflicted=ref(false),error=ref(''),requestId=ref(''),notice=ref(''),initialDraft=ref(JSON.stringify(emptyDesign())),relationDirty=ref(false),relationBusy=ref(false),relationKey=ref(0),relationsUpdated=ref(false),imageErrors=ref({}),designers=ref([]);
 useFlash(()=>error.value||task.error.value,notice);
 const canWorkflowEdit=computed(()=>type.value==='plans'&&original.value?.state==='normal'&&(canManage(session.user)||(session.user?.role==='designer'&&original.value.ownerAccountId!=null&&original.value.ownerAccountId===session.user.id)));
 const workflowOwned=computed(()=>type.value==='plans'&&Boolean(original.value?.ownerAccountId));
@@ -40,8 +42,9 @@ function validatePlanCollections(content){
  }
 }
 async function load(){task.abort();ready.value=false;mediaDirty.value=false;mediaBusy.value=false;error.value='';requestId.value='';notice.value='';conflicted.value=false;relationDirty.value=false;relationBusy.value=false;relationsUpdated.value=false;
+ const rev=identityRevision();getWorkCatalog().then(r=>{if(task.isCurrent(rev)&&Array.isArray(r.data?.designers))designers.value=r.data.designers;}).catch(()=>{});
  if(editing.value&&!validId(route.params.id)){original.value=null;error.value='内容ID无效，未发送请求';return;}
- if(!editing.value){original.value=null;etag.value=null;Object.assign(draft,emptyDesign());initialDraft.value=JSON.stringify(draft);relationKey.value++;mediaKey.value++;ready.value=true;return;}
+ if(!editing.value){original.value=null;etag.value=null;Object.assign(draft,emptyDesign());draft.designerName=session.user?.displayName||'';initialDraft.value=JSON.stringify(draft);relationKey.value++;mediaKey.value++;ready.value=true;return;}
  const kind=type.value,target=route.params.id;
  task.run(signal=>getDesign(kind,target,signal),result=>{contentEtag(kind,target,result.etag);if(result.data.type!==kind||result.data.id!==target)throw new Error('返回对象与当前页面不一致，禁止编辑');const value=designDraft(result.data);
   if(kind==='plans')validatePlanCollections(result.data);
@@ -95,6 +98,7 @@ watch(()=>[type.value,route.params.id],()=>{previewMedia.value=null;});
  <el-form-item class="full" :label="name+'名称（必填，最多160字符）'"><el-input v-model="draft.title" aria-label="内容标题" placeholder="填写客户可见的真实标题" maxlength="160" show-word-limit/></el-form-item>
  <el-form-item class="full" label="详细介绍（最多12000字符）"><el-input v-model="draft.description" type="textarea" :rows="5" aria-label="内容描述" maxlength="12000" show-word-limit/></el-form-item>
  <el-form-item v-if="type==='plans'" class="full" label="公开简要介绍（最多1000字符）"><el-input v-model="draft.publicDescription" type="textarea" :rows="3" maxlength="1000" aria-label="方案公开简介"/></el-form-item>
+ <el-form-item v-if="type==='plans'" label="设计师署名（可空，最多40字符）"><DesignerSelect v-model="draft.designerName" :designers="designers" :disabled="readOnly||pending||workflowOwned"/></el-form-item>
  <el-form-item v-if="type==='plans'" label="面积（最多80字符）"><el-input v-model="draft.area" maxlength="80" aria-label="方案面积" placeholder="如：120㎡"/></el-form-item>
  <el-form-item v-if="type==='plans'" label="地址（最多200字符）"><AddressField v-model="draft.address" :disabled="readOnly||pending||workflowOwned"/></el-form-item>
  <el-form-item v-for="(text,kind) in tagKinds" :key="kind" :label="text" :class="{full:kind==='label'}"><DictionarySelect kind="tags" v-model="draft[kind]" v-model:new-names="draft[draftNameField(kind)]" :allow-create="kind==='label'||canManage(session.user)" :filters="{kind,enabled:true}" :historical="history(kind)" :disabled="readOnly||pending" multiple :label="'内容'+text" @selection="rows=>tagRows[kind]=rows"/></el-form-item>
