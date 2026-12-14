@@ -146,9 +146,10 @@ export function createDesigns(config,database,auth){
    if(own(req.query,'tagIds')){if(typeof req.query.tagIds!=='string')throw invalid();const chosen=ids(req.query.tagIds.split(','));if(!chosen.length)throw invalid();for(const tagId of chosen)filter(tagId,'label');}
    for(const [key,kind] of [['sceneId','scene'],['styleId','style']])if(own(req.query,key))filter(id(req.query[key]),kind);
    const data=await database.transaction(async tx=>{if(admin){const actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');if(req.query.state==='deleted'&&!M.includes(actor.role))throw failure(403,'FORBIDDEN','无权查看留档');}
-    // 灵感公开列表默认按效果图最近上传时间倒序；同一时间按方案创建时间和ID倒序稳定排序。后台列表与案例继续使用手动排序。
-    const source=!admin&&type==='plans'?table+" c LEFT JOIN (SELECT r.plan_id,MAX(f.created_at) AS latest_image_at FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE f.state='ready' AND f.purpose='business' AND f.kind='image' GROUP BY r.plan_id) latest ON latest.plan_id=c.id":table+' c';
-    const order=!admin&&type==='plans'?'latest.latest_image_at DESC,c.created_at DESC,c.id DESC':'c.sort_order,c.id';
+    // 公开方案与后台统一按手动 sort_order 排序：后台「移到最前」调整后公开端即时跟随。
+    // 新建方案默认 sort_order 最小置顶；历史数据已按原公开顺序对齐。
+    const source=table+' c';
+    const order='c.sort_order,c.id';
     const clause=where.join(' AND '),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+source+' WHERE '+clause,params),rows=await tx.query('SELECT c.* FROM '+source+' WHERE '+clause+' ORDER BY '+order+' LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);const batch=await loadContentBatch(tx,type,rows,admin);const items=[];for(const row of rows)items.push(await dto(tx,type,row,admin,false,false,false,batch));return {items,page,pageSize,total:Number(count.n)};});if(admin)res.set('Cache-Control','private, no-store');ok(res,data);
   }
   async function detail(req,res,admin){
@@ -163,7 +164,10 @@ export function createDesigns(config,database,auth){
   router.get(adminPath+'/:id',guard(type==='plans'?[...W,'designer']:W),(req,res)=>detail(req,res,true));
   async function createRecord(tx,actor,input,req){
     await resolveContentLabels(tx,input,req,actor,audit);
-    await tx.query('INSERT INTO '+table+'(title,description,sort_order,created_by,updated_by) VALUES (?,?,?,?,?)',[input.title,input.description??null,input.sortOrder??0,actor.id,actor.id]);
+    // 新建方案默认置顶：取当前展示范围内最小排序值再减1，后续可在后台手动调整。
+    let sortOrder=input.sortOrder??0;
+    if(type==='plans'){const [row]=await tx.query("SELECT MIN(sort_order) AS min_order FROM "+table+" WHERE state<>'deleted'");sortOrder=Number(row?.min_order??0)-1;}
+    await tx.query('INSERT INTO '+table+'(title,description,sort_order,created_by,updated_by) VALUES (?,?,?,?,?)',[input.title,input.description??null,sortOrder,actor.id,actor.id]);
     const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');const target=inserted.id;
     await tagChange(tx,type,target,input);await replaceMedia(tx,type,target,input,actor);if(type==='plans'){await tx.query('UPDATE design_plans SET public_description=?,area=?,address=?,designer_name=? WHERE id=?',[input.publicDescription??null,input.area??null,input.address??null,input.designerName??null,target]);if(input.materials)await changeMaterials(tx,target,input.materials);}await audit(tx,req,actor,type+'.create',table,target,{fields:Object.keys(input)});
     const row=await locked(tx,type,target);return {data:await dto(tx,type,row,true,true),etag:stamp(row,type)};
