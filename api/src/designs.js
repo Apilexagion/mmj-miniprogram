@@ -81,11 +81,12 @@ export function createDesigns(config,database,auth){
    }return {accountId:String(a.id),data:{scope:'all_plans',accountCode:req.body.accountCode,authorized:req.body.authorized},etag:accessStamp(a,{version})};
   });auth.media?.revokeCustomer(result.accountId);res.set({'ETag':result.etag,'Cache-Control':'private, no-store'});ok(res,result.data);
  });
+ function designerName(value){if(value===null)return null;if(typeof value!=='string'||/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(value)||[...value.trim()].length>40)throw failure(422,'INVALID_DESIGNER_NAME','设计师署名须为最多40字符的单行文字');return value.trim()||null;}
  function body(input,creating,type){
-  keys(input,['title','description','sortOrder','tagIds','tagNames','sceneNames','styleNames','media','coverMediaId',...(type==='plans'?['publicDescription','materials','area','address']:[])]);if(!Object.keys(input).length)throw invalid();
+  keys(input,['title','description','sortOrder','tagIds','tagNames','sceneNames','styleNames','media','coverMediaId',...(type==='plans'?['publicDescription','materials','area','address','designerName']:[])]);if(!Object.keys(input).length)throw invalid();
   const value={};if(own(input,'title'))value.title=text(input.title,160);
   if(own(input,'description'))value.description=text(input.description,12000,true);
-  if(type==='plans'){if(own(input,'area'))value.area=text(input.area,80,true);if(own(input,'address'))value.address=text(input.address,200,true);}
+  if(type==='plans'){if(own(input,'area'))value.area=text(input.area,80,true);if(own(input,'address'))value.address=text(input.address,200,true);if(own(input,'designerName'))value.designerName=designerName(input.designerName);}
   if(own(input,'sortOrder'))value.sortOrder=integer(input.sortOrder);
   if(own(input,'tagIds'))value.tagIds=ids(input.tagIds);
   if(own(input,'tagNames'))value.tagNames=labelNames(input.tagNames);
@@ -164,7 +165,7 @@ export function createDesigns(config,database,auth){
     await resolveContentLabels(tx,input,req,actor,audit);
     await tx.query('INSERT INTO '+table+'(title,description,sort_order,created_by,updated_by) VALUES (?,?,?,?,?)',[input.title,input.description??null,input.sortOrder??0,actor.id,actor.id]);
     const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');const target=inserted.id;
-    await tagChange(tx,type,target,input);await replaceMedia(tx,type,target,input,actor);if(type==='plans'){await tx.query('UPDATE design_plans SET public_description=?,area=?,address=? WHERE id=?',[input.publicDescription??null,input.area??null,input.address??null,target]);if(input.materials)await changeMaterials(tx,target,input.materials);}await audit(tx,req,actor,type+'.create',table,target,{fields:Object.keys(input)});
+    await tagChange(tx,type,target,input);await replaceMedia(tx,type,target,input,actor);if(type==='plans'){await tx.query('UPDATE design_plans SET public_description=?,area=?,address=?,designer_name=? WHERE id=?',[input.publicDescription??null,input.area??null,input.address??null,input.designerName??null,target]);if(input.materials)await changeMaterials(tx,target,input.materials);}await audit(tx,req,actor,type+'.create',table,target,{fields:Object.keys(input)});
     const row=await locked(tx,type,target);return {data:await dto(tx,type,row,true,true),etag:stamp(row,type)};
   }
   if(type==='plans')router.createRecord=(tx,actor,input,req)=>createRecord(tx,actor,body(input,true,'plans'),req);
@@ -180,7 +181,7 @@ export function createDesigns(config,database,auth){
     if(type==='plans'&&row.owner_account_id!=null)throw conflict('设计师作品必须通过工作台修改并直接发布');
     if(['tagNames','sceneNames','styleNames'].some(field=>own(input,field))&&!own(input,'tagIds'))input.tagIds=(await tx.query('SELECT tag_id FROM content_tags WHERE '+column+'=? ORDER BY tag_id',[target])).map(r=>String(r.tag_id));
     await resolveContentLabels(tx,input,req,actor,audit);
-    const columns={title:'title',description:'description',sortOrder:'sort_order',...(type==='plans'?{publicDescription:'public_description',area:'area',address:'address'}:{})},changed=Object.keys(columns).filter(k=>own(input,k)&&(input[k]===null?row[columns[k]]!==null:String(input[k])!==String(row[columns[k]])));
+    const columns={title:'title',description:'description',sortOrder:'sort_order',...(type==='plans'?{publicDescription:'public_description',area:'area',address:'address',designerName:'designer_name'}:{})},changed=Object.keys(columns).filter(k=>own(input,k)&&(input[k]===null?row[columns[k]]!==null:String(input[k])!==String(row[columns[k]])));
     const tagsChanged=await tagChange(tx,type,target,input,row);
     const mediaChanged=await replaceMedia(tx,type,target,input,actor);
     const materialsChanged=type==='plans'&&input.materials?await changeMaterials(tx,target,input.materials):false;

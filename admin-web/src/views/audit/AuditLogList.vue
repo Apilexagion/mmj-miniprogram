@@ -3,7 +3,7 @@ import {beijingTime} from '../../utils/display-time.js';
 import {reactive,ref,watch} from 'vue';
 import AdminLayout from '../../layouts/AdminLayout.vue';import {listAuditLogs} from '../../api/audit-logs.js';import {auditQuery,auditDTO,auditActorName} from '../../utils/audit-values.js';import {manager} from '../../utils/account-values.js';import {session} from '../../state/session.js';import {usePageRequest} from '../../utils/page-request.js';
 const task=usePageRequest(),page=ref(1),pageSize=ref(20),items=ref([]),total=ref(0),form=reactive({actorId:'',action:'',targetType:'',targetId:'',result:'',startAt:'',endAt:''});
-function load(){task.abort();items.value=[];total.value=0;if(!manager(session.user))return;let query;try{query=auditQuery(form,page.value,pageSize.value);}catch(e){task.error.value=e.message;return;}task.run(signal=>listAuditLogs(query,signal),r=>{const last=Math.max(1,Math.ceil(r.data.total/pageSize.value));if(page.value>last){page.value=last;load();return;}items.value=r.data.items.map(auditDTO);total.value=r.data.total;});}
+function load(){task.abort();if(!manager(session.user))return;let query;try{query=auditQuery(form,page.value,pageSize.value);}catch(e){items.value=[];total.value=0;task.error.value=e.message;return;}task.run(signal=>listAuditLogs(query,signal),r=>{const last=Math.max(1,Math.ceil(r.data.total/pageSize.value));if(page.value>last){page.value=last;load();return;}items.value=r.data.items.map(auditDTO);total.value=r.data.total;});}
 function search(){page.value=1;load();}function reset(){for(const key of Object.keys(form))form[key]='';search();}
 watch(()=>[session.status,session.user?.id,session.user?.role],()=>{task.abort();items.value=[];total.value=0;if(manager(session.user))load();});load();
 </script>
