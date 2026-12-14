@@ -8,6 +8,13 @@ test('公开缓存默认安全关闭且预设30天，不隐式开放任何私有
  assert.equal(esaDefaults.publicCacheEnabled,false);
 });
 
+test('公开图片失效保护默认关闭且只接受布尔值',()=>{
+ assert.equal(normalizeESASettings({}).config.publicMutationGuardEnabled,false);
+ assert.equal(esaDefaults.publicMutationGuardEnabled,false);
+ assert.equal(normalizeESASettings({publicMutationGuardEnabled:true}).config.publicMutationGuardEnabled,true);
+ for(const value of [1,'true',null,{},[]])assert.throws(()=>normalizeESASettings({publicMutationGuardEnabled:value}),error=>error.code==='INVALID_INPUT');
+});
+
 test('后台TTL仅接受60至31536000整数秒',()=>{
  for(const edgeCacheTtlSeconds of [60,2592000,31536000])assert.equal(normalizeESASettings({edgeCacheTtlSeconds}).config.edgeCacheTtlSeconds,edgeCacheTtlSeconds);
  for(const edgeCacheTtlSeconds of [0,59,31536001,60.1,'2592000',null,Infinity])assert.throws(()=>normalizeESASettings({edgeCacheTtlSeconds}),error=>error.code==='INVALID_INPUT');

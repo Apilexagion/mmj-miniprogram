@@ -65,7 +65,7 @@ export function createESACache(config,database,auth,dependencies={}){
    if(current.config.publicCacheEnabled&&(sealed||next.siteId!==current.config.siteId||next.domain!==current.config.domain))throw failure(409,'PUBLIC_CACHE_ACTIVE','请先停用公开长缓存并确认旧URL失效，再更换密钥、站点或域名');
    // 降TTL/停用/改变试点集合也要先失效所有曾发行的URL，不让旧fresh对象绕过新策略。
    const publicPolicyChanged=current.config.publicCacheEnabled&&(next.publicCacheEnabled!==current.config.publicCacheEnabled||next.edgeCacheTtlSeconds!==current.config.edgeCacheTtlSeconds||JSON.stringify(next.publicCacheMediaIds)!==JSON.stringify(current.config.publicCacheMediaIds));
-   if(current.config.publicMutationGate&&!publicPolicyChanged)throw failure(409,'ESA_PUBLIC_CHANGE_PENDING','公开内容变更仍在等待缓存失效，请先完成或取消该变更');
+   if(current.config.publicMutationGate&&current.config.publicMutationGuardEnabled===true&&!publicPolicyChanged)throw failure(409,'ESA_PUBLIC_CHANGE_PENDING','公开内容变更仍在等待缓存失效，请先完成或取消该变更');
    if(publicPolicyChanged){const gate=await publicCache.begin(tx,{all:true}),cachePending=await publicCache.finish(tx,gate);if(cachePending?.pending)return {cachePending};delete next.publicMutationGate;}
    const [pending]=await tx.query("SELECT i.id FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.state IN ('submitting','submitted','unknown') LIMIT 1");
    if(pending&&(sealed||next.siteId!==current.config.siteId||next.domain!==current.config.domain))throw failure(409,'ESA_TASKS_PENDING','仍有已提交或结果未知任务，暂不能更换凭据、站点或域名；请先完成核查');

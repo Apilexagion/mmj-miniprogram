@@ -11,8 +11,8 @@ const clone=value=>structuredClone(value);
 const sha=value=>createHash('sha256').update(value).digest('hex');
 const publicURL=(media='1',plan='10')=>'https://'+domain+'/api/v1/media/'+media+'/content?ownerType=plan&ownerId='+plan+'&size=original&public=1&v=3&wmv=7';
 const resource=(media='1',plan='10')=>({url:publicURL(media,plan),site_id:siteId,domain,media_id:media,plan_id:plan,publicIssued:true,active:1});
-function fixture({resources=[resource()],enabled=true}={}){
- let live={business:'before',settings:{version:4,credentials:'fixture-sealed-only',config:{...esaDefaults,siteId,domain,publicCacheEnabled:true,publicCacheMediaIds:[],edgeCacheTtlSeconds:2592000}},resources:clone(resources),jobs:[],preloads:[],logs:[]};
+function fixture({resources=[resource()],enabled=true,guardEnabled=true}={}){
+ let live={business:'before',settings:{version:4,credentials:'fixture-sealed-only',config:{...esaDefaults,publicMutationGuardEnabled:guardEnabled,siteId,domain,publicCacheEnabled:true,publicCacheMediaIds:[],edgeCacheTtlSeconds:2592000}},resources:clone(resources),jobs:[],preloads:[],logs:[]};
  const trace={sql:[],locks:[],revokes:0,creates:0,commits:0,rollbacks:0};
  const database={async transaction(work){const before=clone(live),tx={settingsLocked:false,savepoint:null,async query(sql,values=[]){
   trace.sql.push({sql,values:clone(values)});
@@ -73,6 +73,17 @@ test('跨站点、跨域或错误action的旧任务不被认可',async()=>{
 
 test('已有门期间拒绝其他scope，即使旧任务已经完成',async()=>{
  const f=fixture();await f.change();f.complete();for(const scope of [{planId:'11'},{mediaId:'1'},{all:true}])await rejectsCode(f.change(scope),'ESA_PUBLIC_CHANGE_CONFLICT');assert.equal(f.state.business,'before');assert.equal(f.trace.creates,1);
+});
+
+test('保护关闭时不建门、不回滚业务，跨scope保存直接提交',async()=>{
+ const f=fixture({guardEnabled:false});assert.equal(await f.change(),null);assert.equal(f.state.business,'after');assert.equal(f.trace.creates,0);assert.equal(f.trace.revokes,0);assert.equal(f.state.settings.config.publicMutationGate,undefined);assert.equal(f.trace.sql.filter(q=>q.sql.startsWith('SAVEPOINT ')).length,0);
+ const g=fixture({guardEnabled:false});await g.change();for(const scope of [{planId:'11'},{mediaId:'1'},{all:true}])assert.equal(await g.change(scope),null);assert.equal(g.state.business,'after');assert.equal(g.trace.creates,0);
+});
+
+test('保护关闭时policy不再因残留门阻断回源填充',async()=>{
+ const f=fixture();await f.change();assert(f.state.settings.config.publicMutationGate);
+ f.state.settings.config.publicMutationGuardEnabled=false;
+ for(const scope of [{planId:'10'},{mediaId:'1'},{all:true},{}]){const p=await f.database.transaction(tx=>f.cache.policy(tx,scope));assert.equal(p.enabled,true);assert.equal(p.ttlSeconds,2592000);}
 });
 
 test('scope细化只设一次保存点；隐式finish读取同一事务门',async()=>{
