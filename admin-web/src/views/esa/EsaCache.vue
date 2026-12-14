@@ -10,6 +10,7 @@ import {beijingTime} from '../../utils/display-time.js';
 import {listDesigns} from '../../api/designs.js';
 import {getEsaSettings,saveEsaSettings,testEsaConnection,cancelEsaPublicMutation,listEsaResources,exportEsaResources,createEsaJob,listEsaJobs,getEsaJob,retryEsaJob,pauseEsaJob,resumeEsaJob} from '../../api/esa.js';
 import {defaultEsaForm,esaSettingsDTO,esaSettingsBody,esaCapabilities,esaPageDTO,esaResourceDTO,esaJobDTO,esaJobBody,esaOperationId,esaStateNames,esaScopeNames,esaVariantNames} from '../../utils/esa-values.js';
+import {useFlash} from '../../utils/use-flash.js';
 
 const settingsRequest=usePageRequest(),resourceRequest=usePageRequest(),jobsRequest=usePageRequest(),detailRequest=usePageRequest(),planRequest=usePageRequest();
 const tab=ref('resources'),snapshot=ref(null),form=reactive(defaultEsaForm()),ready=ref(false),settingsBlocked=ref(false),busy=ref(''),error=ref(''),notice=ref(''),trace=ref('');
@@ -20,7 +21,7 @@ const detailOpen=ref(false),detail=ref(null),detailId=ref(''),detailPage=ref(1),
 const exportOpen=ref(false),exportValue=ref(null),pendingOperation=ref(null),pendingChecked=ref(false),pollError=ref('');
 let alive=true,pollTimer,exportUrl;
 const authorized=computed(()=>session.status==='authenticated'&&session.user?.role==='super_admin');
-const configKeys=['siteId','domain','autoPreload','workerEnabled','preloadPaused','preloadConcurrency','preloadIntervalSeconds','publicCacheEnabled','publicCacheMediaIds','edgeCacheTtlSeconds','dailyPreloadLimit','dailyPurgeLimit','batchSize','requestsPerMinute','maxAttempts'];
+const configKeys=['siteId','domain','autoPreload','workerEnabled','publicMutationGuardEnabled','preloadPaused','preloadConcurrency','preloadIntervalSeconds','publicCacheEnabled','publicCacheMediaIds','edgeCacheTtlSeconds','dailyPreloadLimit','dailyPurgeLimit','batchSize','requestsPerMinute','maxAttempts'];
 const comparable=value=>Array.isArray(value)?JSON.stringify(value):value||null;
 const dirty=computed(()=>{if(!snapshot.value)return false;return Boolean(form.accessKeyId||form.accessKeySecret||configKeys.some(key=>comparable(form[key])!==comparable(snapshot.value[key])));});
 const publicCacheMediaIdsText=computed({get:()=>form.publicCacheMediaIds.join(', '),set:value=>{form.publicCacheMediaIds=value.trim()?value.trim().split(/[,，\s]+/).filter(Boolean):[];}});
@@ -42,6 +43,7 @@ const canPurge=computed(()=>cacheConfigured.value&&capabilities.value?.purgeAvai
 const operationsDisabled=computed(()=>unavailable.value||Boolean(pendingOperation.value)||dirty.value);
 const exportText=computed(()=>exportValue.value?JSON.stringify(exportValue.value,null,2):'');
 const requestError=computed(()=>error.value||settingsRequest.error.value||resourceRequest.error.value||jobsRequest.error.value||planRequest.error.value);
+useFlash(requestError,notice);
 const requestTrace=computed(()=>trace.value||settingsRequest.requestId.value||resourceRequest.requestId.value||jobsRequest.requestId.value||planRequest.requestId.value);
 const stateName=state=>esaStateNames[state]||state||'未确认';
 const actionName=action=>action==='purge'?'刷新':'添加缓存（预热）';
@@ -239,8 +241,6 @@ if(authorized.value){loadSettings();loadResources();loadPlans();loadJobs();}
 <template><AdminLayout>
  <div class="page-title"><div><h1>ESA 缓存管理</h1><p class="page-subtitle">管理公开静态资源的添加缓存（预热）、刷新与实际任务进度。</p></div><el-tag type="info">仅超级管理员</el-tag></div>
  <el-alert title="公开可访问不等于允许共享缓存。当前源站禁止缓存的资源不会进入公开共享缓存；任务提交成功不代表已缓存或提速。本模块不会自动修改云端缓存规则。" type="warning" :closable="false" show-icon/>
- <el-alert v-if="requestError" :title="requestError" type="error" :closable="false"/><p v-if="requestTrace" class="trace">请求编号：{{requestTrace}}</p>
- <el-alert v-if="notice" :title="notice" type="success" :closable="false"/>
  <section v-if="snapshot?.publicMutation" class="esa-uncertain" role="alert"><h2>公开缓存失效准备尚未结束</h2><p>相关业务修改尚未保存，公开图片暂不重新回源填充。请查看刷新任务；全部成功后，回原编辑页面用保留的草稿重新保存，系统会再次校验业务版本及权限，不会自动提交修改。</p><p class="trace">失效任务：{{snapshot.publicMutation.jobId}} · 建立于{{beijingTime(snapshot.publicMutation.createdAt)}}</p><div class="row-actions"><el-button :disabled="unavailable" @click="openDetail({id:snapshot.publicMutation.jobId})">查看失效任务</el-button><el-button :disabled="unavailable" :loading="busy==='cancel-mutation'" @click="cancelPublicMutation">取消失效准备</el-button></div></section>
  <section v-if="pendingOperation" class="esa-uncertain" role="alert"><h2>操作结果待核对</h2><p>{{beijingTime(pendingOperation.createdAt)}} 发起的{{esaScopeNames[pendingOperation.scope]}}{{actionName(pendingOperation.action)}}请求尚未确认，已暂停本页新提交。</p><p class="trace">操作标识：{{pendingOperation.operationId}}</p><div class="row-actions"><el-button :disabled="unavailable" @click="tab='jobs';loadJobs()">核对任务列表</el-button><el-button :disabled="unavailable||!pendingChecked" @click="acknowledgePending">已核对，允许新的操作</el-button></div></section>
  <el-tabs v-model="tab" class="esa-tabs">
@@ -306,7 +306,8 @@ if(authorized.value){loadSettings();loadResources();loadPlans();loadJobs();}
      <el-form-item label="公开水印图片共享缓存"><el-switch v-model="form.publicCacheEnabled" :disabled="settingsUnavailable||!canPurge||form.siteId!==snapshot.siteId||Boolean(form.accessKeyId||form.accessKeySecret)" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">仅处理当前符合公开资格的固定水印表示；Cookie不改变该表示。启用须有已核验的专用凭据、域名及刷新能力，最终由服务端校验。</p></el-form-item>
      <el-form-item label="公开缓存媒体范围（可选）"><el-input v-model="publicCacheMediaIdsText" aria-label="公开缓存媒体范围" maxlength="22000" placeholder="留空覆盖全部合格公开媒体；试点时填写媒体编号"/><p class="muted small esa-full">留空表示所有符合公开缓存条件的资源；限制范围时最多填写1000个媒体编号，用逗号或空格分隔。保存前须确认源站与ESA规则覆盖相同范围，私有及身份相关资源始终排除。</p></el-form-item>
      <el-form-item label="ESA边缘缓存有效期（秒）"><el-input-number v-model="form.edgeCacheTtlSeconds" aria-label="ESA边缘缓存有效期秒数" :min="60" :max="31536000" :precision="0"/><p class="muted small esa-full">默认2592000秒，即30天；当前折合{{edgeCacheTtlDays}}天。可设60至31536000秒，浏览器每次访问仍进行验证。</p></el-form-item>
-     <el-alert title="图片更新、资源删除、公开资格撤回及水印变更须先确认旧缓存失效再保存；失效失败或尚未确认时不会保存变更，草稿请保留。" type="warning" :closable="false"/>
+     <el-form-item label="公开图片失效保护"><el-switch v-model="form.publicMutationGuardEnabled" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">开启时，图片更新、资源删除、公开资格撤回及水印变更须先确认旧缓存失效才保存，任一失效门未确认会阻止新保存。关闭时业务保存不再被失效门拦截，旧缓存失效须由本页手动刷新任务自行处理；请先确认能接受短暂旧图可见。</p></el-form-item>
+     <el-alert :title="form.publicMutationGuardEnabled?'公开图片失效保护已开启：更新/删除/撤回须先确认旧缓存失效，未确认的失效门会阻止新保存。':'公开图片失效保护已关闭：业务保存不再被失效门拦截，旧缓存需在本页手动刷新失效，请留意短暂旧图可见。'" :type="form.publicMutationGuardEnabled?'warning':'info'" :closable="false"/>
      <el-form-item label="发布成功后自动预热"><el-switch v-model="form.autoPreload" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">独立异步提交，预热失败不会回滚或阻止设计方案正常发布。</p></el-form-item>
      <el-form-item label="暂停全部预热"><el-switch v-model="form.preloadPaused" active-text="已暂停" inactive-text="运行"/><p class="muted small esa-full">仅停止新预热提交；在途任务继续查询和完整缓存验收，缓存刷新及权限撤回失效任务继续处理。</p></el-form-item>
      <div class="form-grid"><el-form-item label="预热并发数（同一站点）"><el-input-number v-model="form.preloadConcurrency" aria-label="预热并发数" :min="1" :max="2" :precision="0"/></el-form-item><el-form-item label="预热任务间隔（秒）"><el-input-number v-model="form.preloadIntervalSeconds" aria-label="预热任务间隔秒数" :min="0" :max="3600" :precision="0"/></el-form-item><el-form-item label="最大尝试次数（含首次）"><el-input-number v-model="form.maxAttempts" aria-label="最大尝试次数含首次" :min="1" :max="10" :precision="0"/></el-form-item></div>

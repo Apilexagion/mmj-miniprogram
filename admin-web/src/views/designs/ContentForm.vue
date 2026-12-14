@@ -2,6 +2,7 @@
 import {computed,reactive,ref,watch,onBeforeUnmount} from 'vue';
 import {useRoute,useRouter,onBeforeRouteLeave,onBeforeRouteUpdate} from 'vue-router';
 import {ElMessageBox} from 'element-plus';
+import {useFlash} from '../../utils/use-flash.js';
 import AdminLayout from '../../layouts/AdminLayout.vue';
 import ContentWorkbench from '../../components/ContentWorkbench.vue';
 import ContentPreview from '../../components/ContentPreview.vue';
@@ -18,6 +19,7 @@ import {identityRevision} from '../../state/session.js';
 import {usePageRequest} from '../../utils/page-request.js';
 const route=useRoute(),router=useRouter(),type=computed(()=>designType(route.meta.contentType)),name=computed(()=>designNames[type.value]),editing=computed(()=>route.name===type.value+'-edit'),readOnly=computed(()=>route.query.view==='1'||session.user?.role==='designer'||original.value?.state==='deleted'),task=usePageRequest();
 const draft=reactive(emptyDesign()),original=ref(null),etag=ref(null),ready=ref(false),saving=ref(false),conflicted=ref(false),error=ref(''),requestId=ref(''),notice=ref(''),initialDraft=ref(JSON.stringify(emptyDesign())),relationDirty=ref(false),relationBusy=ref(false),relationKey=ref(0),relationsUpdated=ref(false),imageErrors=ref({});
+useFlash(()=>error.value||task.error.value,notice);
 const canWorkflowEdit=computed(()=>type.value==='plans'&&original.value?.state==='normal'&&(canManage(session.user)||(session.user?.role==='designer'&&original.value.ownerAccountId!=null&&original.value.ownerAccountId===session.user.id)));
 const workflowOwned=computed(()=>type.value==='plans'&&Boolean(original.value?.ownerAccountId));
 const mediaEditor=ref(),materialsEditor=ref();
@@ -82,7 +84,7 @@ watch(()=>[type.value,route.params.id],()=>{previewMedia.value=null;});
 </script>
 <template><AdminLayout><ContentWorkbench :title="readOnly?name+'详情':editing?'编辑'+name:'新增'+name" :subtitle="type==='plans'?'统一编辑并保存方案内容':'案例文字、媒体与封面统一保存，保存后公开'" :dirty="allDirty" :busy="pending" :read-only="readOnly" :conflicted="conflicted">
 <template #actions><el-button :disabled="pending" @click="router.push({name:type})">返回{{name}}列表</el-button><el-button v-if="editing" :disabled="pending" @click="reload">重新读取最新数据</el-button><el-button v-if="canWorkflowEdit" :disabled="pending||allDirty" @click="router.push({name:'design-work-new',query:{planId:original.id,version:etag}})">修改内容 / 设计师署名</el-button><el-button v-if="!readOnly&&!workflowOwned" type="primary" :loading="saving" :disabled="pending||!ready||conflicted" @click="save">{{type==='plans'?'保存设计方案':'保存并公开案例'}}</el-button></template>
-<template #feedback><p v-if="task.loading.value" role="status">正在读取{{name}}…</p><el-alert v-if="error||task.error.value" :title="error||task.error.value" type="error" :closable="false"/><p v-if="requestId||task.requestId.value" class="trace">请求编号：{{requestId||task.requestId.value}}</p><el-alert v-if="conflicted" title="版本冲突或写入结果尚未确认，输入和关系修改已保留；请重新读取核对。" type="warning" :closable="false"/><el-alert v-if="notice" :title="notice" type="success" :closable="false"/></template>
+<template #feedback><p v-if="task.loading.value" role="status">正在读取{{name}}…</p><p v-if="requestId||task.requestId.value" class="trace">请求编号：{{requestId||task.requestId.value}}</p><el-alert v-if="conflicted" title="版本冲突或写入结果尚未确认，输入和关系修改已保留；请重新读取核对。" type="warning" :closable="false"/></template>
  
  <section v-if="ready" class="editor-panel">
  <div class="section-heading"><h2>基本信息</h2><el-tag type="info" size="small">{{editing?name+' #'+original?.id:'新建内容'}}</el-tag></div><p class="panel-description">使用真实场景与风格标签，不将演示选项写入业务数据。</p>

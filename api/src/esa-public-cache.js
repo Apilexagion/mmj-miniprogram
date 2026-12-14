@@ -34,7 +34,8 @@ export function createESAPublicCache({config,store,auth,now=Date.now}){
  const transactions=new WeakMap();
  async function policy(tx,{mediaId,planId}={}){
   if(config.esaEnabled!==true)return {enabled:false,ttlSeconds:0};
-  const current=await store.settings(tx,'share'),pending=pendingGate(current);
+  const current=await store.settings(tx,'share'),guardEnabled=current?.config.publicMutationGuardEnabled===true;
+  const pending=guardEnabled?pendingGate(current):null;
   if(pending&&affects(pending.scope,{mediaId,planId}))throw failure(503,'ESA_PUBLIC_FILL_BLOCKED','该公开图片正在安全失效，暂不允许回源填充；请稍后重试');
   const ids=current?.config.publicCacheMediaIds??[],enabled=current?.config.publicCacheEnabled===true&&Boolean(current.credentials)&&Boolean(current.config.siteId)&&Boolean(current.config.domain)&&(!ids.length||ids.includes(String(mediaId)));
   return {enabled,ttlSeconds:enabled?current.config.edgeCacheTtlSeconds:0,settings:current};
@@ -81,6 +82,8 @@ export function createESAPublicCache({config,store,auth,now=Date.now}){
   const requested=normalizeScope(scope);let gate=transactions.get(tx);
   if(!gate){
    const settings=await store.settings(tx,true);if(!settings)return null;
+   // 保护开关关闭时不建门、不设保存点：业务保存不再被公开图片失效门拦截或回滚。
+   if(settings.config.publicMutationGuardEnabled!==true)return null;
    gate={settings,scope:null,urls:[],pending:pendingGate(settings),finalized:false,result:null};transactions.set(tx,gate);
    // 在业务work之前设且只设一次；设计师先{}锁门、后按正式planId细化时不能覆盖。
    await tx.query('SAVEPOINT '+savepoint);
