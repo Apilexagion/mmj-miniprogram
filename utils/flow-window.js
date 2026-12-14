@@ -27,12 +27,16 @@ class FlowWindow {
     const column = this.nextColumn; this.nextColumn = (column + 1) % this.columns;
     slot.left = column * (this.cardWidth + this.gap); slot.top = this.ends[column]; slot.width = this.cardWidth;
     const lines = slot.titleUnits > Math.max(6, (this.cardWidth - 20) / 14) ? 2 : 1;
-    // 文字区高度按实际内容弹性计算：标题 + 可换行的 meta 标签/面积/地址 + 设计师署名行。
-    // 没有这些内容的卡片（如材料卡）保持原有高度公式不变。
+    // 文字区高度按实际内容弹性计算。原 46px = 上下 padding 18 + 附加内容预留 28；
+    // 有 meta/设计师时用实际高度「替换」那 28px 预留（不是叠加，否则会多出空白）。
+    // 无附加内容的卡片（材料卡等）仍走 46 + copyExtra，保持原高度不变。
     const metaRows = metaRowCount(slot.metaChips, this.cardWidth);
     const metaHeight = metaRows ? 6 + metaRows * 17 + (metaRows - 1) * 6 : 0;
-    const designerHeight = slot.hasDesigner ? 28 : 0;
-    slot.copy = 46 + (this.columns === 2 ? 2 : lines) * 21 + metaHeight + designerHeight + (Number(slot.copyExtra) || 0);
+    const designerHeight = slot.hasDesigner ? 24 : 0; // margin 上下各4 + line-height 16
+    // 原 28px 预留为下限：只有少量 meta 时也不会比旧版矮。
+    const extra = Math.max(28, metaHeight + designerHeight);
+    const base = 18 + extra;
+    slot.copy = base + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
     const baseImage = this.columns === 2 ? this.cardWidth : Math.round(Math.min(260, this.width * .5));
     const aspect = Math.max(.65, Math.min(1.85, Number(slot.aspect) || 1));
     const maxImage = this.columns === 2 ? Math.round(this.cardWidth * 1.8) : Math.round(Math.min(340, this.width * .9));
