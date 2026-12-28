@@ -126,12 +126,8 @@ export function createDesigns(config,database,auth){
   const rows=await database.query('SELECT id,kind,name FROM tags WHERE enabled=1 ORDER BY sort_order,id LIMIT 1001');
   if(rows.length>1000)throw failure(413,'CATALOG_TOO_LARGE','标签数量超出单次目录上限');
   const select=kind=>rows.filter(r=>r.kind===kind).map(r=>({id:String(r.id),kind:r.kind,name:r.name}));
-  // 区域词条只同步已发布到公开方案且被实际效果图使用的启用标签。
-  let areas=[];
-  if(req.query.scope==='plans'){
-   const used=await database.query("SELECT t.id,t.kind,t.name FROM tags t WHERE t.enabled=1 AND t.kind='area' AND EXISTS(SELECT 1 FROM media_refs mr JOIN design_plans mp ON mp.id=mr.plan_id JOIN media_files mf ON mf.id=mr.media_id WHERE mr.area_tag_id=t.id AND mf.kind='image' AND mf.state='ready' AND mf.purpose='business' AND "+publicPlanSQL('mp')+") ORDER BY t.sort_order,t.id LIMIT 1000");
-   areas=used.map(r=>({id:String(r.id),kind:'area',name:r.name}));
-  }
+  // 区域词条同步全部启用的区域标签，便于灵感页始终展示筛选入口；无图片使用时筛选结果为空。
+  const areas=req.query.scope==='plans'?select('area'):[];
   ok(res,{tags:select('label'),scenes:select('scene'),styles:select('style'),areas});
  });
  // 灵感页图片流：按效果图输出公开方案图片，可按图片区域标签筛选；排序与方案总览一致。

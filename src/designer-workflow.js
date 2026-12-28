@@ -97,6 +97,24 @@ export function createDesignerWorkflow(config,database,auth){
  router.get('/admin/designer/catalog',...guard(),async(req,res)=>{
   keys(req.query,[]);const data=await database.transaction(async tx=>{await actorRead(tx,req);const tags=await tx.query('SELECT id,kind,name FROM tags WHERE enabled=1 ORDER BY sort_order,id LIMIT 1001');if(tags.length>1000)throw failure(413,'CATALOG_TOO_LARGE','字典超过1000项，请联系管理员处理');const materials=await tx.query("SELECT id,title FROM materials WHERE state='normal' ORDER BY sort_order,id LIMIT 1001");const designers=await tx.query("SELECT id,display_name FROM accounts WHERE role='designer' AND status='active' ORDER BY display_name,id LIMIT 1001");if(designers.length>1000)throw failure(413,'CATALOG_TOO_LARGE','设计师数量超过1000项，请联系管理员处理');return {tags:tags.map(row=>({id:String(row.id),kind:row.kind,name:row.name})),materials:materials.slice(0,1000).map(row=>({id:String(row.id),title:row.title})),materialsTruncated:materials.length>1000,designers:designers.map(row=>({id:String(row.id),name:row.display_name}))};});ok(res,data);
  });
+ // 设计师逐图标注区域时可直接输入自定义区域名称；同名启用的区域标签复用，不重复建档。
+ router.post('/admin/designer/area-tags',...guard(DESIGNER_ROLES,true),async(req,res)=>{
+  keys(req.query,[]);keys(req.body,['name']);const raw=req.body.name;
+  if(typeof raw!=='string')throw invalid();
+  const cleaned=raw.trim();
+  if(!cleaned||[...cleaned].length>20||/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(cleaned))throw failure(422,'INVALID_AREA_TAG','区域名称须为1～20个字符');
+  const data=await change(req,DESIGNER_ROLES,async(tx,actor)=>{
+   const [existing]=await tx.query("SELECT id,kind,name,enabled FROM tags WHERE kind='area' AND name=? FOR UPDATE",[cleaned]);
+   if(existing){if(!existing.enabled)throw failure(409,'AREA_TAG_DISABLED','同名区域标签已停用，请联系管理员启用');return {id:String(existing.id),kind:'area',name:existing.name,created:false};}
+   const [order]=await tx.query("SELECT COALESCE(MAX(sort_order),0) AS max_order FROM tags WHERE kind='area'");
+   const sortOrder=Math.max(0,Number(order?.max_order||0))+10;
+   await tx.query("INSERT INTO tags(kind,name,enabled,sort_order) VALUES ('area',?,1,?)",[cleaned,sortOrder]);
+   const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');
+   await audit(tx,req,actor,'design.area_tag.create','tags',inserted.id,{kind:'area',name:cleaned});
+   return {id:String(inserted.id),kind:'area',name:cleaned,created:true};
+  });
+  ok(res,data,data.created?201:200);
+ });
  router.get('/admin/designer/materials',...guard(),async(req,res)=>{
   keys(req.query,['q','page','pageSize']);const {page,pageSize}=pagination(req.query),q=own(req.query,'q')?like(text(req.query.q,100)):null;
   const data=await database.transaction(async tx=>{await actorRead(tx,req);const clause="state='normal'"+(q?' AND title LIKE ? ESCAPE \'!\'':''),params=q?[q]:[];const [count]=await tx.query('SELECT COUNT(*) AS total FROM materials WHERE '+clause,params),rows=await tx.query('SELECT id,title FROM materials WHERE '+clause+' ORDER BY sort_order,id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);return {items:rows.map(row=>({id:String(row.id),title:row.title})),total:Number(count.total),page,pageSize};});ok(res,data);
