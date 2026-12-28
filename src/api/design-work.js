@@ -16,6 +16,7 @@ export const getSubmission=(id,signal)=>request(reviews+'/'+requireId(id),{signa
 export const returnSubmission=(id,reason,etag)=>request(reviews+'/'+requireId(id)+'/return',{method:'POST',data:{reason},ifMatch:etag});
 export const approveSubmission=(id,etag)=>request(reviews+'/'+requireId(id)+'/approve',{method:'POST',data:{},ifMatch:etag});
 export const getWorkCatalog=signal=>request('/admin/designer/catalog',{signal});
+export const createAreaTag=name=>request('/admin/designer/area-tags',{method:'POST',data:{name}});
 export const listWorkMaterials=(query,signal)=>request('/admin/designer/materials',{query,signal});
 export const listWorkMedia=(query,signal)=>request('/admin/designer/media',{query,signal});
 export async function uploadWorkMedia(file,signal,onUploadProgress,onDigestProgress,options){const data=mediaUploadData(file,options);const result=await request('/admin/designer/media',{method:'POST',data,signal,onUploadProgress,onDigestProgress,timeout:600000});if(result.data?.purpose!=='business'||result.data.state!=='ready')throw new ApiError('INVALID_MEDIA_PURPOSE','上传响应未确认，请重新核查媒体');return confirmUploadPolicy(result,data);}
