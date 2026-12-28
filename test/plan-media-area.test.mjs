@@ -68,6 +68,30 @@ test('灵感图片流按区域筛选并返回逐图卡片字段',async t=>{
  assert.equal(filter.params[0],'5');
 });
 
+test('公开方案列表按区域筛选：命中含该区域效果图的方案，且仅方案列表支持',async t=>{
+ const queries=[];
+ const plans=[{id:7,title:'单人间方案',description:'内部介绍',public_description:'公开介绍',state:'normal',sort_order:0,version:1,created_at:'2026-12-01 00:00:00.000',updated_at:'2026-12-01 00:00:00.000',designer_name:'张三',area:'25',address:'太原'}];
+ const database={transaction:async work=>work({query:async(sql,params)=>{
+  queries.push({sql,params});
+  if(sql.startsWith('SELECT COUNT(*)'))return [{n:1}];
+  if(sql.startsWith('SELECT c.*'))return plans;
+  if(sql.includes('FROM content_tags'))return [];
+  if(sql.includes('FROM media_refs'))return [{owner_id:7,id:11,kind:'image',mime_type:'image/jpeg',size_bytes:1,sort_order:0,is_cover:1}];
+  return [];
+ }})};
+ const base=await server(t,database);
+ const response=await fetch(base+'/api/v1/contents/plans?areaId=5&page=1&pageSize=20'),body=await response.json();
+ assert.equal(response.status,200);
+ assert.equal(body.data.total,1);
+ assert.deepEqual(body.data.items.map(item=>item.id),['7']);
+ assert.equal('areaTag' in body.data.items[0],false,'方案卡片保持原有字段，不拆成逐图卡片');
+ const filter=queries.find(q=>q.sql.startsWith('SELECT COUNT(*)'));
+ assert.ok(filter.sql.includes('mr.area_tag_id=?')&&filter.sql.includes("mr.plan_id=c.id")&&filter.sql.includes("ar.kind='area'")&&filter.sql.includes("mf.kind='image'"),'按区域筛选应命中方案下带该区域标签的有效效果图');
+ assert.ok(filter.params.includes('5'));
+ const wrong=await fetch(base+'/api/v1/contents/cases?areaId=5&page=1&pageSize=20');
+ assert.equal(wrong.status,400,'案例列表不接受区域筛选参数');
+});
+
 test('设计师可创建自定义区域标签并按名称复用',async t=>{
  const queries=[];
  let existing=[];

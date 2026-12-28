@@ -161,7 +161,7 @@ export function createDesigns(config,database,auth){
  for(const type of ['plans','cases']){
   const {table,column}=contentType(type),publicPath='/contents/'+type,adminPath='/admin/contents/'+type;
   async function list(req,res,admin){
-   keys(req.query,['q','page','pageSize','tagIds','sceneId','styleId',...(admin?['state']:[])]);
+   keys(req.query,['q','page','pageSize','tagIds','sceneId','styleId',...(admin?['state']:[]),...(type==='plans'&&!admin?['areaId']:[])]);
    const {page,pageSize}=pagination(req.query),where=[],params=[];
    if(admin){if(own(req.query,'state')){if(!['normal','archived',...(type==='plans'?['deleted']:[])].includes(req.query.state))throw invalid();where.push('c.state=?');params.push(req.query.state);}else where.push("c.state IN ('normal','archived')");}else where.push(type==='plans'?publicPlanSQL('c'):"c.state='normal'");
    if(own(req.query,'q')){
@@ -176,6 +176,11 @@ export function createDesigns(config,database,auth){
    const filter=(tagId,kind)=>{where.push('EXISTS(SELECT 1 FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+"=c.id AND t.id=? AND t.kind=? AND t.enabled=1)");params.push(tagId,kind);};
    if(own(req.query,'tagIds')){if(typeof req.query.tagIds!=='string')throw invalid();const chosen=ids(req.query.tagIds.split(','));if(!chosen.length)throw invalid();for(const tagId of chosen)filter(tagId,'label');}
    for(const [key,kind] of [['sceneId','scene'],['styleId','style']])if(own(req.query,key))filter(id(req.query[key]),kind);
+   // 灵感页按区域筛方案：方案下任一有效效果图标注了所选启用区域即命中（每张图仍可单独标注区域）。
+   if(type==='plans'&&!admin&&own(req.query,'areaId')){
+    where.push("EXISTS(SELECT 1 FROM media_refs mr JOIN media_files mf ON mf.id=mr.media_id JOIN tags ar ON ar.id=mr.area_tag_id WHERE mr.plan_id=c.id AND mr.area_tag_id=? AND mf.kind='image' AND mf.state='ready' AND mf.purpose='business' AND ar.kind='area' AND ar.enabled=1)");
+    params.push(id(req.query.areaId));
+   }
    const data=await database.transaction(async tx=>{if(admin){const actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');if(req.query.state==='deleted'&&!M.includes(actor.role))throw failure(403,'FORBIDDEN','无权查看留档');}
     // 公开方案与后台统一按手动 sort_order 排序：后台「移到最前」调整后公开端即时跟随。
     // 新建方案默认 sort_order 最小置顶；历史数据已按原公开顺序对齐。
