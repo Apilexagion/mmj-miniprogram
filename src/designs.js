@@ -92,6 +92,7 @@ export function createDesigns(config,database,auth){
   if(own(input,'tagNames'))value.tagNames=labelNames(input.tagNames);
   for(const field of ['sceneNames','styleNames'])if(own(input,field))value[field]=labelNames(input[field]);
   parseMediaBody(input,value);
+  if(type!=='plans'&&value.media)value.media=value.media.map(({id:mediaId,sortOrder})=>({id:mediaId,sortOrder}));
   if(own(input,'publicDescription'))value.publicDescription=text(input.publicDescription,1000,true);
   if(own(input,'materials'))value.materials=parseMaterials(input.materials);
   if(creating&&!value.title)throw invalid();return value;
@@ -125,7 +126,41 @@ export function createDesigns(config,database,auth){
   const rows=await database.query('SELECT id,kind,name FROM tags WHERE enabled=1 ORDER BY sort_order,id LIMIT 1001');
   if(rows.length>1000)throw failure(413,'CATALOG_TOO_LARGE','标签数量超出单次目录上限');
   const select=kind=>rows.filter(r=>r.kind===kind).map(r=>({id:String(r.id),kind:r.kind,name:r.name}));
-  ok(res,{tags:select('label'),scenes:select('scene'),styles:select('style')});
+  // 区域词条只同步已发布到公开方案且被实际效果图使用的启用标签。
+  let areas=[];
+  if(req.query.scope==='plans'){
+   const used=await database.query("SELECT t.id,t.kind,t.name FROM tags t WHERE t.enabled=1 AND t.kind='area' AND EXISTS(SELECT 1 FROM media_refs mr JOIN design_plans mp ON mp.id=mr.plan_id JOIN media_files mf ON mf.id=mr.media_id WHERE mr.area_tag_id=t.id AND mf.kind='image' AND mf.state='ready' AND mf.purpose='business' AND "+publicPlanSQL('mp')+") ORDER BY t.sort_order,t.id LIMIT 1000");
+   areas=used.map(r=>({id:String(r.id),kind:'area',name:r.name}));
+  }
+  ok(res,{tags:select('label'),scenes:select('scene'),styles:select('style'),areas});
+ });
+ // 灵感页图片流：按效果图输出公开方案图片，可按图片区域标签筛选；排序与方案总览一致。
+ router.get('/contents/plan-images',async(req,res)=>{
+  keys(req.query,['q','areaId','page','pageSize']);const {page,pageSize}=pagination(req.query);
+  const where=["f.kind='image'","f.state='ready'","f.purpose='business'",publicPlanSQL('p')],params=[];
+  if(own(req.query,'areaId')){
+   where.push("r.area_tag_id=? AND EXISTS(SELECT 1 FROM tags at WHERE at.id=r.area_tag_id AND at.kind='area' AND at.enabled=1)");params.push(id(req.query.areaId));
+  }
+  if(own(req.query,'q')){
+   const q=like(text(req.query.q,100)),parts=['p.title','p.public_description','p.address','p.area','p.designer_name'].map(field=>field+" LIKE ? ESCAPE '!'");for(let i=0;i<5;i++)params.push(q);
+   parts.push("EXISTS(SELECT 1 FROM content_tags sq JOIN tags st ON st.id=sq.tag_id WHERE sq.plan_id=p.id AND st.name LIKE ? ESCAPE '!' AND st.enabled=1)");
+   parts.push("EXISTS(SELECT 1 FROM plan_materials spm JOIN materials sm ON sm.id=spm.material_id WHERE spm.plan_id=p.id AND sm.title LIKE ? ESCAPE '!' AND sm.state='normal')");
+   parts.push("EXISTS(SELECT 1 FROM media_refs sr JOIN tags sat ON sat.id=sr.area_tag_id WHERE sr.plan_id=p.id AND sat.name LIKE ? ESCAPE '!' AND sat.enabled=1)");
+   params.push(q,q,q);where.push('('+parts.join(' OR ')+')');
+  }
+  const clause=where.join(' AND ');
+  const data=await database.transaction(async tx=>{
+   const [count]=await tx.query('SELECT COUNT(*) AS n FROM media_refs r JOIN design_plans p ON p.id=r.plan_id JOIN media_files f ON f.id=r.media_id WHERE '+clause,params);
+   const rows=await tx.query("SELECT p.id AS plan_id,p.title,p.area,p.address,p.designer_name,p.version,r.media_id,r.sort_order,r.area_tag_id,t.name AS area_name FROM media_refs r JOIN design_plans p ON p.id=r.plan_id JOIN media_files f ON f.id=r.media_id LEFT JOIN tags t ON t.id=r.area_tag_id AND t.kind='area' AND t.enabled=1 WHERE "+clause+' ORDER BY p.sort_order,p.id,r.sort_order,r.id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);
+   const planIds=[...new Set(rows.map(r=>String(r.plan_id)))],styles=new Map();
+   if(planIds.length){
+    const styleRows=await tx.query("SELECT ct.plan_id,t.id,t.kind,t.name FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.plan_id IN (?) AND t.kind='style' AND t.enabled=1 ORDER BY t.sort_order,t.id",[planIds]);
+    for(const s of styleRows){const key=String(s.plan_id);if(!styles.has(key))styles.set(key,[]);styles.get(key).push({id:String(s.id),kind:s.kind,name:s.name});}
+   }
+   const items=rows.map(r=>{const planId=String(r.plan_id),mediaId=String(r.media_id);return {mediaId,planId,planVersion:Number(r.version),version:Number(r.version),title:r.title,area:r.area??null,address:r.address??null,designerName:r.designer_name??null,sortOrder:r.sort_order,areaTag:r.area_tag_id!=null&&r.area_name?{id:String(r.area_tag_id),kind:'area',name:r.area_name}:null,styles:styles.get(planId)||[],url:'/api/v1/media/'+mediaId+'/content?ownerType=plan&ownerId='+planId};});
+   return {items,page,pageSize,total:Number(count.n)};
+  });
+  ok(res,data);
  });
  for(const type of ['plans','cases']){
   const {table,column}=contentType(type),publicPath='/contents/'+type,adminPath='/admin/contents/'+type;

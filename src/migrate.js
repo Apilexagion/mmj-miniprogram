@@ -23,6 +23,7 @@ export const migrations = Object.freeze([
   { filename: '013_media_watermark.sql' },
   { filename: '014_design_plan_location.sql' },
   { filename: '015_material_filter3.sql' },
+  { filename: '016_plan_media_area.sql' },
 ].map(entry => Object.freeze({ ...entry, version: entry.filename.slice(0, 3) })));
 export const {version, filename} = migrations[0];
 export const migrationTables = appliedCount => migrations.slice(0, appliedCount).flatMap(({newTable,newTables}) => newTables ?? (newTable ? [newTable] : []));

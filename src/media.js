@@ -30,14 +30,14 @@ function uploadName(value){
 export function parseMediaBody(body,value){
  if(own(body,'media')){
   if(!Array.isArray(body.media)||body.media.length>100)throw invalid();const found=new Set();
-  value.media=body.media.map(v=>{keys(v,['id','sortOrder']);const target=id(v.id);if(found.has(target))throw invalid();found.add(target);return {id:target,sortOrder:integer(v.sortOrder)};}).sort((a,b)=>numeric(a.id,b.id));
+  value.media=body.media.map(v=>{keys(v,['id','sortOrder','areaTagId']);const target=id(v.id);if(found.has(target))throw invalid();found.add(target);const areaTagId=own(v,'areaTagId')&&v.areaTagId!==null&&v.areaTagId!==''?id(v.areaTagId):null;return {id:target,sortOrder:integer(v.sortOrder),areaTagId};}).sort((a,b)=>numeric(a.id,b.id));
  }
  if(own(body,'coverMediaId'))value.coverMediaId=body.coverMediaId===null?null:id(body.coverMediaId);
 }
 export async function contentMediaDTO(tx,type,target,full=false,preloaded,_publicOriginal=false,_publicVersion=null,watermark=null){
  const {column}=type==='home'?owners.home:contentType(type),owner=ownerFor[type];
- const rows=preloaded??await tx.query('SELECT f.id,f.kind,f.mime_type,f.size_bytes,f.video_codec,f.audio_codec,f.watermark_enabled,r.sort_order,r.is_cover FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE r.'+column+"=? AND f.state='ready' AND f.purpose='business'"+(type==='plans'&&!full?" AND r.is_cover=1 AND f.kind='image'":full?'':' AND NOT '+protectedMediaSQL())+' ORDER BY r.sort_order,r.id',[target]);
- const media=rows.map(r=>({id:String(r.id),kind:r.kind,mimeType:type==='plans'&&!full?'image/jpeg':r.mime_type,...(type==='plans'&&!full?{thumbnail:true}:{sizeBytes:Number(r.size_bytes)}),sortOrder:r.sort_order,url:'/api/v1/media/'+r.id+'/content?ownerType='+owner+'&ownerId='+target,...(r.kind==='image'?{watermarkEnabled:mediaWatermarkEnabled(r)}:{videoCodec:r.video_codec,audioCodec:r.audio_codec})}));
+ const rows=preloaded??await tx.query('SELECT f.id,f.kind,f.mime_type,f.size_bytes,f.video_codec,f.audio_codec,f.watermark_enabled,r.sort_order,r.is_cover,r.area_tag_id FROM media_refs r JOIN media_files f ON f.id=r.media_id WHERE r.'+column+"=? AND f.state='ready' AND f.purpose='business'"+(type==='plans'&&!full?" AND r.is_cover=1 AND f.kind='image'":full?'':' AND NOT '+protectedMediaSQL())+' ORDER BY r.sort_order,r.id',[target]);
+ const media=rows.map(r=>({id:String(r.id),kind:r.kind,mimeType:type==='plans'&&!full?'image/jpeg':r.mime_type,...(type==='plans'&&!full?{thumbnail:true}:{sizeBytes:Number(r.size_bytes)}),sortOrder:r.sort_order,url:'/api/v1/media/'+r.id+'/content?ownerType='+owner+'&ownerId='+target,...(r.kind==='image'?{watermarkEnabled:mediaWatermarkEnabled(r)}:{videoCodec:r.video_codec,audioCodec:r.audio_codec}),...(type==='plans'?{areaTagId:r.area_tag_id==null?null:String(r.area_tag_id)}:{})}));
  const imagePolicy=watermark&&media.some(item=>item.kind==='image')?await watermark.snapshot(tx):null;
  if(type==='plans'&&full)for(const item of media)if(item.kind==='image'){
   item.previewUrl=item.url+'&size=screen';
@@ -55,28 +55,39 @@ export async function replaceMedia(tx,type,target,input,actor,options={}){
   if(plan?.owner_account_id!=null&&options.approvedWorkflow!==true)throw failure(409,'DESIGNER_WORKFLOW_REQUIRED','设计师方案请从设计方案工作台发布');
  }
  const {column}=type==='home'?owners.home:contentType(type);
- const old=await tx.query('SELECT media_id,sort_order,is_cover FROM media_refs WHERE '+column+'=? ORDER BY media_id',[target]);
- const desired=own(input,'media')?input.media:old.map(r=>({id:String(r.media_id),sortOrder:r.sort_order}));
+ const old=await tx.query('SELECT media_id,sort_order,is_cover,area_tag_id FROM media_refs WHERE '+column+'=? ORDER BY media_id',[target]);
+ const areaOf=(value,isPlan)=>isPlan&&value?String(value):null;
+ const desired=own(input,'media')
+  ?input.media.map(r=>({id:r.id,sortOrder:r.sortOrder,areaTagId:areaOf(r.areaTagId,type==='plans')}))
+  :old.map(r=>({id:String(r.media_id),sortOrder:r.sort_order,areaTagId:areaOf(r.area_tag_id,type==='plans')}));
  // 显式完整集合省略封面表示清空封面；仅改文字则完全不碰引用；仅传封面保留集合。
  const cover=own(input,'coverMediaId')?input.coverMediaId:own(input,'media')?null:String(old.find(r=>r.is_cover)?.media_id??'')||null;
  if(cover&&!desired.some(r=>r.id===cover))throw mediaUnavailable();
  const all=[...new Set([...old.map(r=>String(r.media_id)),...desired.map(r=>r.id)])].sort(numeric);
  const previous=new Map(old.map(r=>[String(r.media_id),r]));
+ const wanted=new Map(desired.map(r=>[r.id,r]));
  for(const mediaId of all){
   const [f]=await tx.query('SELECT id,kind,mime_type,state,uploaded_by,purpose FROM media_files WHERE id=? FOR UPDATE',[mediaId]);
   if(desired.some(r=>r.id===mediaId)){
    if(!f||f.purpose!=='business'||f.state!=='ready'||!(f.kind==='image'?['image/jpeg','image/png','image/webp'].includes(f.mime_type):f.kind==='video'&&f.mime_type==='video/mp4'))throw mediaUnavailable();
    if(cover===mediaId&&f.kind!=='image')throw mediaUnavailable();
+   if(wanted.get(mediaId)?.areaTagId&&f.kind!=='image')throw failure(422,'INVALID_AREA_TAG','仅图片可设置区域标签');
    await assertDesignerMediaAccess(tx,actor,mediaId);
    if(actor.role!=='designer'&&!previous.has(mediaId)&&String(f.uploaded_by)!==String(actor.id)&&!privateAccess(actor)){
     const [used]=await tx.query('SELECT id FROM media_refs WHERE media_id=? LIMIT 1 FOR SHARE',[mediaId]);if(!used)throw mediaUnavailable();
    }
   }
  }
- const same=old.length===desired.length&&desired.every(r=>{const p=previous.get(r.id);return p&&p.sort_order===r.sortOrder&&Boolean(p.is_cover)===(r.id===cover);});
+ if(type==='plans')for(const r of desired){
+  if(!r.areaTagId)continue;
+  const beforeArea=previous.get(r.id)?.area_tag_id==null?null:String(previous.get(r.id).area_tag_id);
+  const [tag]=await tx.query('SELECT id,kind,enabled FROM tags WHERE id=? FOR UPDATE',[r.areaTagId]);
+  if(!tag||tag.kind!=='area'||!tag.enabled&&beforeArea!==r.areaTagId)throw failure(422,'INVALID_AREA_TAG','区域标签无效或已停用');
+ }
+ const same=old.length===desired.length&&desired.every(r=>{const p=previous.get(r.id);return p&&p.sort_order===r.sortOrder&&Boolean(p.is_cover)===(r.id===cover)&&areaOf(p.area_tag_id,type==='plans')===r.areaTagId;});
  if(same)return false;
  for(const r of old)if(!desired.some(n=>n.id===String(r.media_id)))await tx.query('DELETE FROM media_refs WHERE '+column+'=? AND media_id=?',[target,r.media_id]);
- for(const r of desired){if(previous.has(r.id))await tx.query('UPDATE media_refs SET sort_order=?,is_cover=? WHERE '+column+'=? AND media_id=?',[r.sortOrder,r.id===cover?1:0,target,r.id]);else await tx.query('INSERT INTO media_refs(media_id,'+column+',sort_order,is_cover) VALUES (?,?,?,?)',[r.id,target,r.sortOrder,r.id===cover?1:0]);}
+ for(const r of desired){if(previous.has(r.id))await tx.query('UPDATE media_refs SET sort_order=?,is_cover=?,area_tag_id=? WHERE '+column+'=? AND media_id=?',[r.sortOrder,r.id===cover?1:0,r.areaTagId,target,r.id]);else await tx.query('INSERT INTO media_refs(media_id,'+column+',sort_order,is_cover,area_tag_id) VALUES (?,?,?,?,?)',[r.id,target,r.sortOrder,r.id===cover?1:0,r.areaTagId]);}
  return true;
 }
 async function safeRoot(root){

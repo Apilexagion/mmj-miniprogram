@@ -198,7 +198,7 @@ export function createMaterials(config,database,auth){
 
  router.get('/admin/dictionaries/:kind',guard(),async(req,res)=>{
   const kind=dictionaryKind(req);keys(req.query,['q','enabled','page','pageSize',...(kind==='categories'?['parentId']:[]),...(kind==='tags'?['kind']:[])]);const {page,pageSize}=pagination(req.query),where=[],params=[];
-  if(own(req.query,'kind')){if(!['label','scene','style'].includes(req.query.kind))throw invalid();where.push('kind=?');params.push(req.query.kind);}
+  if(own(req.query,'kind')){if(!['label','scene','style','area'].includes(req.query.kind))throw invalid();where.push('kind=?');params.push(req.query.kind);}
   if(own(req.query,'q')){where.push("name LIKE ? ESCAPE '!'");params.push(like(text(req.query.q,100)));}
   if(own(req.query,'enabled')){if(!['true','false'].includes(req.query.enabled))throw invalid();where.push('enabled=?');params.push(req.query.enabled==='true'?1:0);}
   if(own(req.query,'parentId')){if(req.query.parentId==='null')where.push('parent_id IS NULL');else{where.push('parent_id=?');params.push(id(req.query.parentId));}}
@@ -206,7 +206,7 @@ export function createMaterials(config,database,auth){
  });
  function dictBody(body,kind,creating){
   keys(body,['name','enabled','sortOrder',...(kind==='categories'?['parentId','filter1Label','filter2Label','filter3Label']:[]),...(kind==='tags'?['kind']:[])]);if(!Object.keys(body).length)throw invalid();const out={};
-  if(kind==='tags'){if(own(body,'kind')){if(!['label','scene','style'].includes(body.kind))throw invalid();out.kind=body.kind;}else if(creating)throw invalid();}
+  if(kind==='tags'){if(own(body,'kind')){if(!['label','scene','style','area'].includes(body.kind))throw invalid();out.kind=body.kind;}else if(creating)throw invalid();}
   if(own(body,'name'))out.name=text(body.name,80);if(creating&&!out.name)throw invalid();
   if(own(body,'enabled')){if(typeof body.enabled!=='boolean')throw invalid();out.enabled=body.enabled?1:0;}
   if(own(body,'sortOrder'))out.sort_order=integer(body.sortOrder);
