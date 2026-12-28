@@ -30,8 +30,7 @@ export async function migratePlanMediaArea({db,apply=false,maintenanceConfirmed=
   if(JSON.stringify(await tableNames(db))!==JSON.stringify([...Object.keys(structure),...(name==='mmj_renovation'?['phase2_probe']:[])].sort()))throw Error('EXISTING_OBJECT_CONFLICT');
   const bytes=await readFile(path.join(root,'db/migrations',planMediaAreaMigrationFile)),checksum=hash(bytes);
   if(ledger.length===16)return {version:'016',status:'applied',skipped:true,checksum,schemaHash:ledger[15][4]};
-  if(structure.tags&&!structure.tags.includes("enum('label','scene','style','area')"))throw Error('AREA_SCHEMA_REJECTED');
-  if(structure.media_refs&&structure.media_refs.includes('area_tag_id'))throw Error('AREA_SCHEMA_REJECTED');
+  if(structure.tags?.includes("'area'")||structure.media_refs?.includes('area_tag_id'))throw Error('AREA_SCHEMA_PARTIAL_ALREADY');
   if(!apply)return {version:'016',status:'pending',checksum,baseVerified:true};
   await db.query("INSERT INTO schema_migrations(version,filename,checksum,status) VALUES ('016','"+planMediaAreaMigrationFile+"','"+checksum+"','running')");running=true;
   for(const sql of bytes.toString('utf8').replace(/^--[^\n]*$/gm,'').split(';').map(s=>s.trim()).filter(Boolean))await db.query(sql);
