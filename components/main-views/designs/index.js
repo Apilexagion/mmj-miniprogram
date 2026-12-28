@@ -5,15 +5,34 @@ const cardFavorites = require('../../../utils/card-favorites');
 const base = listPage('plans');
 const definition = {
   ...base,
-  onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; this.emitDetail('plans', id, (this.data.items.find(row => row.id === id) || {}).title || ''); },
-  data: { ...base.data, ...cardFavorites.initial, mainTop: 88, safeBottom: 0, coverGeneration: 0 },
+  onOpenContent(event) {
+    if (this.data.staleResults || this.data.loading) return;
+    const { id, key } = event.currentTarget.dataset;
+    const row = this.data.items.find(item => item.key === key) || this.data.items.find(item => item.id === id) || {};
+    // 区域筛选后的逐图卡片：点击直接进入这张图的预览，不再进入整个方案详情；普通方案卡片仍进入方案详情。
+    if (row.mediaId) return this.openInspirationImage(row);
+    this.emitDetail('plans', id, row.title || '');
+  },
+  openInspirationImage(row) {
+    if (this.data.imageViewer || !row.coverUrl || !row.mediaId) return;
+    this.imageViewerSequence = (this.imageViewerSequence || 0) + 1;
+    const viewerKey = 'inspiration-' + this.imageViewerSequence;
+    this.setData({ imageViewer: { photos: [{ id: row.mediaId, src: row.coverUrl }], current: 0, viewerKey } });
+  },
+  closeInspirationViewer(event) {
+    const viewer = this.data.imageViewer, detail = event && event.detail;
+    if (!viewer) return;
+    if (detail && detail.viewerKey && detail.viewerKey !== viewer.viewerKey) return;
+    this.setData({ imageViewer: null });
+  },
+  data: { ...base.data, ...cardFavorites.initial, mainTop: 88, safeBottom: 0, coverGeneration: 0, imageViewer: null },
   ...cardFavorites.methods,
   onLoad() { base.onLoad.call(this); this.setData({ sceneId: '', styleId: '', areaId: '', sceneIndex: 0, styleIndex: 0, areaIndex: 0, areaOpen: false, areaName: '全部区域' }); this.coverRetries = new Map(); updateMainLayout(this); this.initCardFavorites('plans'); },
   onShow() { return this.resumeList(); },
-  onHide() { base.onHide.call(this); this.clearCoverRetries(); this.hideCardFavorites(); },
+  onHide() { base.onHide.call(this); this.clearCoverRetries(); this.hideCardFavorites(); if (this.data.imageViewer) this.setData({ imageViewer: null }); },
   onUnload() { base.onUnload.call(this); this.clearCoverRetries(false); this.destroyCardFavorites(); },
   onResize() { updateMainLayout(this); this.resizeFlow(); },
-  async reload() { const seq = this.sequence + 1; this.clearCoverRetries(); this.resetCardFavorites(); await base.reload.call(this); if (this.visible && seq === this.sequence) this.syncCardFavorites(); },
+  async reload() { const seq = this.sequence + 1; this.clearCoverRetries(); this.resetCardFavorites(); if (this.data.imageViewer) this.setData({ imageViewer: null }); await base.reload.call(this); if (this.visible && seq === this.sequence) this.syncCardFavorites(); },
   async loadMore() { await base.loadMore.call(this); if (this.visible) this.syncCardFavorites(); },
   onSaved() { wx.navigateTo({url:'/pages/favorites/index?type=plans'}); },
   onBrowseCases() { wx.navigateTo({ url: '/pages/cases/list' }); },

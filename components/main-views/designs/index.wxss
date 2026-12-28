@@ -72,3 +72,4 @@
 .area-chip.active{background:#C4181F;color:#FFFFFF;font-weight:600;}
 .design-card-meta .meta-area{font-size:20rpx;line-height:1.5;color:#FFFFFF;background:#C4181F;border-radius:8rpx;padding:2rpx 12rpx;font-weight:600;}
 .flow-canvas .design-card-meta .meta-area{font-size:10px;line-height:15px;padding:1px 6px;}
+.inspiration-viewer-layer{position:fixed;inset:0;z-index:200;}
