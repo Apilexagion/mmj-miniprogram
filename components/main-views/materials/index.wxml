@@ -91,6 +91,18 @@
             </view>
           </scroll-view>
         </view>
+        <view wx:if="{{seriesOptions.length}}" class="facet-row">
+          <text class="facet-row-label">{{filter3Label}}</text>
+          <scroll-view class="facet-scroll-x" scroll-x="{{true}}" show-scrollbar="{{false}}">
+            <view class="facet-chip-row">
+              <button wx:for="{{seriesOptions}}" wx:for-item="series" wx:key="value" class="facet-chip {{selectedSeries[series.value] ? 'selected' : ''}}" data-value="{{series.value}}" bindtap="onSeriesTap" hover-class="none">
+                <text wx:if="{{selectedSeries[series.value]}}" class="chip-check">✓</text>
+                <text>{{series.value}}</text>
+                <text wx:if="{{series.count}}" class="chip-count">{{series.count}}</text>
+              </button>
+            </view>
+          </scroll-view>
+        </view>
       </view>
 
       <view wx:if="{{selectedFilters.length}}" class="applied-filters">
@@ -197,6 +209,16 @@
             </block>
           </block>
           <view wx:else class="facet-empty">当前分类未配置材质筛选</view>
+        </view>
+        <view class="facet-section">
+          <text class="facet-title">{{draftFilter3Label}}<text class="facet-hint">可多选</text></text>
+          <view wx:if="{{draftSeriesOptions.length}}" class="facet-chips">
+            <button wx:for="{{draftSeriesOptions}}" wx:for-item="option" wx:key="value" class="facet-chip {{draftSelected3[option.value] ? 'selected' : ''}}" data-slot="3" data-value="{{option.value}}" bindtap="onDraftToggle" hover-class="none">
+              <text>{{option.value}}</text>
+              <text wx:if="{{option.count}}" class="chip-count">{{option.count}}</text>
+            </button>
+          </view>
+          <view wx:else class="facet-empty">{{draftSeriesHint || '当前分类未配置系列筛选'}}</view>
         </view>
         <text wx:if="{{draftError}}" class="facet-error">{{draftError}}</text>
       </scroll-view>

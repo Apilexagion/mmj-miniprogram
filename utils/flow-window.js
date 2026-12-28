@@ -33,10 +33,17 @@ class FlowWindow {
     const metaRows = metaRowCount(slot.metaChips, this.cardWidth);
     const metaHeight = metaRows ? 6 + metaRows * 17 + (metaRows - 1) * 6 : 0;
     const designerHeight = slot.hasDesigner ? 24 : 0; // margin 上下各4 + line-height 16
-    // 原 28px 预留为下限：只有少量 meta 时也不会比旧版矮。
-    const extra = Math.max(28, metaHeight + designerHeight);
-    const base = 18 + extra;
-    slot.copy = base + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
+    // 材料卡：标题 1~2 行 + 最多 2 行规格 + 品牌行，按实际内容算，避免固定预留造成下方空白。
+    if (slot.materialCard) {
+      const specHeight = slot.specCount * 16; // card-spec line-height 16px
+      const brandHeight = slot.hasBrand ? 17 : 0; // margin-top 2 + line-height 15
+      slot.copy = 18 + lines * 20 + specHeight + brandHeight + (Number(slot.copyExtra) || 0);
+    } else {
+      // 原 28px 预留为下限：只有少量 meta 时也不会比旧版矮。
+      const extra = Math.max(28, metaHeight + designerHeight);
+      const base = 18 + extra;
+      slot.copy = base + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
+    }
     const baseImage = this.columns === 2 ? this.cardWidth : Math.round(Math.min(260, this.width * .5));
     const aspect = Math.max(.65, Math.min(1.85, Number(slot.aspect) || 1));
     const maxImage = this.columns === 2 ? Math.round(this.cardWidth * 1.8) : Math.round(Math.min(340, this.width * .9));
@@ -59,7 +66,9 @@ class FlowWindow {
       for (const style of (row.styles || [])) metaChips.push(String(style?.name || ''));
       if (row.area) metaChips.push('面积 ' + row.area + '㎡');
       if (row.address) metaChips.push(String(row.address));
-      const slot = { id, titleUnits, metaChips, hasDesigner: !!row.designerName, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
+      // 材料卡由 attributes/brandName 判断（灵感卡没有这些字段），只渲染前两条规格。
+      const materialCard = Array.isArray(row.attributes);
+      const slot = { id, titleUnits, metaChips, hasDesigner: !!row.designerName, materialCard, specCount: materialCard ? Math.min(2, row.attributes.length) : 0, hasBrand: materialCard && !!row.brandName, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
       this.layout(slot); slots.push(slot);
     }
     this.pages.push({ page, slots }); this.put(page, rows); this.height = Math.max(...this.ends, 0);

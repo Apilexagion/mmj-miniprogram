@@ -15,9 +15,10 @@ function withSelectionMaps(patch, current) {
   const brands = patch.brandIds !== undefined ? patch.brandIds : current.brandIds;
   const specs = patch.filter1Values !== undefined ? patch.filter1Values : current.filter1Values;
   const materials = patch.filter2Values !== undefined ? patch.filter2Values : current.filter2Values;
-  return { ...patch, selectedBrands: toMap(brands), selectedSpecs: toMap(specs), selectedMaterials: toMap(materials) };
+  const series = patch.filter3Values !== undefined ? patch.filter3Values : current.filter3Values;
+  return { ...patch, selectedBrands: toMap(brands), selectedSpecs: toMap(specs), selectedMaterials: toMap(materials), selectedSeries: toMap(series) };
 }
-function activeCount(data) { return (data.q ? 1 : 0) + (data.categoryId && data.categoryId !== data.primaryId ? 1 : 0) + (data.brandIds || []).length + (data.filter1Values || []).length + (data.filter2Values || []).length; }
+function activeCount(data) { return (data.q ? 1 : 0) + (data.categoryId && data.categoryId !== data.primaryId ? 1 : 0) + (data.brandIds || []).length + (data.filter1Values || []).length + (data.filter2Values || []).length + (data.filter3Values || []).length; }
 function groupSpecs(values, counts = {}) {
   const groups = [
     { label: '全部规格', values: [] }, { label: '大规格', values: [] }, { label: '主流中大', values: [] },
@@ -35,6 +36,7 @@ function groupSpecs(values, counts = {}) {
   }
   return groups.filter(group => group.values.length).map(group => ({ label: group.label, items: group.values.map(value => ({ value, count: Number(counts[value]) || 0 })) }));
 }
+function flatOptions(values, counts = {}) { return (values || []).map(value => ({ value, count: Number(counts[value]) || 0 })); }
 function scopedFilter(directory, categoryId, primaryId) {
   return directory.filters.find(row => row.categoryId === categoryId) || directory.filters.find(row => row.categoryId === primaryId) || {};
 }
@@ -46,8 +48,10 @@ function draftOptions(directory, primaryId, categoryId) {
     draftBrandOptions: directory.brands,
     draftSpecGroups: groupSpecs(filter.filter1Values, filter.filter1Counts),
     draftMaterialGroups: groupSpecs(filter.filter2Values, filter.filter2Counts),
-    draftFilter1Label: filter.filter1Label || '规格/尺寸', draftFilter2Label: filter.filter2Label || '材质/类型',
+    draftSeriesOptions: flatOptions(filter.filter3Values, filter.filter3Counts),
+    draftFilter1Label: filter.filter1Label || '规格/尺寸', draftFilter2Label: filter.filter2Label || '材质/类型', draftFilter3Label: filter.filter3Label || '系列',
     draftHint: filter.filter1Values?.length ? '' : '当前分类未配置规格筛选',
+    draftSeriesHint: filter.filter3Values?.length ? '' : '当前分类未配置系列筛选',
   };
 }
 
@@ -57,13 +61,13 @@ const definition = {
     mainTop: 88, safeBottom: 0, railOpen: true, railExpandedId: '', railScrollTop: 0, flowReflow: false,
     filterOpen: false, filterMounted: false, filterClosing: false, draftBusy: false, draftError: '',
     draftPrimaryId: '', draftCategoryId: '', draftBrandIds: [], draftSelectedBrands: {},
-    draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {},
-    draftSecondaryOptions: [all('全部品类')], draftBrandOptions: [], draftSpecGroups: [], draftMaterialGroups: [],
-    draftFilter1Label: '规格/尺寸', draftFilter2Label: '材质/类型', draftHint: '',
-    primaryId: '', categoryId: '', brandIds: [], filter1Values: [], filter2Values: [],
-    selectedBrands: {}, selectedSpecs: {}, selectedMaterials: {},
+    draftFilter1Values: [], draftFilter2Values: [], draftFilter3Values: [], draftFilter3Values: [], draftSelected1: {}, draftSelected2: {}, draftSelected3: {}, draftSelected3: {},
+    draftSecondaryOptions: [all('全部品类')], draftBrandOptions: [], draftSpecGroups: [], draftMaterialGroups: [], draftSeriesOptions: [],
+    draftFilter1Label: '规格/尺寸', draftFilter2Label: '材质/类型', draftFilter3Label: '系列', draftHint: '', draftSeriesHint: '',
+    primaryId: '', categoryId: '', brandIds: [], filter1Values: [], filter2Values: [], filter3Values: [], filter3Values: [],
+    selectedBrands: {}, selectedSpecs: {}, selectedMaterials: {}, selectedSeries: {},
     primaryOptions: [all('全部分类')], secondaryOptions: [all('全部品类')], brandOptions: [],
-    specGroups: [], materialGroups: [], filter1Label: '规格/尺寸', filter2Label: '材质/类型', filterHint: '',
+    specGroups: [], materialGroups: [], seriesOptions: [], filter1Label: '规格/尺寸', filter2Label: '材质/类型', filter3Label: '系列', filterHint: '', seriesHint: '',
     selectedFilters: [], appliedFilterCount: 0, currentPrimary: '全部材料', currentCategory: '全部材料',
     q: '', keywordInput: '', sort: 'default',
     items: [], page: 0, total: 0, hasMore: false, loading: false, loadingMore: false, catalogBusy: false, error: '', requestId: '',
@@ -162,6 +166,7 @@ const definition = {
     if (data.brandIds?.length) query.brandIds = data.brandIds;
     if (data.filter1Values?.length) query.filter1Values = data.filter1Values;
     if (data.filter2Values?.length) query.filter2Values = data.filter2Values;
+    if (data.filter3Values?.length) query.filter3Values = data.filter3Values;
     return query;
   },
   applyCatalog(directory) {
@@ -180,6 +185,7 @@ const definition = {
     const validBrands = this.data.brandIds.filter(id => brandOptions.some(row => row.id === id));
     const valid1 = this.data.filter1Values.filter(value => filter.filter1Values?.includes(value));
     const valid2 = this.data.filter2Values.filter(value => filter.filter2Values?.includes(value));
+    const valid3 = this.data.filter3Values.filter(value => filter.filter3Values?.includes(value));
     const primaryOptions = [{ ...all('全部分类'), count: directory.categories.reduce((n, row) => n + row.count, 0) }, ...directory.categories];
     const secondaryOptions = [all('全部品类'), ...(primary?.children || [])];
     let railExpandedId = this.data.railExpandedId;
@@ -190,16 +196,17 @@ const definition = {
       ...validBrands.map(id => ({ key: 'brandId', value: id, label: '品牌：' + (brandOptions.find(row => row.id === id)?.name || id) })),
       ...valid1.map(value => ({ key: 'filter1Values', value, label: (filter.filter1Label || '规格') + '：' + value })),
       ...valid2.map(value => ({ key: 'filter2Values', value, label: (filter.filter2Label || '材质') + '：' + value })),
+      ...valid3.map(value => ({ key: 'filter3Values', value, label: (filter.filter3Label || '系列') + '：' + value })),
     ].filter(Boolean);
     this.directory = directory;
     const patch = withSelectionMaps({
-      primaryId, categoryId, railExpandedId, brandIds: validBrands, filter1Values: valid1, filter2Values: valid2,
+      primaryId, categoryId, railExpandedId, brandIds: validBrands, filter1Values: valid1, filter2Values: valid2, filter3Values: valid3,
       primaryOptions, secondaryOptions, brandOptions,
-      specGroups: groupSpecs(filter.filter1Values, filter.filter1Counts), materialGroups: groupSpecs(filter.filter2Values, filter.filter2Counts),
-      filter1Label: filter.filter1Label || '规格/尺寸', filter2Label: filter.filter2Label || '材质/类型',
-      filterHint: filter.filter1Values?.length ? '' : '当前分类未配置规格筛选',
+      specGroups: groupSpecs(filter.filter1Values, filter.filter1Counts), materialGroups: groupSpecs(filter.filter2Values, filter.filter2Counts), seriesOptions: flatOptions(filter.filter3Values, filter.filter3Counts),
+      filter1Label: filter.filter1Label || '规格/尺寸', filter2Label: filter.filter2Label || '材质/类型', filter3Label: filter.filter3Label || '系列',
+      filterHint: filter.filter1Values?.length ? '' : '当前分类未配置规格筛选', seriesHint: filter.filter3Values?.length ? '' : '当前分类未配置系列筛选',
       selectedFilters, currentPrimary: primary?.name || '全部材料', currentCategory: current?.name || '全部材料',
-    }, { brandIds: validBrands, filter1Values: valid1, filter2Values: valid2 });
+    }, { brandIds: validBrands, filter1Values: valid1, filter2Values: valid2, filter3Values: valid3 });
     patch.appliedFilterCount = activeCount({ ...this.data, ...patch });
     this.setData(patch);
   },
@@ -207,7 +214,7 @@ const definition = {
   onSearch() { const q = this.data.keywordInput.trim(); if ([...q].length > 100) { this.setData({ error: '关键词最多100个字符' }); return; } this.setData({ q }); return this.reload(); },
   onKeywordInput(event) { this.setData({ keywordInput: event.detail.value }); },
   onSort() { this.setData({ sort: this.data.sort === 'latest' ? 'default' : 'latest' }); return this.reload(); },
-  onClear() { this.pulseFlow(); this.setData(withSelectionMaps({ q: '', keywordInput: '', primaryId: '', categoryId: '', railExpandedId: '', brandIds: [], filter1Values: [], filter2Values: [] }, this.data)); return this.reload(); },
+  onClear() { this.pulseFlow(); this.setData(withSelectionMaps({ q: '', keywordInput: '', primaryId: '', categoryId: '', railExpandedId: '', brandIds: [], filter1Values: [], filter2Values: [], filter3Values: [] }, this.data)); return this.reload(); },
   onRailToggle() { const opening = !this.data.railOpen; this.pulseFlow(); this.setData({ railOpen: opening }, () => { if (opening) this.resetRailScroll(); this.resizeFlow(); }); },
   onPrimaryTap(event) {
     const id = event.currentTarget.dataset.id;
@@ -218,13 +225,14 @@ const definition = {
       return;
     }
     this.pulseFlow();
-    this.setData(withSelectionMaps({ primaryId: id, categoryId: id, railExpandedId: id || '', brandIds: [], filter1Values: [], filter2Values: [] }, this.data), () => { this.resetRailScroll(); this.resizeFlow(); });
+    this.setData(withSelectionMaps({ primaryId: id, categoryId: id, railExpandedId: id || '', brandIds: [], filter1Values: [], filter2Values: [], filter3Values: [] }, this.data), () => { this.resetRailScroll(); this.resizeFlow(); });
     return this.reload();
   },
   onCategoryTap(event) { return this.onPrimaryTap(event); },
-  onSecondaryTap(event) { const id = event.currentTarget.dataset.id; if (!this.data.secondaryOptions.some(row => row.id === id)) return; this.pulseFlow(); this.setData(withSelectionMaps({ categoryId: id || this.data.primaryId, railExpandedId: this.data.primaryId || '', brandIds: [], filter1Values: [], filter2Values: [] }, this.data)); return this.reload(); },
+  onSecondaryTap(event) { const id = event.currentTarget.dataset.id; if (!this.data.secondaryOptions.some(row => row.id === id)) return; this.pulseFlow(); this.setData(withSelectionMaps({ categoryId: id || this.data.primaryId, railExpandedId: this.data.primaryId || '', brandIds: [], filter1Values: [], filter2Values: [], filter3Values: [] }, this.data)); return this.reload(); },
   onBrandTap(event) { const id = event.currentTarget.dataset.id; if (id === '') { if (!this.data.brandIds.length) return; this.pulseFlow(); this.setData(withSelectionMaps({ brandIds: [] }, this.data)); return this.reload(); } if (!id || !this.data.brandOptions.some(row => row.id === id)) return; const brandIds = this.data.brandIds.includes(id) ? this.data.brandIds.filter(v => v !== id) : [...this.data.brandIds, id]; this.pulseFlow(); this.setData(withSelectionMaps({ brandIds }, this.data)); return this.reload(); },
-  onRailSpecTap(event) { const value = event.currentTarget.dataset.value; if (value === undefined) return; const filter1Values = value === '不限' ? [] : this.data.filter1Values.includes(value) ? [] : [value]; this.pulseFlow(); this.setData(withSelectionMaps({ filter1Values, filter2Values: [], railOpen: filter1Values.length ? false : this.data.railOpen }, this.data), () => this.resizeFlow()); return this.reload(); },
+  onRailSpecTap(event) { const value = event.currentTarget.dataset.value; if (value === undefined) return; const filter1Values = value === '不限' ? [] : this.data.filter1Values.includes(value) ? [] : [value]; this.pulseFlow(); this.setData(withSelectionMaps({ filter1Values, filter2Values: [], filter3Values: [], railOpen: filter1Values.length ? false : this.data.railOpen }, this.data), () => this.resizeFlow()); return this.reload(); },
+  onSeriesTap(event) { const value = event.currentTarget.dataset.value; if (value === undefined || !this.data.seriesOptions.some(row => row.value === value)) return; const filter3Values = this.data.filter3Values.includes(value) ? [] : [value]; this.pulseFlow(); this.setData(withSelectionMaps({ filter3Values }, this.data)); return this.reload(); },
   onRemoveFilter(event) {
     const { key, value } = event.currentTarget.dataset;
     let patch = null;
@@ -233,6 +241,7 @@ const definition = {
     else if (key === 'brandId') patch = { brandIds: this.data.brandIds.filter(v => v !== value) };
     else if (key === 'filter1Values') patch = { filter1Values: this.data.filter1Values.filter(v => v !== value) };
     else if (key === 'filter2Values') patch = { filter2Values: this.data.filter2Values.filter(v => v !== value) };
+    else if (key === 'filter3Values') patch = { filter3Values: this.data.filter3Values.filter(v => v !== value) };
     if (!patch) return;
     this.pulseFlow();
     this.setData(withSelectionMaps(patch, this.data));
@@ -243,8 +252,8 @@ const definition = {
     const data = this.data;
     overlayMotion.open(this, 'filter', {
       filterOpen: true, draftBusy: false, draftError: '', draftPrimaryId: data.primaryId, draftCategoryId: data.categoryId || data.primaryId,
-      draftBrandIds: [...data.brandIds], draftSelectedBrands: toMap(data.brandIds), draftFilter1Values: [...data.filter1Values], draftFilter2Values: [...data.filter2Values],
-      draftSelected1: toMap(data.filter1Values), draftSelected2: toMap(data.filter2Values),
+      draftBrandIds: [...data.brandIds], draftSelectedBrands: toMap(data.brandIds), draftFilter1Values: [...data.filter1Values], draftFilter2Values: [...data.filter2Values], draftFilter3Values: [...data.filter3Values],
+      draftSelected1: toMap(data.filter1Values), draftSelected2: toMap(data.filter2Values), draftSelected3: toMap(data.filter3Values),
       ...draftOptions(this.directory || { categories: [], brands: [], filters: [] }, data.primaryId, data.categoryId || data.primaryId),
     });
   },
@@ -260,14 +269,14 @@ const definition = {
     } catch (e) { if (this.visible && this.data.filterOpen && seq === this.draftSequence) this.setData({ draftError: e.message || '分类加载失败' }); }
     finally { if (this.visible && this.data.filterOpen && seq === this.draftSequence) this.setData({ draftBusy: false }); }
   },
-  onDraftPrimary(event) { const id = event.currentTarget.dataset.id; if (!this.data.primaryOptions.some(row => row.id === id)) return; this.setData({ draftPrimaryId: id, draftCategoryId: id, draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {} }); return this.loadDraftCatalog(id); },
-  onDraftSecondary(event) { const id = event.currentTarget.dataset.id; if (!this.data.draftSecondaryOptions.some(row => row.id === id)) return; const categoryId = id || this.data.draftPrimaryId; this.setData({ draftCategoryId: categoryId, draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {} }); return this.loadDraftCatalog(categoryId); },
+  onDraftPrimary(event) { const id = event.currentTarget.dataset.id; if (!this.data.primaryOptions.some(row => row.id === id)) return; this.setData({ draftPrimaryId: id, draftCategoryId: id, draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftFilter3Values: [], draftSelected1: {}, draftSelected2: {}, draftSelected3: {} }); return this.loadDraftCatalog(id); },
+  onDraftSecondary(event) { const id = event.currentTarget.dataset.id; if (!this.data.draftSecondaryOptions.some(row => row.id === id)) return; const categoryId = id || this.data.draftPrimaryId; this.setData({ draftCategoryId: categoryId, draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftFilter3Values: [], draftSelected1: {}, draftSelected2: {}, draftSelected3: {} }); return this.loadDraftCatalog(categoryId); },
   onDraftToggle(event) {
     const { slot, value } = event.currentTarget.dataset;
-    if (!['1', '2'].includes(String(slot))) return;
+    if (!['1', '2', '3'].includes(String(slot))) return;
     const key = 'draftFilter' + slot + 'Values', selectedKey = 'draftSelected' + slot;
     const set = new Set(this.data[key]);
-    if (set.has(value)) set.delete(value); else { if (set.size >= 10) { this.setData({ draftError: '每项规格最多选择10个条件' }); return; } set.add(value); }
+    if (set.has(value)) set.delete(value); else { if (set.size >= 10) { this.setData({ draftError: '每项筛选最多选择10个条件' }); return; } set.add(value); }
     this.setData({ [key]: [...set], [selectedKey]: toMap([...set]), draftError: '' });
   },
   onDraftBrand(event) {
@@ -278,7 +287,7 @@ const definition = {
     if (set.has(id)) set.delete(id); else { if (set.size >= 10) { this.setData({ draftError: '品牌最多选择10个' }); return; } set.add(id); }
     this.setData({ draftBrandIds: [...set], draftSelectedBrands: toMap([...set]), draftError: '' });
   },
-  onDraftClear() { const id = this.data.draftCategoryId || this.data.draftPrimaryId; this.setData({ draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftSelected1: {}, draftSelected2: {}, draftError: '' }); return this.loadDraftCatalog(id); },
+  onDraftClear() { const id = this.data.draftCategoryId || this.data.draftPrimaryId; this.setData({ draftBrandIds: [], draftSelectedBrands: {}, draftFilter1Values: [], draftFilter2Values: [], draftFilter3Values: [], draftSelected1: {}, draftSelected2: {}, draftSelected3: {}, draftError: '' }); return this.loadDraftCatalog(id); },
   onSheetTap() {},
   onFilterApply() {
     if (!this.data.filterOpen || this.data.filterClosing || this.data.draftBusy) return;
@@ -286,7 +295,7 @@ const definition = {
     this.draftSequence = (this.draftSequence || 0) + 1;
     const patch = withSelectionMaps({
       categoryId: this.data.draftCategoryId || this.data.draftPrimaryId,
-      brandIds: [...this.data.draftBrandIds], filter1Values: [...this.data.draftFilter1Values], filter2Values: [...this.data.draftFilter2Values],
+      brandIds: [...this.data.draftBrandIds], filter1Values: [...this.data.draftFilter1Values], filter2Values: [...this.data.draftFilter2Values], filter3Values: [...this.data.draftFilter3Values],
       railOpen: this.data.draftFilter1Values.length ? false : this.data.railOpen,
     }, this.data);
     overlayMotion.close(this, 'filter', { ...patch, filterOpen: false }, { draftError: '' });
@@ -389,11 +398,11 @@ const definition = {
 };
 
 Object.assign(definition, require('../../../utils/catalog-list').catalogList({
-  prepare() { if (!this.initialCategoryId) return; this.setData({ primaryId: this.initialCategoryId, categoryId: this.initialCategoryId, brandIds: [], filter1Values: [], filter2Values: [] }); this.initialCategoryId = ''; },
+  prepare() { if (!this.initialCategoryId) return; this.setData({ primaryId: this.initialCategoryId, categoryId: this.initialCategoryId, brandIds: [], filter1Values: [], filter2Values: [], filter3Values: [] }); this.initialCategoryId = ''; },
   async catalog(snapshot, scope, current) {
     let directory;
     try { directory = await materials.catalog(snapshot.categoryId || '', scope); }
-    catch (e) { if (e.code !== 'INVALID_CATEGORY' || !current()) throw e; Object.assign(snapshot, { primaryId: '', categoryId: '', brandIds: [], filter1Values: [], filter2Values: [] }); directory = await materials.catalog('', scope); }
+    catch (e) { if (e.code !== 'INVALID_CATEGORY' || !current()) throw e; Object.assign(snapshot, { primaryId: '', categoryId: '', brandIds: [], filter1Values: [], filter2Values: [], filter3Values: [] }); directory = await materials.catalog('', scope); }
     const category = materials.findCategory(directory, snapshot.categoryId);
     if (category) snapshot.primaryId = category.parentId || category.id;
     const patch = {};
