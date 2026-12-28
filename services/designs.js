@@ -6,11 +6,11 @@ const PAGE_SIZE = 20;
 const invalid = () => new Error('内容数据或查询参数无效');
 function typeName(type) { if (!['plans', 'cases'].includes(type)) throw invalid(); return type; }
 function checkId(id) { if (!validId(id)) throw invalid(); return id; }
-function tag(row, kind) { if (!row || !validId(row.id) || !['label', 'scene', 'style'].includes(row.kind) || (kind && row.kind !== kind) || typeof row.name !== 'string') throw invalid(); return { id: row.id, kind: row.kind, name: row.name }; }
+function tag(row, kind) { if (!row || !validId(row.id) || !['label', 'scene', 'style', 'area'].includes(row.kind) || (kind && row.kind !== kind) || typeof row.name !== 'string') throw invalid(); return { id: row.id, kind: row.kind, name: row.name }; }
 async function catalog(type, scope) {
   const data = (await request('/catalog', { query: { scope: typeName(type) }, scope })).data;
-  if (!data || !['tags', 'scenes', 'styles'].every(key => Array.isArray(data[key]))) throw invalid();
-  return { tags: data.tags.map(row => tag(row, 'label')), scenes: data.scenes.map(row => tag(row, 'scene')), styles: data.styles.map(row => tag(row, 'style')) };
+  if (!data || !['tags', 'scenes', 'styles', 'areas'].every(key => Array.isArray(data[key]))) throw invalid();
+  return { tags: data.tags.map(row => tag(row, 'label')), scenes: data.scenes.map(row => tag(row, 'scene')), styles: data.styles.map(row => tag(row, 'style')), areas: data.areas.map(row => tag(row, 'area')) };
 }
 function content(row, type, detail = false) {
   if (!row || !validId(row.id) || row.type !== type || row.state !== 'normal' || typeof row.title !== 'string' || !Array.isArray(row.tags)) throw invalid();
@@ -34,8 +34,28 @@ function content(row, type, detail = false) {
   }
   return result;
 }
+async function listPlanImages(input, scope) {
+  if (Object.keys(input).some(key => !['page', 'q', 'areaId'].includes(key))) throw invalid();
+  const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
+  if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1000000) throw invalid();
+  if (input.q) { if (typeof input.q !== 'string' || [...input.q].length > 100) throw invalid(); query.q = input.q; }
+  if (input.areaId) query.areaId = checkId(input.areaId);
+  const response = await request('/contents/plan-images', { query, scope }), data = response.data;
+  if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
+  const plain = (row, key) => { const value = row[key]; if (value === null || value === undefined || typeof value === 'string') return value || ''; throw invalid(); };
+  return { items: data.items.map(row => {
+    if (!row || !validId(row.planId) || !validId(row.mediaId) || typeof row.title !== 'string') throw invalid();
+    const url = '/api/v1/media/' + row.mediaId + '/content?ownerType=plan&ownerId=' + row.planId;
+    if (row.url !== url) throw invalid();
+    const areaTag = row.areaTag === null || row.areaTag === undefined ? null : tag(row.areaTag, 'area');
+    if (!Array.isArray(row.styles)) throw invalid();
+    const styles = row.styles.map(item => tag(item, 'style'));
+    return { key: row.planId + '-' + row.mediaId, id: row.planId, planId: row.planId, mediaId: row.mediaId, title: row.title, description: '', designerName: designerName(row.designerName), area: plain(row, 'area'), address: plain(row, 'address'), styles, areaTag, tags: [], coverUrl: toScreenUrl(url), coverFailed: false };
+  }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
+}
 async function list(type, input = {}, scope) {
   typeName(type);
+  if (type === 'plans') return listPlanImages(input, scope);
   if (Object.keys(input).some(key => !['page', 'q', 'sceneId', 'styleId', 'tagIds'].includes(key))) throw invalid();
   const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
   if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1000000) throw invalid();

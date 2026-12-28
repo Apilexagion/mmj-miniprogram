@@ -8,17 +8,17 @@ const all = name => ({ id: '', name });
 function listPage(type) {
   if (!['plans', 'cases'].includes(type)) throw new Error('内容类型无效');
   return {
-    data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, items: [], loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
+    data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', areaId: '', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], areas: [all('全部区域')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, areaIndex: 0, items: [], loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
     onLoad() { this.sequence = 0; require('./main-layout').updateMainLayout(this); },
     onResize() { require('./main-layout').updateMainLayout(this); this.resizeFlow(); },
     onShow() { this.visible = true; if (this.interruptedRead) return this.resumeList(); if(this.data.page && Date.now() - (this.listLoadedAt || 0) < 300000 && this.listRevision === contentRefresh.version(type)) return; this.listRevision = contentRefresh.version(type); return this.reload(); },
     onHide() { this.visible = false; this.cancelListRead(); this.sequence++; }, onUnload() { this.visible = false; this.cancelListRead(); this.sequence++; },
-    query(page, data = this.data) { const q = { page }; for (const key of ['q', 'sceneId', 'styleId']) if (data[key]) q[key] = data[key]; if (data.tagId) q.tagIds = [data.tagId]; return q; },
+    query(page, data = this.data) { const q = { page }; for (const key of ['q', 'sceneId', 'styleId', 'areaId']) if (data[key]) q[key] = data[key]; if (data.tagId) q.tagIds = [data.tagId]; return q; },
     ...require('./catalog-list').catalogList({
       async catalog(snapshot, scope) {
         const directory = await designs.catalog(type, scope);
-        const patch = { scenes: [all('全部场景'), ...directory.scenes], styles: [all('全部风格'), ...directory.styles], tags: [all('全部标签'), ...directory.tags] };
-        for (const [key, options] of [['scene', patch.scenes], ['style', patch.styles], ['tag', patch.tags]]) { const index = Math.max(0, options.findIndex(row => row.id === snapshot[key + 'Id'])); patch[key + 'Index'] = index; patch[key + 'Id'] = options[index].id; }
+        const patch = { scenes: [all('全部场景'), ...directory.scenes], styles: [all('全部风格'), ...directory.styles], tags: [all('全部标签'), ...directory.tags], areas: [all('全部区域'), ...(directory.areas || [])] };
+        for (const [key, options] of [['scene', patch.scenes], ['style', patch.styles], ['tag', patch.tags], ['area', patch.areas]]) { const index = Math.max(0, options.findIndex(row => row.id === snapshot[key + 'Id'])); patch[key + 'Index'] = index; patch[key + 'Id'] = options[index].id; }
         return { directory, patch };
       },
       list: (query, scope) => designs.list(type, query, scope), card: row => row
@@ -29,9 +29,15 @@ function listPage(type) {
       const options = this.data[{ scene: 'scenes', style: 'styles', tag: 'tags' }[key]], row = options[Number(raw)]; if (!row) return;
       this.setData({ [key + 'Id']: row.id }); return this.reload();
     },
+    onAreaTap(event) {
+      const id = String(event.currentTarget.dataset.id || '');
+      if (id === this.data.areaId) return;
+      this.setData({ areaId: id });
+      return this.reload();
+    },
     onKeywordInput(event) { this.setData({ keywordInput: event.detail.value }); },
     onSearch() { const q = this.data.keywordInput.trim(); if ([...q].length > 100) { this.setData({ error: '关键词最多100个字符' }); return; } this.setData({ q }); return this.reload(); },
-    onClear() { this.setData({ keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '' }); return this.reload(); },
+    onClear() { this.setData({ keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', areaId: '' }); return this.reload(); },
     onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); },
     onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
     onCoverError(event) { if (!this.visible) return; const index = this.data.items.findIndex(row => row.id === event.currentTarget.dataset.id); if (index >= 0) this.setData({ ['items[' + index + '].coverFailed']: true }); }
