@@ -33,31 +33,78 @@ async function fetchTagOrder(){
  }
  return {list,total,etag};
 }
-async function moveTag(row,delta){
+async function moveTagTo(sourceId,targetId,before){
  if(busy.value||orderBusy.value||!managing.value)return;
- const rev=identityRevision();orderBusy.value=String(row.id);error.value='';notice.value='';
+ const rev=identityRevision();orderBusy.value=String(sourceId);error.value='';notice.value='';
  try{
   if(kind.value!=='tags'||!tagKind.value){error.value='请先选择标签分类';return;}
-  // 读取当前分类完整排序：优先与列表里的上/下相邻项交换；搜索或状态筛选隐藏中间项时跳过隐藏项。
+  // 读取当前分类完整排序，按目标标签的前/后位置换算成服务端 position（支持搜索/状态筛选后隐藏中间项的情况）。
   const order=await fetchTagOrder();
   if(rev!==identityRevision())return;
-  const position=new Map(order.list.map(item=>[item.id,item.position])),own=position.get(String(row.id));
-  if(!own){error.value='未找到该标签的排序位置，请重新加载';return;}
-  const shown=items.value,index=shown.findIndex(item=>String(item.id)===String(row.id)),nextShown=index>=0?shown[index+delta]:null;
-  let neighbor=nextShown?String(nextShown.id):'';
-  if(!neighbor){
-   const orderIndex=order.list.findIndex(item=>item.id===String(row.id)),fallback=order.list[orderIndex+delta];
-   neighbor=fallback?fallback.id:'';
-  }
-  if(!neighbor){notice.value=delta<0?'已在当前分类最前':'已在当前分类最后';return;}
-  const target=position.get(neighbor);
-  if(!target||target===own)return;
-  await request('/admin/order/tags',{method:'PUT',query:{...orderScope.value,page:1,pageSize:100},data:{id:String(row.id),position:target},ifMatch:order.etag});
+  const ids=order.list.map(item=>item.id),from=ids.indexOf(String(sourceId)),to=ids.indexOf(String(targetId));
+  if(from<0||to<0){error.value='未找到该标签的排序位置，请重新加载';return;}
+  const position=before?(from<to?to:to+1):(from<to?to+1:to+2);
+  if(position<1||position>order.total||position===from+1){return;}
+  await request('/admin/order/tags',{method:'PUT',query:{...orderScope.value,page:1,pageSize:100},data:{id:String(sourceId),position},ifMatch:order.etag});
   if(rev!==identityRevision())return;
   notice.value='排序已更新';load();
  }catch(e){if(rev===identityRevision())error.value=e.message;}
  finally{if(rev===identityRevision())orderBusy.value='';}
 }
+// 拖动排序：仅“⋮⋮ 拖动”手柄可发起，拖到目标行上半区插入其前、下半区插入其后。
+let draggingId='',dragWrapper=null,dragOverIndex=-1,dragBefore=true;
+function clearDragMarks(){
+ if(dragWrapper)dragWrapper.querySelectorAll('.is-dragging,.drag-over-before,.drag-over-after').forEach(el=>el.classList.remove('is-dragging','drag-over-before','drag-over-after'));
+ draggingId='';dragWrapper=null;dragOverIndex=-1;dragBefore=true;
+}
+function onDragStart(event,row){
+ if(busy.value||orderBusy.value||!managing.value||kind.value!=='tags'||!tagKind.value){event.preventDefault();return;}
+ const rowEl=event.currentTarget?.closest?.('tr');
+ if(!rowEl||!event.dataTransfer){event.preventDefault();return;}
+ draggingId=String(row.id);dragOverIndex=-1;dragBefore=true;
+ dragWrapper=rowEl.closest('.table-wrap');
+ event.dataTransfer.effectAllowed='move';
+ event.dataTransfer.setData('text/plain',draggingId);
+ try{event.dataTransfer.setDragImage(rowEl,24,24);}catch{}
+ rowEl.classList.add('is-dragging');
+}
+function onDragOver(event){
+ if(!draggingId||!dragWrapper)return;
+ const target=event.target;
+ const rowEl=target&&typeof target.closest==='function'?target.closest('tr'):null;
+ const tbody=dragWrapper.querySelector('.el-table__body tbody');
+ if(!rowEl||!tbody||!tbody.contains(rowEl))return;
+ event.preventDefault();
+ if(event.dataTransfer)event.dataTransfer.dropEffect='move';
+ const rows=Array.from(tbody.querySelectorAll('tr')),index=rows.indexOf(rowEl);
+ if(index<0)return;
+ const rect=rowEl.getBoundingClientRect(),before=event.clientY<rect.top+rect.height/2;
+ if(index===dragOverIndex&&before===dragBefore)return;
+ dragOverIndex=index;dragBefore=before;
+ rows.forEach(item=>item.classList.remove('drag-over-before','drag-over-after'));
+ if(rows[index]!==dragWrapper.querySelector('tr.is-dragging'))rowEl.classList.add(before?'drag-over-before':'drag-over-after');
+}
+function onDrop(event){
+ if(!draggingId)return;
+ event.preventDefault();
+ const sourceId=draggingId,wrapper=dragWrapper;
+ let overIndex=dragOverIndex,before=dragBefore;
+ const target=event.target,rowEl=target&&typeof target.closest==='function'?target.closest('tr'):null;
+ const tbody=wrapper?wrapper.querySelector('.el-table__body tbody'):null;
+ if(rowEl&&tbody&&tbody.contains(rowEl)){
+  const rows=Array.from(tbody.querySelectorAll('tr')),index=rows.indexOf(rowEl);
+  if(index>=0){overIndex=index;const rect=rowEl.getBoundingClientRect();before=event.clientY<rect.top+rect.height/2;}
+ }else if(overIndex<0){clearDragMarks();return;}
+ clearDragMarks();
+ const sourceRow=items.value.find(row=>String(row.id)===sourceId),targetRow=items.value[overIndex];
+ if(!sourceRow||!targetRow||String(targetRow.id)===sourceId)return;
+ const sourceIndex=items.value.findIndex(row=>String(row.id)===sourceId);
+ let insertIndex=before?overIndex:overIndex+1;
+ if(sourceIndex<insertIndex)insertIndex-=1;
+ if(insertIndex===sourceIndex)return;
+ moveTagTo(sourceId,String(targetRow.id),before);
+}
+function onDragEnd(){clearDragMarks();}
 function load(){items.value=[];selection.value=[];const query={page:page.value,pageSize:pageSize.value,...(q.value.trim()?{q:q.value.trim()}:{}),...(enabled.value!==''?{enabled:enabled.value}:{}),...(kind.value==='categories'?{parentId:selectedParent.value?.id||'null'}:{}),...(kind.value==='tags'&&tagKind.value?{kind:tagKind.value}:{})};
  if([...q.value].length>100){task.error.value='搜索关键词最多100字符';return;}
  task.run(signal=>listDictionary(kind.value,query,signal),res=>{const last=Math.max(1,Math.ceil(res.data.total/pageSize.value));if(page.value>last){page.value=last;load();return;}items.value=res.data.items;total.value=res.data.total;});
@@ -81,12 +128,12 @@ async function remove(row){if(busy.value||!managing.value)return;try{await ElMes
 watch(kind,next=>{candidateCategory.value=null;selectedParent.value=null;q.value='';enabled.value='';tagKind.value=next==='tags'?'label':'';page.value=1;dialog.value=false;error.value='';notice.value='';load();});load();
 </script>
 <template><AdminLayout><div class="page-title"><h1>{{title}}管理</h1><ManualOrder v-if="managing" :key="kind+':'+tagKind" :kind="kind" :scope="orderScope" :selected="selection.map(row=>row.id)" :disabled="busy" @changed="load"/><el-button v-if="managing" type="primary" :disabled="busy||kind==='categories'&&selectedParent?.enabled===false" @click="open()">新增{{kind==='categories'?(selectedParent?'二级分类':'一级分类'):title}}</el-button></div>
-<div v-if="kind==='tags'" class="tag-tabs"><el-radio-group :model-value="tagKind" aria-label="标签分类" @change="onTagTab"><el-radio-button v-for="tab in tagTabs" :key="tab.value" :value="tab.value">{{tab.label}}</el-radio-button></el-radio-group><p class="muted small">切换到分类后可分别排序：点每行“上移/下移”微调，或勾选多条后“移到最前”；顺序同步到灵感页筛选与后台展示。</p></div>
+<div v-if="kind==='tags'" class="tag-tabs"><el-radio-group :model-value="tagKind" aria-label="标签分类" @change="onTagTab"><el-radio-button v-for="tab in tagTabs" :key="tab.value" :value="tab.value">{{tab.label}}</el-radio-button></el-radio-group><p class="muted small">切换到分类后可分别排序：按住每行“⋮⋮ 拖动”手柄上下拖动即可调整顺序，或勾选多条后“移到最前”；顺序同步到灵感页筛选与后台展示。</p></div>
 <el-alert v-if="!managing" title="员工仅可查询字典，新增、修改、启停和删除由管理员执行。" type="info" :closable="false"/>
 <div v-if="kind==='categories'" class="category-heading"><strong>{{selectedParent?'二级分类 · '+selectedParent.name:'一级分类'}}</strong><el-button v-if="selectedParent" @click="roots">返回一级分类</el-button><p class="muted small">这是分页维护列表；一级分类可选择“查看二级分类”，二级规格可维护自己的属性候选。不会把第一页当作完整分类树。</p></div>
 <el-form class="filter-bar" label-position="top" @submit.prevent="search"><el-form-item label="名称搜索"><el-input v-model="q" aria-label="字典名称搜索" clearable/></el-form-item><el-form-item label="启用状态"><el-select v-model="enabled" aria-label="字典启用状态"><el-option label="全部" value=""/><el-option label="启用" value="true"/><el-option label="停用" value="false"/></el-select></el-form-item><div class="filter-actions"><el-button type="primary" native-type="submit" :loading="task.loading.value">查询字典</el-button><el-button @click="load">重新加载</el-button></div></el-form>
 <el-alert v-if="notice" :title="notice" type="success" :closable="false"/><el-alert v-if="error&&!dialog||task.error.value" :title="error||task.error.value" type="error" :closable="false"/><p v-if="requestId&&!dialog||task.requestId.value" class="trace">请求编号：{{requestId||task.requestId.value}}</p>
-<p v-if="task.loading.value" role="status">正在加载字典…</p><div class="table-wrap"><el-table :data="items" row-key="id" @selection-change="rows=>selection=rows" :empty-text="task.error.value?'读取失败，请重新加载':'暂无符合条件的字典项'"><el-table-column v-if="managing" type="selection" width="48"/><el-table-column prop="name" label="名称" min-width="180"/><el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column><el-table-column v-if="kind==='tags'" label="类型" width="130"><template #default="{row}">{{tagKinds[row.kind]}}</template></el-table-column><el-table-column v-if="kind==='categories'" label="行业标签" min-width="240"><template #default="{row}">{{row.filter1Label||'—'}} / {{row.filter2Label||'—'}} / {{row.filter3Label||'—'}}</template></el-table-column><el-table-column v-if="kind==='tags'&&managing" label="排序" width="160"><template #default="{row}"><div class="row-actions"><el-button size="small" :disabled="busy||!!orderBusy" :loading="orderBusy===String(row.id)" @click="moveTag(row,-1)">上移</el-button><el-button size="small" :disabled="busy||!!orderBusy" @click="moveTag(row,1)">下移</el-button></div></template></el-table-column><el-table-column label="操作" min-width="260"><template #default="{row}"><div class="row-actions"><el-button v-if="kind==='categories'&&!selectedParent" size="small" @click="children(row)">查看二级分类</el-button><el-button v-if="kind==='categories'&&selectedParent" size="small" @click="openCandidates(row)">维护属性候选</el-button><template v-if="managing"><el-button size="small" :disabled="busy" @click="open(row)">编辑与启停</el-button><el-button size="small" type="danger" plain :disabled="busy" @click="remove(row)">删除未引用项</el-button></template><span v-if="!managing&&!(kind==='categories'&&!selectedParent)" class="muted">只读</span></div></template></el-table-column></el-table></div>
+<p v-if="task.loading.value" role="status">正在加载字典…</p><div class="table-wrap" @dragover="onDragOver" @drop="onDrop"><el-table :data="items" row-key="id" @selection-change="rows=>selection=rows" :empty-text="task.error.value?'读取失败，请重新加载':'暂无符合条件的字典项'"><el-table-column v-if="managing" type="selection" width="48"/><el-table-column prop="name" label="名称" min-width="180"/><el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column><el-table-column v-if="kind==='tags'" label="类型" width="130"><template #default="{row}">{{tagKinds[row.kind]}}</template></el-table-column><el-table-column v-if="kind==='categories'" label="行业标签" min-width="240"><template #default="{row}">{{row.filter1Label||'—'}} / {{row.filter2Label||'—'}} / {{row.filter3Label||'—'}}</template></el-table-column><el-table-column v-if="kind==='tags'&&managing" label="排序" width="110"><template #default="{row}"><span class="drag-handle" draggable="true" role="button" tabindex="0" title="按住拖动调整顺序" aria-label="按住拖动调整顺序" @dragstart="onDragStart($event,row)" @dragend="onDragEnd">⋮⋮ 拖动</span></template></el-table-column><el-table-column label="操作" min-width="260"><template #default="{row}"><div class="row-actions"><el-button v-if="kind==='categories'&&!selectedParent" size="small" @click="children(row)">查看二级分类</el-button><el-button v-if="kind==='categories'&&selectedParent" size="small" @click="openCandidates(row)">维护属性候选</el-button><template v-if="managing"><el-button size="small" :disabled="busy" @click="open(row)">编辑与启停</el-button><el-button size="small" type="danger" plain :disabled="busy" @click="remove(row)">删除未引用项</el-button></template><span v-if="!managing&&!(kind==='categories'&&!selectedParent)" class="muted">只读</span></div></template></el-table-column></el-table></div>
 <el-pagination v-model:current-page="page" v-model:page-size="pageSize" :page-sizes="[20,50,100]" :total="total" layout="total, sizes, prev, pager, next" @current-change="load" @size-change="page=1;load()"/>
 <CategoryOptions v-if="kind==='categories'&&candidateCategory" :category="candidateCategory" ref="candidateEditor" @close="candidateCategory=null" @changed="load"/>
 <el-dialog v-model="dialog" :title="(original?'编辑':'新增')+title" width="min(680px,94vw)" :close-on-click-modal="false" :close-on-press-escape="!busy" :show-close="!busy" :before-close="guard.close">
@@ -101,4 +148,9 @@ watch(kind,next=>{candidateCategory.value=null;selectedParent.value=null;q.value
 <style scoped>
 .tag-tabs{margin:0 0 14px;padding:14px 16px 12px;border:1px solid #eceae6;border-radius:12px;background:#fff}
 .tag-tabs .muted{margin:10px 0 0;line-height:1.6}
+.drag-handle{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border:1px solid #e5ded6;border-radius:8px;background:#fbf9f6;color:#6b625a;font-size:12px;line-height:1.4;cursor:grab;user-select:none;white-space:nowrap}
+.drag-handle:active{cursor:grabbing}
+.table-wrap :deep(.el-table__body tbody tr.is-dragging){opacity:.45;background:#fff8f6}
+.table-wrap :deep(.el-table__body tbody tr.drag-over-before td){box-shadow:inset 0 3px 0 #c4181f}
+.table-wrap :deep(.el-table__body tbody tr.drag-over-after td){box-shadow:inset 0 -3px 0 #c4181f}
 </style>
