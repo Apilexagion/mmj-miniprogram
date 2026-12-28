@@ -3,6 +3,7 @@ import {computed,ref,watch} from 'vue';
 import {ElMessageBox} from 'element-plus';
 import {updateMaterial} from '../api/materials.js';
 import {updateDesign} from '../api/designs.js';
+import {getWorkCatalog} from '../api/design-work.js';
 import {mediaCollection,mediaBody,mediaSignature,mediaURL,businessPreviewURL} from '../utils/media-values.js';
 import {identityRevision} from '../state/session.js';
 import {usePageRequest} from '../utils/page-request.js';
@@ -13,7 +14,8 @@ import MediaUpload from './MediaUpload.vue';
 const props=defineProps({content:{type:Object,required:true},type:{type:String,required:true},etag:{type:String,default:''},readOnly:Boolean,blocked:Boolean,contentDirty:Boolean,unified:Boolean});
 const emit=defineEmits(['saved','dirty','busy','conflict','preview-change']);const task=usePageRequest();
 const items=ref([]),cover=ref(null),base=ref(''),complete=ref(false),saving=ref(false),uploading=ref(false),picker=ref(false),error=ref(''),trace=ref(''),notice=ref(''),uncertain=ref(false);
-const preview=ref(null);
+const preview=ref(null),areaTags=ref([]);
+if(props.type==='plans')getWorkCatalog().then(result=>{if(Array.isArray(result.data?.tags))areaTags.value=result.data.tags.filter(tag=>tag.kind==='area');}).catch(()=>{});
 // 上传排序只保存在本组件内，不进入媒体DTO或保存请求。
 const uploadOrder=new Map();
  function collection(){return props.unified&&!props.content.id?{items:[],coverMediaId:null}:mediaCollection(props.content,props.type);}
@@ -43,6 +45,7 @@ async function save(){
  }catch(e){if(task.isCurrent(rev)&&!['cancel','close'].includes(e)){error.value=e.status===412?'媒体版本冲突，当前媒体选择、排序与封面已保留，请重新读取核对。':e.message;trace.value=e.requestId||'';if(e.status===412||['TIMEOUT','NETWORK_ERROR','CANCELLED'].includes(e.code)||!e.code){uncertain.value=true;emit('conflict');}}}
  finally{if(task.isCurrent(rev))saving.value=false;}
 }
+function setArea(row,value){if(disabled.value)return;row.areaTagId=value||null;}
 function beginDrag(e,index){if(disabled.value){e.preventDefault();return;}e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-mmj-media-index',String(index));}
 function dropMedia(e,index){if(disabled.value)return;const raw=e.dataTransfer.getData('application/x-mmj-media-index');if(!/^\d+$/.test(raw))return;const from=Number(raw);if(from===index||from>=items.value.length)return;uploadOrder.clear();const [row]=items.value.splice(from,1);items.value.splice(index,0,row);items.value.forEach((m,i)=>m.sortOrder=i*10);}
 function getDraft(){
@@ -64,6 +67,7 @@ watch([items,cover],()=>emit('preview-change',{items:items.value.map(row=>({...r
 <article v-for="(row,index) in items" :key="row.id" class="media-asset" :draggable="!disabled" @dragstart="beginDrag($event,index)" @dragover.prevent @drop.prevent.stop="dropMedia($event,index)" :class="{'is-cover':cover===row.id}">
  <button v-if="!readOnly" class="order-handle" :disabled="disabled" :draggable="!disabled" @dragstart.stop="beginDrag($event,index)" :aria-label="'拖动媒体'+row.id">⠿</button><MediaPreview :media="row" :url="businessPreviewURL(row)" :openable="type==='plans'" @open-image="preview=row"/>
  <div class="media-asset-info"><div class="media-asset-title">{{row.originalName||('业务媒体 #'+row.id)}} <el-tag v-if="cover===row.id" size="small">封面</el-tag></div><p class="media-asset-meta">{{row.kind==='image'?'图片':'视频'}} · {{row.mimeType}} · {{row.sizeBytes}}字节 · 顺序{{index+1}}</p>
+ <div v-if="type==='plans'&&row.kind==='image'" class="area-tag-row"><span class="muted small">区域标签</span><el-select :model-value="row.areaTagId||''" :disabled="disabled" size="small" placeholder="选择区域" @update:model-value="value=>setArea(row,value)"><el-option label="未标注" value=""/><el-option v-for="tag in areaTags" :key="tag.id" :label="tag.name" :value="tag.id"/><el-option v-if="row.areaTagId&&!areaTags.some(tag=>tag.id===row.areaTagId)" :label="'历史区域 #'+row.areaTagId" :value="row.areaTagId"/></el-select></div>
  <div class="media-asset-actions"><el-button @click="preview=row">预览</el-button><template v-if="!readOnly"><el-button :disabled="disabled||row.kind!=='image'||cover===row.id" :aria-label="'将媒体'+row.id+'设为封面'" @click="cover=row.id">设为封面</el-button><el-button :disabled="disabled||index===0" :aria-label="'上移媒体'+row.id" @click="move(index,-1)">上移</el-button><el-button :disabled="disabled||index===items.length-1" :aria-label="'下移媒体'+row.id" @click="move(index,1)">下移</el-button><el-button type="danger" plain :disabled="disabled" :aria-label="'移除媒体引用'+row.id" @click="remove(row.id)">移除引用</el-button></template></div>
  </div>
 </article></div>

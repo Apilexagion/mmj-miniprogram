@@ -4,7 +4,7 @@ export const validId=value=>typeof value==='string'&&/^[1-9][0-9]{0,19}$/.test(v
 export function requireId(value){if(!validId(value))throw new ApiError('INVALID_ID','ID必须为有效的十进制字符串');return value;}
 export const canManage=user=>['admin','super_admin'].includes(user?.role);
 export const stateNames={normal:'正常',archived:'已归档',deleted:'已删除留档'};
-export const tagKinds={label:'普通标签',scene:'场景',style:'装修风格'};
+export const tagKinds={label:'普通标签',scene:'场景',style:'装修风格',area:'区域'};
 export const emptyMaterial=()=>({title:'',description:'',categoryId:'',brandId:null,filter1Value:'',filter2Value:'',filter3Value:'',sortOrder:0,tagIds:[],tagNames:[],parameters:{}});
 const stringValue=(value,max,required=false)=>{
  if(typeof value!=='string'||[...value].length>max||/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/.test(value)||required&&!value.trim())throw new ApiError('INVALID_INPUT',`请检查必填内容及字符上限（${max}字符）`);

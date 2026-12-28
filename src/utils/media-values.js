@@ -46,7 +46,7 @@ export function mediaCollection(content,type){
 }
 export function mediaBody(items,coverMediaId){
  if(!Array.isArray(items)||items.length>100)invalid('媒体最多100项');
- const seen=new Set(),media=items.map(m=>{const id=requireId(m.id);if(seen.has(id)||!['image','video'].includes(m.kind))invalid('媒体不能重复且类型必须合法');seen.add(id);return{id,sortOrder:signedOrder(m.sortOrder)};});
+ const seen=new Set(),media=items.map(m=>{const id=requireId(m.id);if(seen.has(id)||!['image','video'].includes(m.kind))invalid('媒体不能重复且类型必须合法');seen.add(id);const areaTagId=Object.hasOwn(m,'areaTagId')?(m.areaTagId===null||m.areaTagId===''?null:requireId(m.areaTagId)):undefined;if(areaTagId&&m.kind!=='image')invalid('仅图片可设置区域标签');return{id,sortOrder:signedOrder(m.sortOrder),...(areaTagId===undefined?{}:{areaTagId})};});
  if(coverMediaId!==null&&(!validId(coverMediaId)||!items.some(m=>m.id===coverMediaId&&m.kind==='image')))invalid('封面必须是当前集合中的图片');
  return{media,coverMediaId};
 }
