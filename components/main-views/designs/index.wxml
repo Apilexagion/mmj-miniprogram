@@ -3,7 +3,21 @@
   <main-header/><view wx:if="{{loading && items.length}}" class="status-card">加载中…</view><view wx:if="{{staleResults}}" class="status-card">筛选未加载，请重试</view><text class="page-title">灵感</text>
 
   <view class="channel-row"><text class="channel-active">推荐</text><button bindtap="onSaved">已收藏</button><button bindtap="onBrowseCases">案例</button></view><view class="search-box"><view class="search-symbol"/><input value="{{keywordInput}}" maxlength="100" placeholder="搜索方案标题或描述" confirm-type="search" bindinput="onKeywordInput" bindconfirm="onSearch"/><button class="search-action" bindtap="onSearch">搜索</button><button class="search-action" wx:if="{{q || keywordInput}}" bindtap="onClear">清空</button></view>
-  <scroll-view wx:if="{{areas.length > 1}}" class="area-scroll" scroll-x="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}"><view class="area-filter"><view wx:for="{{areas}}" wx:key="name" class="area-chip {{areaId===item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="onAreaTap">{{item.name}}</view></view></scroll-view>
+  <view wx:if="{{areas.length > 1}}" class="area-filter">
+    <button class="area-trigger {{areaId ? 'active' : ''}}" bindtap="onAreaToggle" aria-label="按区域筛选">
+      <text class="area-trigger-name">区域筛选</text>
+      <text class="area-trigger-value">{{areaName}}</text>
+      <text class="area-trigger-action">{{areaOpen ? '收起' : '筛选'}}</text>
+    </button>
+    <view wx:if="{{areaOpen}}" class="area-panel">
+      <view class="area-panel-head"><text class="area-panel-title">选择区域</text><text class="area-panel-count">共 {{areas.length - 1}} 个区域</text></view>
+      <scroll-view class="area-panel-scroll" scroll-y="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}">
+        <view class="area-grid">
+          <view wx:for="{{areas}}" wx:key="name" class="area-chip {{areaId === item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="onAreaTap">{{item.name}}</view>
+        </view>
+      </scroll-view>
+    </view>
+  </view>
   <view class="result-line"><text>共 <text class="result-number">{{total}}</text> 张效果图</text><button wx:if="{{q || areaId}}" class="reset-design" bindtap="onClear">重置筛选 ×</button></view>
   <view wx:if="{{loading && !items.length}}" class="status-card">正在加载设计方案…</view>
   <view wx:elif="{{error && !items.length}}" class="status-card"><text class="error">{{error}}</text><button class="retry" bindtap="onRetry">重新加载</button></view>
