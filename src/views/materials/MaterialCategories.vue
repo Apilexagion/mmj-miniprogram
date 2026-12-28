@@ -13,7 +13,7 @@ import {listDictionary,createDictionary,updateDictionary,deleteDictionary} from 
 const tab=ref('primary'),selectedPrimary=ref(null),primaryOptions=ref([]);
 const items=ref([]),selection=ref([]),total=ref(0),page=ref(1),pageSize=ref(20),q=ref(''),enabled=ref('');
 const dialog=ref(false),original=ref(null),busy=ref(false),error=ref(''),requestId=ref(''),notice=ref('');
-const form=reactive({name:'',enabled:true,sortOrder:0,parentId:null,filter1Label:'',filter2Label:'',kind:'label'});
+const form=reactive({name:'',enabled:true,sortOrder:0,parentId:null,filter1Label:'',filter2Label:'',filter3Label:'',kind:'label'});
 const initialForm=ref(''),guard=useDialogGuard({open:dialog,busy,form,initial:initialForm});
 const candidateCategory=ref(null),candidateEditor=ref();
 const task=usePageRequest(),managing=computed(()=>canManage(session.user));
@@ -43,7 +43,7 @@ function maintainSecondary(row){selectedPrimary.value=row;tab.value='secondary';
 async function open(row=null){
  if(!managing.value||!await guard.allow())return;
  original.value=row;error.value='';requestId.value='';
- Object.assign(form,{name:row?.name||'',enabled:row?.enabled??true,sortOrder:row?.sortOrder??0,parentId:row?row.parentId??null:tab.value==='secondary'?selectedPrimary.value?.id||null:null,filter1Label:row?.filter1Label||'',filter2Label:row?.filter2Label||'',kind:'label'});
+ Object.assign(form,{name:row?.name||'',enabled:row?.enabled??true,sortOrder:row?.sortOrder??0,parentId:row?row.parentId??null:tab.value==='secondary'?selectedPrimary.value?.id||null:null,filter1Label:row?.filter1Label||'',filter2Label:row?.filter2Label||'',filter3Label:row?.filter3Label||'',kind:'label'});
  initialForm.value=JSON.stringify(form);dialog.value=true;
 }
 async function save(){
@@ -98,10 +98,10 @@ onMounted(async()=>{await loadPrimary();load();});
   <el-table-column prop="name" label="名称" min-width="180"/>
   <el-table-column label="状态" width="90"><template #default="{row}">{{row.enabled?'启用':'停用'}}</template></el-table-column>
   <el-table-column prop="sortOrder" label="排序" width="90"/>
-  <el-table-column v-if="kind==='categories'&&tab==='secondary'" label="筛选维度" min-width="180"><template #default="{row}">{{row.filter1Label||'—'}} / {{row.filter2Label||'—'}}</template></el-table-column>
+  <el-table-column v-if="kind==='categories'&&tab==='secondary'" label="筛选维度" min-width="240"><template #default="{row}">{{row.filter1Label||'—'}} / {{row.filter2Label||'—'}} / {{row.filter3Label||'—'}}</template></el-table-column>
   <el-table-column label="操作" min-width="260"><template #default="{row}"><div class="row-actions">
    <el-button v-if="tab==='primary'" size="small" @click="maintainSecondary(row)">维护二级分类</el-button>
-   <el-button v-if="tab==='secondary'" size="small" @click="openCandidates(row)">规格候选</el-button>
+   <el-button v-if="tab==='secondary'" size="small" @click="openCandidates(row)">属性候选</el-button>
    <template v-if="managing"><el-button size="small" @click="open(row)">编辑与启停</el-button><el-button size="small" type="danger" plain @click="remove(row)">删除未引用项</el-button></template>
    <span v-else class="muted">只读</span>
   </div></template></el-table-column>
@@ -113,7 +113,7 @@ onMounted(async()=>{await loadPrimary();load();});
   <el-form label-position="top" @submit.prevent="save" :disabled="busy">
    <el-form-item label="名称（必填，最多80字符）"><el-input v-model="form.name" aria-label="名称"/></el-form-item>
    <el-form-item v-if="kind==='categories'" label="上级分类（不选为一级）"><el-select v-model="form.parentId" clearable :disabled="tab==='primary'"><el-option label="无（一级分类）" :value="null"/><el-option v-for="row in primaryOptions" :key="row.id" :label="row.name" :value="row.id"/></el-select></el-form-item>
-   <template v-if="kind==='categories'"><el-form-item label="筛选维度1（如规格/尺寸）"><el-input v-model="form.filter1Label" aria-label="筛选维度1"/></el-form-item><el-form-item label="筛选维度2（如材质/类型）"><el-input v-model="form.filter2Label" aria-label="筛选维度2"/></el-form-item></template>
+   <template v-if="kind==='categories'"><el-form-item label="筛选维度1（如规格/尺寸）"><el-input v-model="form.filter1Label" aria-label="筛选维度1"/></el-form-item><el-form-item label="筛选维度2（如材质/类型）"><el-input v-model="form.filter2Label" aria-label="筛选维度2"/></el-form-item><el-form-item label="筛选维度3（如系列）"><el-input v-model="form.filter3Label" aria-label="筛选维度3"/></el-form-item></template>
    <el-form-item label="是否启用"><el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" aria-label="是否启用"/></el-form-item>
    <div class="form-actions"><el-button type="primary" native-type="submit" :loading="busy">保存</el-button><el-button :disabled="busy" @click="guard.close()">取消</el-button></div>
   </el-form>
