@@ -53,7 +53,6 @@
 .flow-canvas .design-card-meta .meta-pill,.flow-canvas .design-card-meta .meta-chip{font-size:10px;line-height:15px;padding:1px 6px}
 .channel-row{display:flex;align-items:center;gap:24px;font-size:15px;margin:0 0 18px;color:#888}
 .channel-row .channel-active{color:#242220;font-weight:600;border-bottom:2px solid #c4181f;padding-bottom:7px}
-
 .area-filter{margin:0 0 16rpx;}
 .area-trigger{display:flex;align-items:center;gap:12rpx;width:100%;min-height:0;padding:20rpx 24rpx;border-radius:20rpx;background:#FFFFFF;border:1rpx solid #EEEAE5;box-shadow:0 4rpx 14rpx rgba(25,18,13,.04);line-height:1.4;text-align:left;color:#242220;font-size:26rpx;}
 .area-trigger::after{border:0;}
@@ -71,5 +70,3 @@
 .area-grid{display:flex;flex-wrap:wrap;gap:14rpx;}
 .area-chip{padding:12rpx 26rpx;border-radius:999rpx;background:#F6F4F1;color:#514C46;font-size:24rpx;line-height:1.4;}
 .area-chip.active{background:#C4181F;color:#FFFFFF;font-weight:600;}
-.design-card-meta .meta-area{font-size:20rpx;line-height:1.5;color:#FFFFFF;background:#C4181F;border-radius:8rpx;padding:2rpx 12rpx;font-weight:600;}
-.flow-canvas .design-card-meta .meta-area{font-size:10px;line-height:15px;padding:1px 6px;}

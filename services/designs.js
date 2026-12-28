@@ -1,7 +1,6 @@
 const { request } = require('../utils/request');
 const { validId } = require('../utils/session');
 const { gallery, toScreenUrl } = require('../utils/content-media');
-const { mediaUrl } = require('../config/public');
 const { designerName } = require('../utils/designer-name');
 const PAGE_SIZE = 20;
 const invalid = () => new Error('内容数据或查询参数无效');
@@ -35,33 +34,14 @@ function content(row, type, detail = false) {
   }
   return result;
 }
-async function listPlanImages(input, scope) {
-  if (Object.keys(input).some(key => !['page', 'q', 'areaId'].includes(key))) throw invalid();
-  const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
-  if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1000000) throw invalid();
-  if (input.q) { if (typeof input.q !== 'string' || [...input.q].length > 100) throw invalid(); query.q = input.q; }
-  if (input.areaId) query.areaId = checkId(input.areaId);
-  const response = await request('/contents/plan-images', { query, scope }), data = response.data;
-  if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();
-  const plain = (row, key) => { const value = row[key]; if (value === null || value === undefined || typeof value === 'string') return value || ''; throw invalid(); };
-  return { items: data.items.map(row => {
-    if (!row || !validId(row.planId) || !validId(row.mediaId) || typeof row.title !== 'string') throw invalid();
-    const url = '/api/v1/media/' + row.mediaId + '/content?ownerType=plan&ownerId=' + row.planId;
-    if (row.url !== url) throw invalid();
-    const areaTag = row.areaTag === null || row.areaTag === undefined ? null : tag(row.areaTag, 'area');
-    if (!Array.isArray(row.styles)) throw invalid();
-    const styles = row.styles.map(item => tag(item, 'style'));
-    return { key: row.planId + '-' + row.mediaId, id: row.planId, planId: row.planId, mediaId: row.mediaId, title: row.title, description: '', designerName: designerName(row.designerName), area: plain(row, 'area'), address: plain(row, 'address'), styles, areaTag, tags: [], coverUrl: mediaUrl({ url }, toScreenUrl(url)), coverFailed: false };
-  }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
-}
 async function list(type, input = {}, scope) {
   typeName(type);
-  if (type === 'plans') return listPlanImages(input, scope);
-  if (Object.keys(input).some(key => !['page', 'q', 'sceneId', 'styleId', 'tagIds'].includes(key))) throw invalid();
+  if (Object.keys(input).some(key => !['page', 'q', 'sceneId', 'styleId', 'tagIds', ...(type === 'plans' ? ['areaId'] : [])].includes(key))) throw invalid();
   const query = { page: input.page ?? 1, pageSize: PAGE_SIZE };
   if (!Number.isSafeInteger(query.page) || query.page < 1 || query.page > 1000000) throw invalid();
   if (input.q) { if (typeof input.q !== 'string' || [...input.q].length > 100) throw invalid(); query.q = input.q; }
   for (const key of ['sceneId', 'styleId']) if (input[key]) query[key] = checkId(input[key]);
+  if (type === 'plans' && input.areaId) query.areaId = checkId(input.areaId);
   if (input.tagIds) { if (!Array.isArray(input.tagIds) || input.tagIds.length > 100 || new Set(input.tagIds).size !== input.tagIds.length) throw invalid(); if (input.tagIds.length) query.tagIds = input.tagIds.map(checkId); }
   const response = await request('/contents/' + type, { query, scope }), data = response.data;
   if (!data || !Array.isArray(data.items) || data.page !== query.page || data.pageSize !== PAGE_SIZE || !Number.isSafeInteger(data.total) || data.total < 0 || data.items.length > PAGE_SIZE) throw invalid();

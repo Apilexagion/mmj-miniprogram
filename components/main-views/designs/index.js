@@ -28,8 +28,8 @@ const definition = {
   },
   coverFromEvent(event) {
     if (!this.visible) return null;
-    const { key, url, generation, attempt } = event.currentTarget.dataset;
-    const index = this.data.items.findIndex(row => row.key === key), row = this.data.items[index];
+    const { id, url, generation, attempt } = event.currentTarget.dataset;
+    const index = this.data.items.findIndex(row => row.id === id), row = this.data.items[index];
     return row?.coverUrl && row.coverUrl === url && Number(generation) === this.data.coverGeneration && Number(attempt || 0) === (row.coverAttempt || 0) ? { index, row } : null;
   },
   onCoverError(event) {
@@ -41,14 +41,14 @@ const definition = {
     if (!retry) return;
     // 一次瞬时网络失败只自动重试一次，不把有地址的封面当作不存在。
     const timer = setTimeout(() => {
-      if (this.coverRetries.get(row.key) !== timer) return;
-      this.coverRetries.delete(row.key);
+      if (this.coverRetries.get(row.id) !== timer) return;
+      this.coverRetries.delete(row.id);
       if (!this.visible || generation !== this.data.coverGeneration) return;
-      const i = this.data.items.findIndex(item => item.key === row.key), current = this.data.items[i];
+      const i = this.data.items.findIndex(item => item.id === row.id), current = this.data.items[i];
       if (!current || current.coverUrl !== row.coverUrl || (current.coverAttempt || 0) !== attempt || !current.coverFailed) return;
       this.setData({ ['items[' + i + '].coverAttempt']: attempt + 1, ['items[' + i + '].coverFailed']: false, ['items[' + i + '].coverRetrying']: true });
     }, 700);
-    this.coverRetries.set(row.key, timer);
+    this.coverRetries.set(row.id, timer);
   },
   onCoverLoad(event) {
     const entry = this.coverFromEvent(event);
@@ -56,9 +56,9 @@ const definition = {
   },
   onRetryCover(event) {
     if (!this.visible) return;
-    const key = event.currentTarget.dataset.key, i = this.data.items.findIndex(row => row.key === key), row = this.data.items[i];
+    const id = event.currentTarget.dataset.id, i = this.data.items.findIndex(row => row.id === id), row = this.data.items[i];
     if (!row?.coverUrl || !row.coverFailed) return;
-    clearTimeout(this.coverRetries.get(key)); this.coverRetries.delete(key);
+    clearTimeout(this.coverRetries.get(id)); this.coverRetries.delete(id);
     this.setData({ ['items[' + i + '].coverAttempt']: (row.coverAttempt || 0) + 1, ['items[' + i + '].coverFailed']: false, ['items[' + i + '].coverRetrying']: true });
   },
 
