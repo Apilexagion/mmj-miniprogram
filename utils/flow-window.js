@@ -63,6 +63,7 @@ class FlowWindow {
       // 固定封面框，图片下载或原始比例不同均不改变旧卡片位置。
       // 存 meta 原始内容，布局时按当前卡片宽度动态算行数（横竖屏切换重排也准确）。
       const metaChips = [];
+      if (row.areaTag && row.areaTag.name) metaChips.push(String(row.areaTag.name));
       for (const style of (row.styles || [])) metaChips.push(String(style?.name || ''));
       if (row.area) metaChips.push('面积 ' + row.area + '㎡');
       if (row.address) metaChips.push(String(row.address));
