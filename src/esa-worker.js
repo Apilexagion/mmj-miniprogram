@@ -22,6 +22,21 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  const alarm=async(code)=>{try{await db.query('UPDATE esa_cache_settings SET worker_error=? WHERE id=1',[safeCode(code,'ESA_WORKER_FAILED')]);}catch{/* 不把秘密或SQL写入日志 */}};
  async function failItems(ids,code,message,state='failed'){for(const id of ids)await db.query('UPDATE esa_cache_items SET state=?,error_code=?,error_message=? WHERE id=? AND state=\'queued\'',[state,code,message,id]);}
+ // 提交未拿到云端任务编号时结果无法核对，禁止自动重发；但这是永久占槽的死局。
+ // 超时后只释放槽位并标为需人工确认，排队项继续，绝不把未知提交当作成功或自动补发。
+ const UNKNOWN_RECOVERY_SECONDS=30*60;
+ async function recoverUnknownSubmissions(){
+  const batches=await db.query("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown' AND provider_task_id IS NULL AND updated_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? SECOND) ORDER BY updated_at LIMIT 20",[UNKNOWN_RECOVERY_SECONDS]);
+  for(const b of batches){
+   await db.transaction(async tx=>{
+    const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_batches WHERE id=? AND state='unknown' AND provider_task_id IS NULL",[b.id]);
+    if(!Number(n))return;
+    await tx.query("UPDATE esa_cache_items SET state='failed',error_code='SUBMISSION_UNKNOWN_EXPIRED',error_message='提交未取得ESA任务编号，未自动重发；请人工核对云端后重试' WHERE batch_id=? AND state='unknown'",[b.id]);
+    await tx.query("UPDATE esa_cache_batches SET state='failed',error_code='SUBMISSION_UNKNOWN_EXPIRED',next_poll_at=UTC_TIMESTAMP(3) WHERE id=?",[b.id]);
+    await store.log(tx,b.job_id,'UNKNOWN_SUBMISSION_EXPIRED','未知提交超过30分钟仍未取得ESA任务编号；已释放预热槽位，未自动重发，需人工确认后重试','warning');
+   });
+  }
+ }
  async function reconcile(s){
   const current=await collect(s.config),map=new Map(current.map(r=>[r.id,r]));
   return db.transaction(async tx=>{
@@ -205,6 +220,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
    try{
     // 每次获独占租约均恢复遗留意图，涵盖活进程COMMIT未知和其他实例崩溃接管。
     await store.recover();
+    try{await recoverUnknownSubmissions();}catch(e){await alarm(e.code??'ESA_RECOVERY_FAILED');}
     const s=await store.settings();if(!s||!s.credentials||!s.config.siteId||!s.config.domain)return;
     let scanReady=!scanBlocked;
     if(wakeRequested||Date.now()-lastScan>60000){wakeRequested=false;try{scanReady=await reconcile(s);scanBlocked=!scanReady;if(!scanReady)wakeRequested=true;}catch(e){scanReady=false;scanBlocked=true;await alarm(e.code??'ESA_SCAN_FAILED');}lastScan=Date.now();}

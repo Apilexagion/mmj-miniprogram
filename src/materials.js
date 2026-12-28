@@ -14,13 +14,13 @@ export async function materialDTO(tx,row,admin=false,batch,watermark=null,parame
   const parameterDTO=parameterService?await parameterService.dto(tx,row.id,admin):admin?{parameters:{}}:{publicParameters:[]};
   return {...parameterDTO,id:String(row.id),type:'materials',title:row.title,description:row.description,state:row.state,sortOrder:row.sort_order,version:row.version,
    categoryId:String(row.category_id),brandId:row.brand_id===null?null:String(row.brand_id),category:category?{id:String(category.id),name:category.name}:null,brand:brand?{id:String(brand.id),name:brand.name}:null,
-   filter1Value:row.filter_1_value,filter2Value:row.filter_2_value,tags:tags.map(t=>({id:String(t.id),name:t.name,...(admin?{enabled:Boolean(t.enabled)}:{})})),...mediaDTO,
+   filter1Value:row.filter_1_value,filter2Value:row.filter_2_value,filter3Value:row.filter_3_value??null,tags:tags.map(t=>({id:String(t.id),name:t.name,...(admin?{enabled:Boolean(t.enabled)}:{})})),...mediaDTO,
    ...(admin?{createdBy:String(row.created_by),updatedBy:String(row.updated_by),createdAt:row.created_at,updatedAt:row.updated_at}:{})};
  }
 
 
-const dictDTO=r=>({id:String(r.id),etag:`"dictionary-${r.id}-r${r.revision??0}"`,name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,...(own(r,'kind')?{kind:r.kind}:{}),...(own(r,'parent_id')?{parentId:r.parent_id===null?null:String(r.parent_id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label}:{}),...(own(r,'filter1_controlled')?{filter1Controlled:Number(r.filter1_controlled)>0,filter2Controlled:Number(r.filter2_controlled)>0}:{}),...(own(r,'product_count')?{count:Number(r.product_count)}:{})});
-const fields=['title','description','categoryId','brandId','filter1Value','filter2Value','sortOrder','tagIds','tagNames','media','coverMediaId','parameters'];
+const dictDTO=r=>({id:String(r.id),etag:`"dictionary-${r.id}-r${r.revision??0}"`,name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,...(own(r,'kind')?{kind:r.kind}:{}),...(own(r,'parent_id')?{parentId:r.parent_id===null?null:String(r.parent_id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label,filter3Label:r.filter_3_label??null}:{}),...(own(r,'filter1_controlled')?{filter1Controlled:Number(r.filter1_controlled)>0,filter2Controlled:Number(r.filter2_controlled)>0,filter3Controlled:Number(r.filter3_controlled)>0}:{}),...(own(r,'product_count')?{count:Number(r.product_count)}:{})});
+const fields=['title','description','categoryId','brandId','filter1Value','filter2Value','filter3Value','sortOrder','tagIds','tagNames','media','coverMediaId','parameters'];
 
 export function createMaterials(config,database,auth){
  const router=Router(),tools=createContentTools(config,database,auth);
@@ -35,11 +35,11 @@ export function createMaterials(config,database,auth){
  function checkDictionary(req,row){if(!req.get('if-match'))throw failure(428,'PRECONDITION_REQUIRED','请重新读取字典版本');if(req.get('if-match')!==dictDTO(row).etag)throw failure(412,'VERSION_CONFLICT','字典已变化，请重新读取');}
  const tableFor=kind=>({categories:'material_categories',brands:'brands',tags:'tags'})[kind]; // 调用前只允许上述三种字典。
  async function categories(tx,lock=false){return tx.query('SELECT * FROM material_categories ORDER BY id'+(lock?' FOR UPDATE':''));}
- async function categoryScope(tx,categoryId,filter1,filter2){
-  if(!categoryId){if(filter1!==undefined||filter2!==undefined)throw failure(422,'CATEGORY_REQUIRED','行业筛选需要指定分类');return null;}
+ async function categoryScope(tx,categoryId,filter1,filter2,filter3){
+  if(!categoryId){if(filter1!==undefined||filter2!==undefined||filter3!==undefined)throw failure(422,'CATEGORY_REQUIRED','行业筛选需要指定分类');return null;}
   const rows=await categories(tx),root=rows.find(r=>String(r.id)===categoryId);if(!root)throw failure(422,'INVALID_CATEGORY','分类不存在');
   const selected=root.parent_id===null?[root,...rows.filter(r=>String(r.parent_id)===categoryId)]:[root];
-  for(const [value,column] of [[filter1,'filter_1_label'],[filter2,'filter_2_label']])if(value!==undefined){
+  for(const [value,column] of [[filter1,'filter_1_label'],[filter2,'filter_2_label'],[filter3,'filter_3_label']])if(value!==undefined){
    if(!root[column]||selected.some(r=>r[column]!==root[column]))throw failure(422,'AMBIGUOUS_FILTER','分类筛选标签不一致，请选择具体分类');
   }
   return selected.map(r=>String(r.id));
@@ -48,7 +48,7 @@ export function createMaterials(config,database,auth){
  function materialBody(body,creating){
   keys(body,fields);if(!Object.keys(body).length)throw invalid();
   const value={};
-  for(const key of ['title','description','filter1Value','filter2Value'])if(own(body,key))value[key]=text(body[key],key==='title'?160:key==='description'?12000:100,key!=='title');
+  for(const key of ['title','description','filter1Value','filter2Value','filter3Value'])if(own(body,key))value[key]=text(body[key],key==='title'?160:key==='description'?12000:100,key!=='title');
   for(const key of ['categoryId','brandId'])if(own(body,key))value[key]=key==='brandId'&&body[key]===null?null:id(body[key]);
   if(own(body,'sortOrder'))value.sortOrder=integer(body.sortOrder);
   if(own(body,'tagIds'))value.tagIds=ids(body.tagIds);
@@ -68,7 +68,7 @@ export function createMaterials(config,database,auth){
   }
   const brandId=own(input,'brandId')?input.brandId:old?.brand_id??null;
   if(brandId!==null){const [brand]=await tx.query('SELECT * FROM brands WHERE id=? FOR UPDATE',[brandId]);if(!brand)throw failure(422,'INVALID_BRAND','品牌不存在');if((!old||String(old.brand_id)!==String(brandId))&&!brand.enabled)throw conflict('不能新选择停用品牌');}
-  for(const [key,label,column] of [['filter1Value','filter_1_label','filter_1_value'],['filter2Value','filter_2_label','filter_2_value']]){
+  for(const [key,label,column] of [['filter1Value','filter_1_label','filter_1_value'],['filter2Value','filter_2_label','filter_2_value'],['filter3Value','filter_3_label','filter_3_value']]){
    const value=own(input,key)?input[key]:old?.[column]??null;
    if(value&&!cat[label])throw failure(422,'INVALID_FILTER','所属分类未配置该筛选标签');
    await validateMaterialOption(tx,cat,key,value,old,input);
@@ -85,7 +85,7 @@ export function createMaterials(config,database,auth){
   for(const tagId of tagIds)await tx.query('INSERT INTO content_tags(material_id,tag_id) VALUES (?,?)',[materialId,tagId]);
  }
  async function rowLocked(tx,materialId){const [row]=await tx.query('SELECT * FROM materials WHERE id=? FOR UPDATE',[materialId]);if(!row)throw missing();return row;}
- const columns={title:'title',description:'description',categoryId:'category_id',brandId:'brand_id',filter1Value:'filter_1_value',filter2Value:'filter_2_value',sortOrder:'sort_order'};
+ const columns={title:'title',description:'description',categoryId:'category_id',brandId:'brand_id',filter1Value:'filter_1_value',filter2Value:'filter_2_value',filter3Value:'filter_3_value',sortOrder:'sort_order'};
 
  router.get('/catalog',async(req,res,next)=>{
   if(['plans','cases'].includes(req.query.scope))return next('route');
@@ -107,8 +107,8 @@ export function createMaterials(config,database,auth){
    if(brands.length>1000||tags.length>1000)throw failure(413,'CATALOG_TOO_LARGE','目录数量超出单次上限');
    const filters=[];
    for(const r of enabled.filter(r=>!selected||selected.includes(String(r.id)))){
-    const item={categoryId:String(r.id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label,filter1Values:[],filter2Values:[]};
-    for(const [column,key] of [['filter_1_value','filter1Values'],['filter_2_value','filter2Values']]){
+    const item={categoryId:String(r.id),filter1Label:r.filter_1_label,filter2Label:r.filter_2_label,filter3Label:r.filter_3_label??null,filter1Values:[],filter2Values:[],filter3Values:[]};
+    for(const [column,key] of [['filter_1_value','filter1Values'],['filter_2_value','filter2Values'],['filter_3_value','filter3Values']]){
      const values=await tx.query(`SELECT ${column} AS value,COUNT(*) AS n FROM materials WHERE state='normal' AND category_id=? AND ${column} IS NOT NULL GROUP BY ${column} ORDER BY n DESC,value LIMIT 101`,[r.id]);
      item[key]=values.slice(0,100).map(v=>v.value);
      item[key+'Counts']=Object.fromEntries(values.slice(0,100).map(v=>[v.value,Number(v.n)]));
@@ -120,22 +120,22 @@ export function createMaterials(config,database,auth){
   });ok(res,data);
  });
  async function list(req,res,admin){
-  keys(req.query,['page','pageSize','q','categoryId','brandId','brandIds','filter1','filter2','filter1Values','filter2Values','sort','tagIds',...(admin?['state']:[])]);
+  keys(req.query,['page','pageSize','q','categoryId','brandId','brandIds','filter1','filter2','filter3','filter1Values','filter2Values','filter3Values','sort','tagIds',...(admin?['state']:[])]);
   const {page,pageSize}=pagination(req.query),params=[],where=[];
   if(admin){if(own(req.query,'state')){if(!['normal','archived'].includes(req.query.state))throw invalid();where.push('m.state=?');params.push(req.query.state);}else where.push("m.state IN ('normal','archived')");}else where.push("m.state='normal'");
-  if(own(req.query,'q')){const q=text(req.query.q,100);where.push("(m.title LIKE ? ESCAPE '!' OR m.description LIKE ? ESCAPE '!' OR m.filter_1_value LIKE ? ESCAPE '!' OR m.filter_2_value LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM brands b WHERE b.id=m.brand_id AND b.name LIKE ? ESCAPE '!') OR EXISTS(SELECT 1 FROM material_categories c WHERE c.id=m.category_id AND c.name LIKE ? ESCAPE '!'))");params.push(...Array(6).fill(like(q)));}
+  if(own(req.query,'q')){const q=text(req.query.q,100);where.push("(m.title LIKE ? ESCAPE '!' OR m.description LIKE ? ESCAPE '!' OR m.filter_1_value LIKE ? ESCAPE '!' OR m.filter_2_value LIKE ? ESCAPE '!' OR m.filter_3_value LIKE ? ESCAPE '!' OR EXISTS(SELECT 1 FROM brands b WHERE b.id=m.brand_id AND b.name LIKE ? ESCAPE '!') OR EXISTS(SELECT 1 FROM material_categories c WHERE c.id=m.category_id AND c.name LIKE ? ESCAPE '!'))");params.push(...Array(7).fill(like(q)));}
   const categoryId=own(req.query,'categoryId')?id(req.query.categoryId):null;
   const vector=key=>{if(!own(req.query,key))return [];let a;try{a=JSON.parse(req.query[key]);}catch{throw invalid();}if(!Array.isArray(a)||!a.length||a.length>10)throw invalid();return [...new Set(a.map(v=>text(v,100)))];};
-  const v1=vector('filter1Values'),v2=vector('filter2Values');
-  const filter1=own(req.query,'filter1')?text(req.query.filter1,100):v1[0],filter2=own(req.query,'filter2')?text(req.query.filter2,100):v2[0];
+  const v1=vector('filter1Values'),v2=vector('filter2Values'),v3=vector('filter3Values');
+  const filter1=own(req.query,'filter1')?text(req.query.filter1,100):v1[0],filter2=own(req.query,'filter2')?text(req.query.filter2,100):v2[0],filter3=own(req.query,'filter3')?text(req.query.filter3,100):v3[0];
   if(own(req.query,'sort')&&!['default','latest'].includes(req.query.sort))throw invalid();
   const data=await database.transaction(async tx=>{
-   const selected=await categoryScope(tx,categoryId,filter1,filter2);
+   const selected=await categoryScope(tx,categoryId,filter1,filter2,filter3);
    if(selected){where.push('m.category_id IN (?)');params.push(selected);}
    let brandIds=[];
   if(own(req.query,'brandIds')){let raw;try{raw=JSON.parse(req.query.brandIds);}catch{throw invalid();}if(!Array.isArray(raw)||!raw.length||raw.length>10)throw invalid();brandIds=ids(raw);}
   if(brandIds.length){where.push('m.brand_id IN (?)');params.push(brandIds);}else if(own(req.query,'brandId')){where.push('m.brand_id=?');params.push(id(req.query.brandId));}
-   for(const [value,vector,column] of [[filter1,v1,'filter_1_value'],[filter2,v2,'filter_2_value']])if(value!==undefined){where.push('m.'+column+(vector.length?' IN (?)':'=?'));params.push(vector.length?vector:value);}
+   for(const [value,vector,column] of [[filter1,v1,'filter_1_value'],[filter2,v2,'filter_2_value'],[filter3,v3,'filter_3_value']])if(value!==undefined){where.push('m.'+column+(vector.length?' IN (?)':'=?'));params.push(vector.length?vector:value);}
    if(own(req.query,'tagIds')){
     if(typeof req.query.tagIds!=='string')throw invalid();const tagIds=ids(req.query.tagIds.split(','));if(!tagIds.length)throw invalid();
     for(const tagId of tagIds){where.push("EXISTS(SELECT 1 FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.material_id=m.id AND t.id=? AND t.kind='label' AND t.enabled=1)");params.push(tagId);}
@@ -156,8 +156,8 @@ export function createMaterials(config,database,auth){
  async function createRecord(tx,actor,input,req){
    await resolveContentLabels(tx,input,req,actor,audit);
    await references(tx,input,null);
-   const values={title:input.title,description:null,categoryId:input.categoryId,brandId:null,filter1Value:null,filter2Value:null,sortOrder:0,...input};
-   await tx.query('INSERT INTO materials(title,description,category_id,brand_id,filter_1_value,filter_2_value,sort_order,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,?)',[values.title,values.description,values.categoryId,values.brandId,values.filter1Value,values.filter2Value,values.sortOrder,actor.id,actor.id]);
+   const values={title:input.title,description:null,categoryId:input.categoryId,brandId:null,filter1Value:null,filter2Value:null,filter3Value:null,sortOrder:0,...input};
+   await tx.query('INSERT INTO materials(title,description,category_id,brand_id,filter_1_value,filter_2_value,filter_3_value,sort_order,created_by,updated_by) VALUES (?,?,?,?,?,?,?,?,?,?)',[values.title,values.description,values.categoryId,values.brandId,values.filter1Value,values.filter2Value,values.filter3Value,values.sortOrder,actor.id,actor.id]);
    const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');const materialId=inserted.id;
    if(own(input,'parameters'))await auth.materialParameters?.save(tx,materialId,input.parameters,actor);
    await replaceTags(tx,materialId,input.tagIds);await replaceMedia(tx,'materials',materialId,input,actor);await audit(tx,req,actor,'materials.create','materials',materialId,{fields:Object.keys(input)});
@@ -202,16 +202,16 @@ export function createMaterials(config,database,auth){
   if(own(req.query,'q')){where.push("name LIKE ? ESCAPE '!'");params.push(like(text(req.query.q,100)));}
   if(own(req.query,'enabled')){if(!['true','false'].includes(req.query.enabled))throw invalid();where.push('enabled=?');params.push(req.query.enabled==='true'?1:0);}
   if(own(req.query,'parentId')){if(req.query.parentId==='null')where.push('parent_id IS NULL');else{where.push('parent_id=?');params.push(id(req.query.parentId));}}
-  const data=await database.transaction(async tx=>{const clause=where.length?' WHERE '+where.join(' AND '):'',table=tableFor(kind),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+clause,params),rows=await tx.query('SELECT '+(kind==='categories'?"material_categories.*,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter1') AS filter1_controlled,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter2') AS filter2_controlled":'*')+' FROM '+table+clause+' ORDER BY sort_order,id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);return {items:(await dictionaryRevision(tx,table,rows)).map(dictDTO),page,pageSize,total:Number(count.n)};});ok(res,data);
+  const data=await database.transaction(async tx=>{const clause=where.length?' WHERE '+where.join(' AND '):'',table=tableFor(kind),[count]=await tx.query('SELECT COUNT(*) AS n FROM '+table+clause,params),rows=await tx.query('SELECT '+(kind==='categories'?"material_categories.*,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter1') AS filter1_controlled,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter2') AS filter2_controlled,EXISTS(SELECT 1 FROM material_filter_options o WHERE o.category_id=material_categories.id AND o.slot='filter3') AS filter3_controlled":'*')+' FROM '+table+clause+' ORDER BY sort_order,id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);return {items:(await dictionaryRevision(tx,table,rows)).map(dictDTO),page,pageSize,total:Number(count.n)};});ok(res,data);
  });
  function dictBody(body,kind,creating){
-  keys(body,['name','enabled','sortOrder',...(kind==='categories'?['parentId','filter1Label','filter2Label']:[]),...(kind==='tags'?['kind']:[])]);if(!Object.keys(body).length)throw invalid();const out={};
+  keys(body,['name','enabled','sortOrder',...(kind==='categories'?['parentId','filter1Label','filter2Label','filter3Label']:[]),...(kind==='tags'?['kind']:[])]);if(!Object.keys(body).length)throw invalid();const out={};
   if(kind==='tags'){if(own(body,'kind')){if(!['label','scene','style'].includes(body.kind))throw invalid();out.kind=body.kind;}else if(creating)throw invalid();}
   if(own(body,'name'))out.name=text(body.name,80);if(creating&&!out.name)throw invalid();
   if(own(body,'enabled')){if(typeof body.enabled!=='boolean')throw invalid();out.enabled=body.enabled?1:0;}
   if(own(body,'sortOrder'))out.sort_order=integer(body.sortOrder);
   if(own(body,'parentId'))out.parent_id=body.parentId===null?null:id(body.parentId);
-  for(const [key,col] of [['filter1Label','filter_1_label'],['filter2Label','filter_2_label']])if(own(body,key))out[col]=text(body[key],40,true);
+  for(const [key,col] of [['filter1Label','filter_1_label'],['filter2Label','filter_2_label'],['filter3Label','filter_3_label']])if(own(body,key))out[col]=text(body[key],40,true);
   return out;
  }
  async function validateCategory(tx,values,old,rows){
@@ -219,7 +219,7 @@ export function createMaterials(config,database,auth){
   if(parentId!==null){const parent=rows.find(r=>String(r.id)===String(parentId));if(!parent||parent.parent_id!==null||String(parent.id)===String(old?.id))throw conflict('仅允许两级分类，不能自引用或循环');if((!old||String(parentId)!==String(old.parent_id))&&!parent.enabled)throw conflict('不能新选择停用父分类');}
   if(old){
    if(parentId!==null&&rows.some(r=>String(r.parent_id)===String(old.id)))throw conflict('含子分类的一级分类不能改为二级');
-   const changed=['parent_id','filter_1_label','filter_2_label'].some(k=>own(values,k)&&String(values[k])!==String(old[k]));
+   const changed=['parent_id','filter_1_label','filter_2_label','filter_3_label'].some(k=>own(values,k)&&String(values[k])!==String(old[k]));
    if(changed){const [option]=await tx.query('SELECT id FROM material_filter_options WHERE category_id=? LIMIT 1 FOR UPDATE',[old.id]);if(option)throw conflict('规格已有属性候选，不能重解释层级或筛选标签');const [used]=await tx.query('SELECT id FROM materials WHERE category_id=? LIMIT 1',[old.id]);if(used)throw conflict('分类已被材料引用，不能重解释层级或筛选标签');}
   }
  }

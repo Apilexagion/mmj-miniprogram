@@ -23,6 +23,7 @@ function fixture({current=[resource(1)],onOrigin,probeResult={ok:true,edgeCacheT
  const jobFor=i=>jobs.find(j=>j.id===i.job_id);
  async function query(sql,values=[],tx=null){
   if(sql.startsWith('SELECT b.*,j.action'))return []; // 测试只推进提交，云端状态不会伪装完成。
+  if(sql.startsWith("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown'"))return []; // 未知提交回收：本测试不构造超时批次。
   if(sql.startsWith('SELECT j.* FROM esa_cache_jobs'))return jobs.filter(j=>(j.action==='purge'||!values[0]&&!values[1].includes(j.id))&&items.some(i=>i.job_id===j.id&&i.state==='queued'&&i.due)).sort((a,b)=>(a.action==='purge'?0:1)-(b.action==='purge'?0:1)).slice(0,1);
   if(sql.startsWith('SELECT COUNT(*) inflight')){const active=items.filter(i=>jobFor(i).site_id===values[0]&&jobFor(i).action==='preload'&&['submitting','submitted','unknown'].includes(i.state)),ids=new Set(active.map(i=>i.batch_id??i.job_id));return [{inflight:ids.size,uncertain:active.some(i=>i.state==='unknown')?1:0}];}
   if(sql.startsWith('SELECT TIMESTAMPDIFF(MICROSECOND,MAX(b.updated_at)'))return [{elapsed:trace.completionElapsed}];

@@ -25,6 +25,7 @@ function fixture({current=[],previous=[],autoPreload=false,onCollect,pollBatch=n
   if(sql.startsWith('SELECT COUNT(*) inflight'))return [{inflight:0}];
   if(sql.startsWith('SELECT TIMESTAMPDIFF(MICROSECOND,MAX(b.updated_at)'))return [{elapsed:null}];
   if(sql.startsWith('SELECT b.*,j.action')){trace.polls++;return pollBatch?[pollBatch]:[];}
+  if(sql.startsWith("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown'"))return []; // 未知提交回收：本测试不构造超时批次。
   if(sql.startsWith('SELECT * FROM esa_cache_items WHERE batch_id='))return [{id:'900',url:resource(1).url,resource_id:resource(1).id,fingerprint:resource(1).fingerprint}];
   if(sql.startsWith('SELECT state,COUNT(*) n FROM esa_cache_items WHERE batch_id='))return [{state:'submitted',n:1}];
   if(sql.startsWith('SELECT j.* FROM esa_cache_jobs')){trace.jobSelections++;return queuedJob?[queuedJob]:[];}

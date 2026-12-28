@@ -13,6 +13,7 @@ function fixture({action='preload',resources=[resource(1)],verifyResult={ok:true
  const snapshot=()=>({...state,config:{...state.config}});
  async function query(sql,values=[]){
   if(sql.startsWith('SELECT b.*,j.action'))return ['submitted','unknown'].includes(batch.state)?[{...batch}]:[];
+  if(sql.startsWith("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown'"))return []; // 未知提交回收：本测试不构造超时批次。
   if(sql.startsWith('SELECT * FROM esa_cache_items WHERE batch_id='))return items.filter(item=>['submitted','unknown'].includes(item.state)).map(item=>({...item}));
   if(sql.startsWith('SELECT j.* FROM esa_cache_jobs'))return [];
   if(sql.startsWith('UPDATE esa_cache_items SET state=?')){assert(trace.transactionDepth>0);const item=items.find(item=>item.id===values[4]);if(item&&['submitted','unknown'].includes(item.state)){item.state=values[0];item.error_code=values[2];item.error_message=values[3];}return {affectedRows:1};}

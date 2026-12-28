@@ -2,11 +2,13 @@ import {Router} from 'express';
 import {M,own,keys,id,text,integer,like,invalid,missing,conflict,failure,mapped,createContentTools} from './content-common.js';
 
 export const optionStamp=r=>`"material-option-${r.id}-v${r.version}"`;
-const slotValue=value=>{if(!['filter1','filter2'].includes(value))throw invalid();return value;};
+const slotValue=value=>{if(!['filter1','filter2','filter3'].includes(value))throw invalid();return value;};
+const optionColumn=slot=>slot==='filter1'?'filter_1_value':slot==='filter2'?'filter_2_value':'filter_3_value';
+const optionLabel=slot=>slot==='filter1'?'filter_1_label':slot==='filter2'?'filter_2_label':'filter_3_label';
 const dto=r=>({id:String(r.id),categoryId:String(r.category_id),slot:r.slot,name:r.name,enabled:Boolean(r.enabled),sortOrder:r.sort_order,version:Number(r.version),references:Number(r.references_count||0)});
 export async function validateMaterialOption(tx,cat,key,value,old,input){
  if(!value)return;
- const slot=key==='filter1Value'?'filter1':'filter2',column=slot==='filter1'?'filter_1_value':'filter_2_value';
+ const slot=key==='filter1Value'?'filter1':key==='filter2Value'?'filter2':'filter3',column=optionColumn(slot);
  // 同分类未改变的历史文字或停用值可保留；不允许迁移到其他分类或新写入任意名称。
  if(old&&String(old.category_id)===String(cat.id)&&value===old[column])return;
  const options=await tx.query('SELECT id,name,enabled FROM material_filter_options WHERE category_id=? AND slot=? FOR UPDATE',[cat.id,slot]);
@@ -19,7 +21,7 @@ export function createMaterialOptions(config,database,auth){
  const router=Router(),{guard,ok,write,audit,pagination}=createContentTools(config,database,auth);
  const base='/admin/dictionaries/material-options';
  async function category(tx,target){const [r]=await tx.query('SELECT * FROM material_categories WHERE id=? FOR UPDATE',[target]);if(!r||r.parent_id===null)throw failure(422,'SPEC_REQUIRED','属性候选必须归属真实二级规格');return r;}
- const usedSQL="(SELECT COUNT(*) FROM materials m WHERE m.category_id=o.category_id AND ((o.slot='filter1' AND m.filter_1_value=o.name) OR (o.slot='filter2' AND m.filter_2_value=o.name))) AS references_count";
+ const usedSQL="(SELECT COUNT(*) FROM materials m WHERE m.category_id=o.category_id AND ((o.slot='filter1' AND m.filter_1_value=o.name) OR (o.slot='filter2' AND m.filter_2_value=o.name) OR (o.slot='filter3' AND m.filter_3_value=o.name))) AS references_count";
  router.get(base,guard(),async(req,res)=>{
   keys(req.query,['categoryId','slot','q','name','enabled','page','pageSize']);
   const target=id(req.query.categoryId),where=['o.category_id=?'],params=[target],{page,pageSize}=pagination(req.query);
@@ -37,7 +39,7 @@ export function createMaterialOptions(config,database,auth){
   keys(req.body,['categoryId','slot','name','enabled','sortOrder']);const target=id(req.body.categoryId),slot=slotValue(req.body.slot),name=text(req.body.name,100);
   if(own(req.body,'enabled')&&typeof req.body.enabled!=='boolean')throw invalid();const sort=own(req.body,'sortOrder')?integer(req.body.sortOrder):0;
   const row=await write(req,M,'material_option.create','material_filter_options',null,async(tx,actor)=>{
-   const cat=await category(tx,target),label=slot==='filter1'?'filter_1_label':'filter_2_label';
+   const cat=await category(tx,target),label=optionLabel(slot);
    const [parent]=await tx.query('SELECT enabled FROM material_categories WHERE id=? FOR UPDATE',[cat.parent_id]);
    if(!cat.enabled||!parent?.enabled||!cat[label])throw conflict('仅可为已启用且配置属性标签的规格添加候选');
    const existing=await tx.query('SELECT id FROM material_filter_options WHERE category_id=? AND slot=? FOR UPDATE',[target,slot]);if(existing.length>=1000)throw conflict('单规格单槽位最多1000项候选');
@@ -58,7 +60,7 @@ export function createMaterialOptions(config,database,auth){
    if(header!==optionStamp(old))throw failure(412,'VERSION_CONFLICT','候选已变化，请重新读取');
    if(own(values,'name')&&values.name!==old.name){
     // 锁定读取使用最新提交状态，不能使用展示用聚合的事务快照决定引用安全。
-    const [used]=await tx.query('SELECT id FROM materials WHERE category_id=? AND '+(old.slot==='filter1'?'filter_1_value':'filter_2_value')+'=? LIMIT 1 FOR UPDATE',[old.category_id,old.name]);
+    const [used]=await tx.query('SELECT id FROM materials WHERE category_id=? AND '+optionColumn(old.slot)+'=? LIMIT 1 FOR UPDATE',[old.category_id,old.name]);
     if(used)throw conflict('候选存在材料历史引用，不能改名；可停用并新增');
    }
    const changed=Object.keys(values).filter(k=>String(values[k])!==String(old[k]));
