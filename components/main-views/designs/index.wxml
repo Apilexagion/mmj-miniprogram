@@ -4,7 +4,7 @@
 
   <view class="channel-row"><text class="channel-active">推荐</text><button bindtap="onSaved">已收藏</button><button bindtap="onBrowseCases">案例</button></view><view class="search-box"><view class="search-symbol"/><input value="{{keywordInput}}" maxlength="100" placeholder="搜索方案标题或描述" confirm-type="search" bindinput="onKeywordInput" bindconfirm="onSearch"/><button class="search-action" bindtap="onSearch">搜索</button><button class="search-action" wx:if="{{q || keywordInput}}" bindtap="onClear">清空</button></view>
   <scroll-view wx:if="{{areas.length > 1}}" class="area-scroll" scroll-x="{{true}}" enhanced="{{true}}" show-scrollbar="{{false}}"><view class="area-filter"><view wx:for="{{areas}}" wx:key="name" class="area-chip {{areaId===item.id ? 'active' : ''}}" data-id="{{item.id}}" bindtap="onAreaTap">{{item.name}}</view></view></scroll-view>
-  <view class="result-line"><text>共 <text class="result-number">{{total}}</text> 张效果图</text><button wx:if="{{q}}" class="reset-design" bindtap="onClear">重置筛选 ×</button></view>
+  <view class="result-line"><text>共 <text class="result-number">{{total}}</text> 张效果图</text><button wx:if="{{q || areaId}}" class="reset-design" bindtap="onClear">重置筛选 ×</button></view>
   <view wx:if="{{loading && !items.length}}" class="status-card">正在加载设计方案…</view>
   <view wx:elif="{{error && !items.length}}" class="status-card"><text class="error">{{error}}</text><button class="retry" bindtap="onRetry">重新加载</button></view>
   <view wx:elif="{{!items.length}}" class="empty-card"><view class="empty-symbol">⌂</view><text class="empty-title">暂无匹配效果图</text><button class="empty-reset" bindtap="onClear">重置筛选 →</button></view>
