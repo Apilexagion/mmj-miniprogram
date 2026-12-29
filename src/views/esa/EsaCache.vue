@@ -113,7 +113,7 @@ async function cancelPublicMutation(){
 function siteChanged(){form.domain='';form.autoPreload=true;form.publicCacheEnabled=true;}
 watch(()=>[form.accessKeyId,form.accessKeySecret],([id,secret])=>{if(id||secret){form.domain='';form.autoPreload=true;form.publicCacheEnabled=true;}},{flush:'sync'});
 async function loadResources(){
- if(!authorized.value)return;selectedResources.value=[];resources.value=[];resourceTotal.value=0;resourceSummary.value=null;
+ if(!authorized.value)return;selectedResources.value=[];
  await resourceRequest.run(signal=>listEsaResources({page:resourcePage.value,pageSize:resourcePageSize.value,...resourceFilters},signal),result=>{
   const value=esaPageDTO(result.data,esaResourceDTO),last=Math.max(1,Math.ceil(value.total/resourcePageSize.value));
   if(resourcePage.value>last){resourcePage.value=last;loadResources();return;}resources.value=value.items;resourceTotal.value=value.total;resourceSummary.value=value.summary||null;resourceWarnings.value=value.warnings;
