@@ -7,7 +7,7 @@ import {verifyESAEdge} from './esa-edge-verify.js';
 export function createESAWorker({store,vault,providerFactory,collect,originProbe=checkESAOrigin,edgeVerifier=verifyESAEdge,intervalMs=2000}){
  const db=store.database,owner=randomUUID();let timer,running,stopping=false,wakeRequested=true,lastScan=0,scanBlocked=false;
  // 策略收敛：历史自动预热队列中的非方案条目逐小批标记跳过，避免集中大事务阻塞生产库。
- let retireCursor=0,retireDone=false;
+ let retireCursor=0,retireDone=false,ingressRepairKey='';
  async function retireOutOfScopePreloadItems(){
   if(retireDone)return;
   try{
@@ -20,6 +20,21 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  // 生产磁盘fsync偶发超过全局查询超时；后台缓存台账事务允许较短等待，避免锁等待误判为扫描故障。
  const transaction=work=>db.transaction(work,{queryTimeoutMs:8000});
+ // 公开入口仍返回旧缓存头时，先为当前全部方案资源建立一次自动刷新任务，刷新完成后预热方可覆盖。
+ async function ensureIngressRepair(s,current){
+  const resources=[...current.values()].map(r=>({id:r.id,url:r.url,fingerprint:r.fingerprint})).sort((a,b)=>a.url.localeCompare(b.url));
+  if(!resources.length)return;
+  const key=resources.map(r=>r.id+':'+r.fingerprint).join('|');
+  if(key===ingressRepairKey)return;
+  const op=stableUUID('ingress-stale-purge-v1:'+s.config.siteId+':'+s.config.domain+':'+key);
+  const [existing]=await db.query('SELECT id FROM esa_cache_jobs WHERE operation_id=?',[op]);
+  if(existing){ingressRepairKey=key;return;}
+  const created=await transaction(async tx=>{
+   const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return null;
+   return store.createJob(tx,{operationId:op,action:'purge',scope:'resources',source:'automatic',settings:locked,resources});
+  });
+  if(created)ingressRepairKey=key;
+ }
  const integer=(value,fallback,min,max)=>Number.isInteger(value)&&value>=min&&value<=max?value:fallback;
  // 单批台账写入保持小事务：生产磁盘fsync较慢，大事务提交超过查询超时会导致整次扫描中断。
  const jobChunk=500;
@@ -172,7 +187,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
   const [other]=job.action==='purge'
    ?await db.query("SELECT i.id FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.resource_id IN (?) AND j.site_id=? AND j.domain=? AND j.action='preload' AND i.state IN ('submitting','submitted','unknown') LIMIT 1",[items.map(i=>i.resource_id),s.config.siteId,s.config.domain])
    :await db.query("SELECT i.id FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.resource_id IN (?) AND j.site_id=? AND j.domain=? AND j.action='purge' AND (i.state IN ('queued','submitting','submitted','unknown') OR (i.state IN ('failed','skipped') AND NOT EXISTS(SELECT 1 FROM esa_cache_items newer JOIN esa_cache_jobs nj ON nj.id=newer.job_id WHERE newer.resource_id=i.resource_id AND nj.site_id=j.site_id AND nj.domain=j.domain AND nj.action='purge' AND newer.id>i.id AND newer.state='succeeded'))) LIMIT 1",[items.map(i=>i.resource_id),s.config.siteId,s.config.domain]);
-  if(other){await db.query("UPDATE esa_cache_items SET error_code='WAITING_CACHE_ORDER',error_message='等待同URL的前置云任务确认，避免旧缓存回填',next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 SECOND) WHERE id IN (?) AND state='queued'",[ids]);return;}
+  if(other){if(job.action==='preload'&&job.source==='automatic')await db.query("UPDATE esa_cache_items SET error_code='WAITING_CACHE_ORDER',error_message='等待同URL的前置云任务确认，避免旧缓存回填',next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 SECOND) WHERE job_id=? AND state='queued' AND url LIKE '%ownerType=plan%'",[job.id]);else await db.query("UPDATE esa_cache_items SET error_code='WAITING_CACHE_ORDER',error_message='等待同URL的前置云任务确认，避免旧缓存回填',next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 SECOND) WHERE id IN (?) AND state='queued'",[ids]);return;}
   let selected=items;
   const cacheTtls=new Map();
   if(job.action==='preload'){
@@ -181,6 +196,12 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
    for(const item of items){if(stopping)return;const r=current.get(item.resource_id);if(!r||r.fingerprint!==item.fingerprint){await failItems([item.id],'RESOURCE_CHANGED','资源已下架、权限变化或版本更新，跳过旧预热','skipped');continue;}
     const probe=await originProbe(r).catch(()=>({ok:false,code:'ORIGIN_UNAVAILABLE',message:'源站缓存资格核验失败，未提交预热'}));
     if(!probe.ok){
+     if(['INGRESS_ORIGIN_CACHE_DISABLED','INGRESS_REPRESENTATION_MISMATCH','INGRESS_ORIGIN_WATERMARK_UNCONFIRMED','INGRESS_ORIGIN_TYPE_MISMATCH'].includes(probe.code)){
+      try{await ensureIngressRepair(s,current);}catch{/* 下轮重试刷新安排，不把旧缓存头误记为终态失败 */}
+      if(job.source==='automatic')await db.query("UPDATE esa_cache_items SET error_code=?,error_message=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 60 SECOND) WHERE job_id=? AND state='queued' AND url LIKE '%ownerType=plan%'",[safeCode(probe.code),'公开入口仍命中旧缓存头，已安排刷新旧缓存后重试',job.id]);
+      else await db.query("UPDATE esa_cache_items SET error_code=?,error_message=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 60 SECOND) WHERE id=? AND state='queued'",[safeCode(probe.code),'公开入口仍命中旧缓存头，已安排刷新旧缓存后重试',item.id]);
+      continue;
+     }
      if(['ORIGIN_TIMEOUT','ORIGIN_UNAVAILABLE','ORIGIN_RATE_LIMITED','ORIGIN_BUSY','INGRESS_ORIGIN_TIMEOUT','INGRESS_ORIGIN_UNAVAILABLE','INGRESS_ORIGIN_RATE_LIMITED','INGRESS_ORIGIN_BUSY'].includes(probe.code)){
       const retry=Number(item.attempts)+1<attemptsLimit(s.config);
       await db.query("UPDATE esa_cache_items SET state=?,attempts=attempts+1,error_code=?,error_message=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND) WHERE id=? AND state='queued'",[retry?'queued':'failed',safeCode(probe.code),retry?'源站暂时不可用，已安排有限退避重试':probe.message,retryDelay(Number(item.attempts)+1),item.id]);
