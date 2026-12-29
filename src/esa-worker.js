@@ -63,7 +63,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
   const done=new Set();
   for(let offset=0;offset<current.length;offset+=1000){const ids=current.slice(offset,offset+1000).map(r=>r.id);const rows=await db.query("SELECT DISTINCT i.resource_id,i.fingerprint FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.resource_id IN (?) AND j.site_id=? AND j.domain=? AND j.action='preload' AND (j.source='automatic' OR i.state IN ('queued','submitting','submitted','unknown','succeeded'))",[ids,s.config.siteId,s.config.domain]);for(const r of rows)done.add(r.resource_id+':'+r.fingerprint);}
   const [{n}]=await db.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')"),room=Math.max(0,200000-Number(n));
-  const candidates=current.filter(r=>esaResourcePolicy(r,s.config).eligible&&!done.has(r.id+':'+r.fingerprint)).slice(0,room);
+  const candidates=current.filter(r=>esaResourcePolicy(r,s.config).eligible&&!done.has(r.id+':'+r.fingerprint)).sort((a,b)=>Number(b.ownerType==='plan')-Number(a.ownerType==='plan')).slice(0,room);
   for(let offset=0;offset<candidates.length;offset+=jobChunk){const chunk=candidates.slice(offset,offset+jobChunk);const created=await transaction(async tx=>{const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return null;return store.createJob(tx,{operationId:stableUUID('automatic:'+s.config.siteId+':'+chunk.map(r=>r.id+':'+r.fingerprint).sort().join('|')),action:'preload',scope:'incremental',source:'automatic',settings:s,resources:chunk,dependencyId});});if(!created)return false;}
   return true;
  }
@@ -146,7 +146,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  async function submit(s,provider){
   const pausedJobs=Array.isArray(s.config.pausedPreloadJobs)&&s.config.pausedPreloadJobs.length?s.config.pausedPreloadJobs:[''];
-  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3)) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(j.action='purge',0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
+  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3)) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(j.action='purge',0,1),IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
   if(job.action==='preload'&&paused(s.config,job))return;
   const items=await db.query("SELECT * FROM esa_cache_items WHERE job_id=? AND state='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY id LIMIT ?",[job.id,job.action==='preload'?1:s.config.batchSize]);if(!items.length)return;
   const ids=items.map(i=>i.id);
