@@ -18,3 +18,5 @@ page { background:#FBFAF8;overflow:hidden; }
 .guide-note { display:block;margin-top:18rpx;font-size:20rpx;color:#8F8983;line-height:1.7;text-align:center; }
 
 .main-shell{box-sizing:border-box}
+/* 预览层挂在页面根节点（swiper/scroll-view 之外），确保无论列表滚动到何处都相对视口定位。 */
+.inspiration-viewer-layer{position:fixed;top:0;right:0;bottom:0;left:0;z-index:200;}

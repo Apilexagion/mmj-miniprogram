@@ -52,7 +52,7 @@ async function listPlanImages(input, scope) {
     const areaTag = row.areaTag === null || row.areaTag === undefined ? null : tag(row.areaTag, 'area');
     if (!Array.isArray(row.styles)) throw invalid();
     const styles = row.styles.map(item => tag(item, 'style'));
-    return { key: row.planId + '-' + row.mediaId, id: row.planId, planId: row.planId, mediaId: row.mediaId, title: row.title, description: '', designerName: designerName(row.designerName), area: plain(row, 'area'), address: plain(row, 'address'), styles, areaTag, tags: [], coverUrl: mediaUrl({ url }, toScreenUrl(url)), coverFailed: false };
+    return { key: row.planId + '-' + row.mediaId, id: row.planId, planId: row.planId, mediaId: row.mediaId, title: row.title, description: '', designerName: designerName(row.designerName), area: plain(row, 'area'), address: plain(row, 'address'), styles, areaTag, tags: [], coverUrl: mediaUrl({ url }, toScreenUrl(url)), detailSrc: mediaUrl({ url }, url + '&size=original'), ownerId: row.planId, coverFailed: false };
   }), page: data.page, total: data.total, pageSize: PAGE_SIZE, requestId: response.requestId };
 }
 async function list(type, input = {}, scope) {

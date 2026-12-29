@@ -78,6 +78,15 @@ class FlowWindow {
   range(top, viewport) { const low = Math.max(0, top - viewport), high = top + viewport * 2; return this.pages.filter(p => p.slots.some(s => s.top + s.height >= low && s.top <= high)); }
   missing(top, viewport) { return this.range(top, viewport).filter(p => !this.cache.has(p.page)).map(p => p.page).slice(0, MAX_PAGES); }
   restore(page, rows) { this.put(page, rows); }
+  // 返回当前列表已加载页的完整条目（按页与项目顺序），供预览跨项目切换，不受渲染窗口裁剪影响。
+  loadedRows() {
+    const rows = [];
+    for (const p of this.pages) {
+      const pageRows = this.cache.get(p.page);
+      if (pageRows) rows.push(...pageRows);
+    }
+    return rows;
+  }
   clearCoverState() {
     for (const rows of this.cache.values()) for (const row of rows) {
       row.coverFailed = false; row.coverAttempt = 0; row.coverRetrying = false;
