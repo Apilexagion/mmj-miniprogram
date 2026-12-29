@@ -10,7 +10,7 @@ import {pipeline} from 'node:stream/promises';
 import {Readable} from 'node:stream';
 import {validateMedia} from './media-validation.js';
 import {protectedMediaSQL,requirePlanAccess,publicPlanSQL} from './plan-access.js';
-import {publicMediaPath,publicMediaCacheControl} from './public-media.js';
+import {publicMediaPath,publicLibraryPath,publicMediaCacheControl} from './public-media.js';
 import {mediaWatermarkEnabled} from './media-watermark-policy.js';
 import {MEDIA_ROLES,requireDesignerMediaEnabled,designerMediaScopeSQL,assertDesignerMediaAccess,assertWorkResourceUnused} from './designer-media-access.js';
 import {W,M,createContentTools,contentType,own,keys,id,integer,text,like,invalid,missing,conflict,failure,mapped} from './content-common.js';
@@ -249,6 +249,10 @@ export function createMedia(config,database,auth){
   if(own(req.query,'ownerType')||own(req.query,'ownerId')){if(typeof req.query.ownerType!=='string'||!own(owners,req.query.ownerType))throw missing();owner=req.query.ownerType;ownerId=id(req.query.ownerId);}
   if(original&&owner!=='plan')throw invalid();
   if(publicOriginal&&(!original||owner!=='plan'))throw missing();
+  // 媒体库匿名公开内容沿用现有规范地址：不带任何身份凭据、Range或参数别名，只给规范URL共享缓存头。
+  let canonicalLibrary=null;
+  if(!publicOriginal&&!original&&owner!==null&&['plan','material','case','home'].includes(owner)){try{canonicalLibrary=publicLibraryPath({mediaId:target,ownerType:owner,ownerId:String(ownerId),screen});}catch{}}
+  const libraryRequest=!publicOriginal&&!original&&!adminPreview&&!workPreview&&!planPreview&&!cleanPreview&&owner!==null&&['plan','material','case','home'].includes(owner)&&!req.get('cookie')&&!req.get('authorization')&&!own(req.query,'wmv')&&!own(req.headers,'range')&&req.originalUrl===canonicalLibrary;
   // 不接受等价查询串别名：每个可共享对象都必须能被发行登记及精确刷新完整覆盖。
   if(publicOriginal){
    let canonical;try{canonical=publicMediaPath({mediaId:target,planId:ownerId,planVersion:req.query.v,watermarkVersion:req.query.wmv});}catch{throw missing();}
@@ -280,7 +284,7 @@ export function createMedia(config,database,auth){
    }
    const output=await database.transaction(async tx=>{
     // 公开合同先取得共享读门，再读方案/文件/水印；写入屏障可在同一门后安全失效。
-    const publicPolicy=publicOriginal?(await auth.esaCache?.publicPolicy?.(tx,{mediaId:target,planId:ownerId})??{enabled:false,ttlSeconds:0}):null;
+    const publicPolicy=publicOriginal||libraryRequest?(await auth.esaCache?.publicPolicy?.(tx,{mediaId:target,...(owner==='plan'?{planId:ownerId}:{})})??{enabled:false,ttlSeconds:0}):null;
     // public=1始终按匿名公开资格检查；Cookie和Authorization不得提升访问范围。
     let actor=!publicOriginal&&adminPreview?await auth.recheckWeb(tx,req,MEDIA_ROLES):null;
     if(!publicOriginal&&!adminPreview&&req.get('cookie')){try{actor=await auth.recheckWeb(tx,req,MEDIA_ROLES);}catch{actor=null;}}
@@ -348,17 +352,19 @@ export function createMedia(config,database,auth){
     if(cleanPreview&&!cleanGrant?.allowed)throw failure(403,'CLEAN_IMAGE_FORBIDDEN','当前账号没有有效的无水印查看权限');
     const file=await mediaPath(cfg.dir,f.storage_key);handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);const s=await handle.stat();if(!s.isFile()||s.size!==Number(f.size_bytes))throw adminPreview?failure(404,'MEDIA_FILE_INVALID','媒体文件与记录不一致，请联系管理员核对'):missing();
     const publicRepresentation=config.watermarkEnabled===true&&mediaWatermarkEnabled(f)&&publicOriginal&&original&&owner==='plan'&&publicPlanImage&&!coverPreview&&!screen&&Boolean(watermarkSnapshot)&&!cleanPreview&&!adminPreview&&!workPreview;
+    const publicLibrary=libraryRequest&&!actor&&(f.kind==='image'?(config.watermarkEnabled===true&&mediaWatermarkEnabled(f)&&Boolean(watermarkSnapshot)&&['image/jpeg','image/png','image/webp'].includes(f.mime_type)):f.kind==='video'&&f.mime_type==='video/mp4');
     if(publicRepresentation&&!req.get('range'))await auth.esaCache?.registerPublic?.(tx,{mediaId:target,planId:ownerId,planVersion:req.query.v,watermarkVersion:String(watermarkSnapshot.version)});
-    entry={key:randomUUID(),mediaId:target,customerId,accountId:actor?String(actor.id):null,owners:streamOwners,res,cancelled:false,clean:cleanPreview,public:publicRepresentation};streams.set(entry.key,entry);
+    entry={key:randomUUID(),mediaId:target,customerId,accountId:actor?String(actor.id):null,owners:streamOwners,res,cancelled:false,clean:cleanPreview,public:publicRepresentation||publicLibrary};streams.set(entry.key,entry);
     if(cleanGrant?.endsAt){
      // 用数据库返回的相对期限，避免宿主与数据库时钟差导致扩大授权。
      const deadline=cleanAccessStarted+Math.max(0,Date.parse(cleanGrant.endsAt)-Date.parse(cleanGrant.serverTime));
      const expire=()=>{const remaining=deadline-performance.now();if(remaining<=0){entry.cancelled=true;entry.res.destroy();entry.source?.destroy();return;}entry.expiryTimer=setTimeout(expire,Math.min(remaining,2147483647));entry.expiryTimer.unref?.();};expire();
     }
-    return {f,s,coverPreview,publicPlanImage,watermarkSnapshot,cleanGrant,publicPolicy,publicRepresentation};
+    return {f,s,coverPreview,publicPlanImage,watermarkSnapshot,cleanGrant,publicPolicy,publicRepresentation,publicLibrary};
    });
    if(entry.cancelled||res.destroyed)return;
-   const {f,s,coverPreview,publicPlanImage,watermarkSnapshot,publicPolicy,publicRepresentation}=output;
+   const {f,s,coverPreview,publicPlanImage,watermarkSnapshot,publicPolicy,publicRepresentation,publicLibrary}=output;
+   const publicCached=publicRepresentation||publicLibrary;
    const sourceImage=f.kind==='image'&&!mediaWatermarkEnabled(f)&&!cleanPreview;
    const marked=Boolean(watermarkSnapshot)&&mediaWatermarkEnabled(f)&&!cleanPreview;
    // 不叠加水印仍经过既有像素处理，避免直接将EXIF/XMP/IPTC等附带资料送出。
@@ -372,8 +378,8 @@ export function createMedia(config,database,auth){
    else if(cleanPreview)res.set('X-MMJ-Media-Protection','unwatermarked');
    else if(sourceImage)res.set('X-MMJ-Media-Protection','original');
    // 显式公开表示与身份无关；兼容入口和所有Range响应继续保持私有。
-   const publicCacheable=publicRepresentation&&!req.get('range');
-   if((small||fullImage)&&req.method==='HEAD'&&!publicRepresentation&&!derivedCache.peek(cacheKey)){
+   const publicCacheable=publicCached&&!req.get('range');
+   if((small||fullImage)&&req.method==='HEAD'&&!publicCached&&!derivedCache.peek(cacheKey)){
     // 冷HEAD只返回可确定的表示元数据；不伪造衍生长度，不触发解码。
     res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Content-Type':small?'image/jpeg':f.mime_type,'ETag':derivedEtag,'Last-Modified':s.mtime.toUTCString(),'X-MMJ-Media-Variant':coverPreview?'cover-thumbnail':screen?'screen-thumbnail':'full-resolution'}).status(200).end();return;
    }
@@ -392,13 +398,13 @@ export function createMedia(config,database,auth){
    }
    const size=derived?.length??s.size;
    // 资格、精确引用、当前水印和文件检查均已完成，强校验符绑定实际交付像素。
-   const etag=publicRepresentation?'"plan-watermarked-sha256-v2-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"':derivedEtag;
+   const etag=publicRepresentation?'"plan-watermarked-sha256-v2-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"':publicLibrary?(f.kind==='video'?'"media-file-v1-'+target+'-'+s.size+'-'+Math.trunc(s.mtimeMs)+'"':'"media-sha256-v1-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"'):derivedEtag;
    res.set({'Cache-Control':publicCacheable?publicMediaCacheControl(publicPolicy):'private, no-store','X-Content-Type-Options':'nosniff','Content-Type':small?'image/jpeg':f.mime_type,'Content-Disposition':'inline','Accept-Ranges':'bytes','ETag':etag});
-   if(publicCacheable){res.removeHeader('Vary');res.removeHeader('Last-Modified');res.set('X-MMJ-Cache-Scope','public-watermarked-plan-original');}
+   if(publicCacheable){res.removeHeader('Vary');res.removeHeader('Last-Modified');res.set('X-MMJ-Cache-Scope',publicRepresentation?'public-watermarked-plan-original':'public-media-library');}
    else{res.set('Vary','Authorization, Cookie');if(publicRepresentation)res.removeHeader('Last-Modified');else res.set('Last-Modified',s.mtime.toUTCString());}
    const ifNoneMatch=req.get('if-none-match');
    if(publicCacheable&&typeof ifNoneMatch==='string'&&ifNoneMatch.length<=2048&&ifNoneMatch.split(',').some(value=>{const tag=value.trim();return tag===etag||tag==='W/'+etag||tag==='*';})){res.status(304).end();return;}
-   let range=req.method==='HEAD'?null:req.get('range');const ifRange=req.get('if-range');if(ifRange&&(publicRepresentation?ifRange!==etag:ifRange!==etag&&ifRange!==s.mtime.toUTCString()))range=null;
+   let range=req.method==='HEAD'?null:req.get('range');const ifRange=req.get('if-range');if(ifRange&&(publicCached?ifRange!==etag:ifRange!==etag&&ifRange!==s.mtime.toUTCString()))range=null;
    if(range?.length>256)range='invalid';const selected=rangeFor(range,size);
    if(selected===false){res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie','Content-Range':'bytes */'+size});res.removeHeader('X-MMJ-Cache-Scope');res.status(416).end();return;}
    const start=selected?.start??0,end=selected?.end??size-1;res.status(selected?206:200).set('Content-Length',String(end-start+1));if(selected)res.set('Content-Range',`bytes ${start}-${end}/${size}`);

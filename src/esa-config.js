@@ -3,7 +3,7 @@ import {mkdir,open,lstat,realpath} from 'node:fs/promises';
 import path from 'node:path';
 import {failure,keys,own} from './content-common.js';
 
-export const esaDefaults=Object.freeze({siteId:null,domain:'',autoPreload:false,workerEnabled:true,publicMutationGuardEnabled:false,publicCacheEnabled:false,publicCacheMediaIds:[],edgeCacheTtlSeconds:2592000,dailyPreloadLimit:100,dailyPurgeLimit:1000,batchSize:20,requestsPerMinute:10,maxAttempts:3,preloadConcurrency:1,preloadIntervalSeconds:10,preloadPaused:false});
+export const esaDefaults=Object.freeze({siteId:null,domain:'',autoPreload:true,workerEnabled:true,publicMutationGuardEnabled:false,publicCacheEnabled:true,publicCacheMediaIds:[],edgeCacheTtlSeconds:31536000,dailyPreloadLimit:10000,dailyPurgeLimit:1000,batchSize:20,requestsPerMinute:10,maxAttempts:3,preloadConcurrency:1,preloadIntervalSeconds:10,preloadPaused:false});
 export const esaTables=Object.freeze(['esa_cache_settings','esa_cache_resources','esa_cache_jobs','esa_cache_batches','esa_cache_items','esa_cache_logs']);
 export const esaRights=Object.freeze(Object.fromEntries(esaTables.map(t=>[t,t==='esa_cache_logs'?['SELECT','INSERT']:['SELECT','INSERT','UPDATE']])));
 export const esaHash=v=>createHash('sha256').update(v).digest('hex');

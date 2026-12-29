@@ -140,9 +140,27 @@ test('Range内容正确，If-Range仅当前强ETag；非法Range不允许共享�
  for(const value of ['W/'+first.headers.etag,new Date().toUTCString(),'"old"']){const r=await f.request({Range:'bytes=0-31','If-Range':value});privateResponse(r,200);assert.deepEqual(r.body,first.body);}
  for(const value of ['bytes=999999999-','bytes=3-1','bytes=','bytes=-0','z'.repeat(257)]){const r=await f.request({Range:value});privateResponse(r,416);assert.equal(r.body.length,0);}
 });
-test('封面、screen、材料、视频及后台清图不扩大公共缓存范围',async t=>{
- const f=await fixture(t),legacy=target.replace('&size=original&public=1&v=1&wmv=7','');for(const url of [legacy,legacy+'&size=screen','/api/v1/admin/media/154/preview','/api/v1/admin/media/154/unwatermarked'])privateResponse(await f.request({},url));
- f.state.protected=false;privateResponse(await f.request({},'/api/v1/media/154/content?ownerType=material&ownerId=11'));f.state.protected=true;f.state.kind='video';f.state.mime='video/mp4';privateResponse(await f.request({},legacy));
+test('媒体库匿名公开图片与视频使用独立共享缓存范围，身份请求与后台入口保持私有',async t=>{
+ const f=await fixture(t);
+ const cases=[
+  ['/api/v1/media/154/content?ownerType=plan&ownerId=17','cover-thumbnail',false],
+  ['/api/v1/media/154/content?ownerType=plan&ownerId=17&size=screen','screen-thumbnail',false],
+  ['/api/v1/media/154/content?ownerType=material&ownerId=11','full-resolution',true],
+  ['/api/v1/media/154/content?ownerType=material&ownerId=11&size=screen','screen-thumbnail',true],
+ ];
+ for(const [url,variant,needUnprotected]of cases){
+  f.state.protected=!needUnprotected;
+  const r=await f.request({},url);
+  assert.equal(r.status,200);assert.equal(r.headers['cache-control'],policy);assert.equal(r.headers['x-mmj-cache-scope'],'public-media-library');assert.equal(r.headers['x-mmj-media-protection'],'watermarked');assert.equal(r.headers.etag,'"media-sha256-v1-154-'+hash(r.body)+'"');assert.equal(r.headers['x-mmj-media-variant'],variant);assert.equal(r.headers.vary,undefined);assert.equal(r.headers['last-modified'],undefined);assert.equal(r.headers['content-length'],String(r.body.length));
+  for(const headers of [{Cookie:'fixture=valid-admin-cookie'},{Authorization:'Bearer synthetic'}])privateResponse(await f.request(headers,url));
+  privateResponse(await f.request({Range:'bytes=0-31'},url),206);
+ }
+ f.state.protected=true;
+ for(const url of ['/api/v1/admin/media/154/preview','/api/v1/admin/media/154/unwatermarked'])privateResponse(await f.request({},url));
+ f.state.kind='video';f.state.mime='video/mp4';
+ const video=await f.request({},'/api/v1/media/154/content?ownerType=plan&ownerId=17');
+ assert.equal(video.status,200);assert.equal(video.headers['cache-control'],policy);assert.equal(video.headers['x-mmj-cache-scope'],'public-media-library');assert.match(video.headers.etag,/^"media-file-v1-154-\d+-\d+"$/);assert.equal(video.headers.vary,undefined);assert.equal(video.headers['last-modified'],undefined);
+ privateResponse(await f.request({Cookie:'fixture=valid-admin-cookie'},'/api/v1/media/154/content?ownerType=plan&ownerId=17'));
 });
 test('现行文字/粗斜体/自由坐标渲染与图片150%及300%在公共原图中保持一致',async t=>{
  const f=await fixture(t);

@@ -24,7 +24,7 @@ export async function checkESAOrigin(resource,{resolver=lookup,request,timeoutMs
   // 只更换受信origin；公开URL的实际资源路径和完整查询串逐字保留。
   u=new URL(sourceOrigin+publicURL.pathname+publicURL.search);localSource=true;
  }
- const send=request??(u.protocol==='http:'?http.request:https.request),urlWatermarkVersions=u.searchParams.getAll('wmv'),urlPlanVersions=u.searchParams.getAll('v'),publicFlags=u.searchParams.getAll('public'),deadlineMs=Number.isInteger(timeoutMs)&&timeoutMs>0?Math.min(timeoutMs,8000):8000;
+ const send=request??(u.protocol==='http:'?http.request:https.request),urlWatermarkVersions=u.searchParams.getAll('wmv'),urlPlanVersions=u.searchParams.getAll('v'),publicFlags=u.searchParams.getAll('public'),urlOwners=u.searchParams.getAll('ownerType'),urlOwnerIds=u.searchParams.getAll('ownerId'),urlSizes=u.searchParams.getAll('size'),deadlineMs=Number.isInteger(timeoutMs)&&timeoutMs>0?Math.min(timeoutMs,8000):8000;
  return new Promise(resolve=>{
   let finished=false,req,response;
   const timeout=()=>({ok:false,code:'ORIGIN_TIMEOUT',message:'匿名源站核验超过时间限制，未预热该资源'});
@@ -53,15 +53,33 @@ export async function checkESAOrigin(resource,{resolver=lookup,request,timeoutMs
       }
       const sharedTTL=parsed.get('s-maxage'),strict=sharedTTL==='0'&&parsed.size===5&&parsed.get('no-cache')===null,shared=typeof sharedTTL==='string'&&/^[1-9]\d*$/.test(sharedTTL)&&Number.isSafeInteger(Number(sharedTTL))&&Number(sharedTTL)>=60&&Number(sharedTTL)<=31536000&&parsed.size===4;
       cacheControlValid=cacheControlValid&&(strict||shared)&&parsed.get('public')===null&&parsed.get('max-age')==='0'&&parsed.get('must-revalidate')===null;
-      const scopeFields=headerFields(res,'x-mmj-cache-scope'),lengthFields=headerFields(res,'content-length'),contentLength=lengthFields.length===1&&/^[1-9]\d*$/.test(lengthFields[0])?Number(lengthFields[0]):NaN,mediaId=/^\/api\/v1\/media\/([1-9]\d{0,19})\/content$/.exec(publicURL.pathname)?.[1],etagMatch=etagFields.length===1&&new RegExp('^"plan-watermarked-sha256-v2-'+mediaId+'-([a-f0-9]{64})"$').exec(etagFields[0]);
-      const type=String(res.headers['content-type']??'').split(';')[0].toLowerCase(),watermarkVersion=Number(resource.watermarkVersion);res.resume();
+      const scopeFields=headerFields(res,'x-mmj-cache-scope'),lengthFields=headerFields(res,'content-length'),contentLength=lengthFields.length===1&&/^[1-9]\d*$/.test(lengthFields[0])?Number(lengthFields[0]):NaN,mediaId=/^\/api\/v1\/media\/([1-9]\d{0,19})\/content$/.exec(publicURL.pathname)?.[1];
+      const type=String(res.headers['content-type']??'').split(';')[0].toLowerCase(),watermarkVersion=Number(resource.watermarkVersion);
+      const scope=scopeFields.length===1?scopeFields[0]:'',urlPublic=publicFlags.length===1&&publicFlags[0]==='1',planOriginal=urlPublic||resource.variant==='original'||urlOwners.length===1&&urlOwners[0]==='plan'&&urlSizes.length===1&&urlSizes[0]==='original';
+      const expectedScope=planOriginal?'public-watermarked-plan-original':'public-media-library';
+      const etagPattern=planOriginal?'^"plan-watermarked-sha256-v2-'+mediaId+'-([a-f0-9]{64})"$':resource.kind==='video'?'^"media-file-v1-'+mediaId+'-([0-9]+)-([0-9]+)"$':'^"media-sha256-v1-'+mediaId+'-([a-f0-9]{64})"$';
+      const etagMatch=etagFields.length===1&&new RegExp(etagPattern).exec(etagFields[0]);res.resume();
       if(res.statusCode!==200)return finish({ok:false,code:res.statusCode===429?'ORIGIN_RATE_LIMITED':[502,503,504].includes(res.statusCode)?'ORIGIN_BUSY':'ORIGIN_NOT_PUBLIC',message:'匿名源站核验未返回200；未预热该资源'});
       // 共享TTL由公开契约及已启用的同步失效屏障负责；预检只接受明确范围和可校验正文。
       const cookiesAllowed=!localSource&&allowESASecurityCookies===true&&setCookieFields.every(value=>/^(?:acw_tc|cdn_sec_tc)=/.test(value));
-      if(!cacheControlValid||varyFields.length||setCookieFields.length&&!cookiesAllowed||headerFields(res,'pragma').length||headerFields(res,'expires').length||headerFields(res,'content-encoding').length||!etagMatch||!Number.isSafeInteger(contentLength)||scopeFields.length!==1||scopeFields[0]!=='public-watermarked-plan-original'||res.headers['last-modified'])return finish({ok:false,code:'ORIGIN_CACHE_DISABLED',message:'源站缓存头、公开范围或可信正文校验信息不符合公开缓存契约；未预热该资源'});
-      if(resource.kind==='image'&&(!['image/jpeg','image/png','image/webp'].includes(type)||res.headers['x-mmj-media-protection']!=='watermarked'||!Number.isInteger(watermarkVersion)||watermarkVersion<1||watermarkVersion>maxWatermarkVersion||String(watermarkVersion)!==res.headers['x-mmj-watermark-version']||urlWatermarkVersions.length!==1||urlWatermarkVersions[0]!==String(watermarkVersion)||urlPlanVersions.length!==1||!Number.isInteger(Number(resource.planVersion))||Number(resource.planVersion)<1||Number(resource.planVersion)>maxWatermarkVersion||urlPlanVersions[0]!==String(resource.planVersion)||publicFlags.length!==1||publicFlags[0]!=='1'))return finish({ok:false,code:'ORIGIN_WATERMARK_UNCONFIRMED',message:'源站未确认当前版本的公开水印图片，未预热该资源'});
-      if(resource.kind==='video'&&type!=='video/mp4')return finish({ok:false,code:'ORIGIN_TYPE_MISMATCH',message:'资源类型与公开媒体记录不符，未预热该资源'});
-      finish({ok:true,expected:{etag:etagFields[0],contentLength,sha256:etagMatch[1]},edgeCacheTtlSeconds:Number(sharedTTL)});
+      if(!cacheControlValid||varyFields.length||setCookieFields.length&&!cookiesAllowed||headerFields(res,'pragma').length||headerFields(res,'expires').length||headerFields(res,'content-encoding').length||!etagMatch||!Number.isSafeInteger(contentLength)||scope!==expectedScope||res.headers['last-modified'])return finish({ok:false,code:'ORIGIN_CACHE_DISABLED',message:'源站缓存头、公开范围或可信正文校验信息不符合公开缓存契约；未预热该资源'});
+      if(planOriginal){
+       if(resource.kind==='image'&&(!['image/jpeg','image/png','image/webp'].includes(type)||res.headers['x-mmj-media-protection']!=='watermarked'||!Number.isInteger(watermarkVersion)||watermarkVersion<1||watermarkVersion>maxWatermarkVersion||String(watermarkVersion)!==res.headers['x-mmj-watermark-version']||urlWatermarkVersions.length!==1||urlWatermarkVersions[0]!==String(watermarkVersion)||urlPlanVersions.length!==1||!Number.isInteger(Number(resource.planVersion))||Number(resource.planVersion)<1||Number(resource.planVersion)>maxWatermarkVersion||urlPlanVersions[0]!==String(resource.planVersion)||publicFlags.length!==1||publicFlags[0]!=='1'))return finish({ok:false,code:'ORIGIN_WATERMARK_UNCONFIRMED',message:'源站未确认当前版本的公开水印图片，未预热该资源'});
+       if(resource.kind==='video'&&type!=='video/mp4')return finish({ok:false,code:'ORIGIN_TYPE_MISMATCH',message:'资源类型与公开媒体记录不符，未预热该资源'});
+       return finish({ok:true,expected:{etag:etagFields[0],contentLength,sha256:etagMatch[1]},edgeCacheTtlSeconds:Number(sharedTTL)});
+      }
+      // 媒体库公开地址不接受版本参数或别名；归属与尺寸必须逐字匹配清单记录。
+      const variant=resource.variant,ownerType=urlOwners.length===1?urlOwners[0]:'',ownerId=urlOwnerIds.length===1?urlOwnerIds[0]:'';
+      if(publicFlags.length||urlWatermarkVersions.length||urlPlanVersions.length||!['plan','material','case','home'].includes(ownerType)||ownerId!==String(resource.ownerId??'')||ownerType!==String(resource.ownerType??'')||(variant==='screen'?(urlSizes.length!==1||urlSizes[0]!=='screen'):urlSizes.length!==0))return finish({ok:false,code:'ORIGIN_CACHE_DISABLED',message:'媒体库公开地址、归属或尺寸与清单记录不符；未预热该资源'});
+      if(resource.kind==='image'){
+       if(!['cover','full','screen'].includes(variant)||!['image/jpeg','image/png','image/webp'].includes(type)||res.headers['x-mmj-media-protection']!=='watermarked'||!Number.isInteger(watermarkVersion)||watermarkVersion<1||watermarkVersion>maxWatermarkVersion||String(watermarkVersion)!==res.headers['x-mmj-watermark-version'])return finish({ok:false,code:'ORIGIN_WATERMARK_UNCONFIRMED',message:'源站未确认当前版本的公开水印图片，未预热该资源'});
+       return finish({ok:true,expected:{etag:etagFields[0],contentLength,sha256:etagMatch[1]},edgeCacheTtlSeconds:Number(sharedTTL)});
+      }
+      if(resource.kind==='video'){
+       if(variant!=='video'||type!=='video/mp4'||!Number.isSafeInteger(Number(resource.bytes))||Number(resource.bytes)!==contentLength)return finish({ok:false,code:'ORIGIN_TYPE_MISMATCH',message:'资源类型与公开媒体记录不符，未预热该资源'});
+       return finish({ok:true,expected:{etag:etagFields[0],contentLength},edgeCacheTtlSeconds:Number(sharedTTL)});
+      }
+      return finish({ok:false,code:'ORIGIN_TYPE_MISMATCH',message:'资源类型与公开媒体记录不符，未预热该资源'});
      }catch{finish(unavailable());}
     });
     req.on('error',()=>finish(unavailable()));req.on('timeout',()=>finish(timeout()));req.on('close',()=>{if(!response)finish(unavailable());});

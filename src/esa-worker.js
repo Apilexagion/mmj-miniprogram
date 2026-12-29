@@ -43,8 +43,8 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
    const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return false;
    const previous=await store.syncResources(tx,s,current),retired=[];
    // 正常访客或外部任务也可能填充缓存；旧公开URL失效不依赖本模块的预热历史。
-   for(const p of previous){const now=map.get(p.id),old=parseJSON(p.metadata);if(now&&now.fingerprint===p.fingerprint&&now.eligible===old.eligible)continue;
-    retired.push({...old,fingerprint:p.fingerprint});
+   for(const p of previous){const now=map.get(p.id),old=parseJSON(p.metadata??{}),oldEligible=p.eligible!==undefined?Boolean(p.eligible):Boolean(old.eligible);if(now&&now.fingerprint===p.fingerprint&&Boolean(now.eligible)===oldEligible)continue;
+    retired.push({id:p.id,url:p.url??old.url,fingerprint:p.fingerprint});
    }
    let dependencyId=null;
    // 单列依赖串成完整刷新链；预热依赖链尾，而不是仅等待最后一批独立刷新。
@@ -52,7 +52,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
    if(!s.config.autoPreload)return true;
    const done=new Set();
    for(let offset=0;offset<current.length;offset+=1000){const ids=current.slice(offset,offset+1000).map(r=>r.id);const rows=await tx.query("SELECT DISTINCT i.resource_id,i.fingerprint FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.resource_id IN (?) AND j.site_id=? AND j.domain=? AND j.action='preload' AND (j.source='automatic' OR i.state IN ('queued','submitting','submitted','unknown','succeeded'))",[ids,s.config.siteId,s.config.domain]);for(const r of rows)done.add(r.resource_id+':'+r.fingerprint);}
-   const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')"),room=Math.max(0,20000-Number(n));
+   const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')"),room=Math.max(0,200000-Number(n));
    const candidates=current.filter(r=>esaResourcePolicy(r,s.config).eligible&&!done.has(r.id+':'+r.fingerprint)).slice(0,room);
    for(let offset=0;offset<candidates.length;offset+=5000){const chunk=candidates.slice(offset,offset+5000);await store.createJob(tx,{operationId:stableUUID('automatic:'+s.config.siteId+':'+chunk.map(r=>r.id+':'+r.fingerprint).sort().join('|')),action:'preload',scope:'incremental',source:'automatic',settings:s,resources:chunk,dependencyId});}
    return true;
@@ -161,7 +161,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
      }else await failItems([item.id],safeCode(probe.code),probe.message);continue;
     }
     if(!(probe.edgeCacheTtlSeconds>0)){await failItems([item.id],'ORIGIN_CACHE_DISABLED','源站共享缓存TTL为0，未提交预热');continue;}
-    cacheTtls.set(item.id,Math.min(probe.edgeCacheTtlSeconds,integer(s.config.edgeCacheTtlSeconds,2592000,60,31536000)));selected.push(item);
+    cacheTtls.set(item.id,Math.min(probe.edgeCacheTtlSeconds,integer(s.config.edgeCacheTtlSeconds,31536000,60,31536000)));selected.push(item);
    }
   }
   if(!selected.length)return;

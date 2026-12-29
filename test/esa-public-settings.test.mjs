@@ -2,10 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {esaDefaults,normalizeESASettings} from '../src/esa-config.js';
 
-test('公开缓存默认安全关闭且预设30天，不隐式开放任何私有契约',()=>{
+test('默认自动开放公共媒体长缓存一年并自动预热，不缩成编辑触发',()=>{
  const {config}=normalizeESASettings({});
- assert.equal(config.publicCacheEnabled,false);assert.equal(config.edgeCacheTtlSeconds,2592000);assert.deepEqual(config.publicCacheMediaIds,[]);
- assert.equal(esaDefaults.publicCacheEnabled,false);
+ assert.equal(config.publicCacheEnabled,true);assert.equal(config.autoPreload,true);assert.equal(config.preloadPaused,false);
+ assert.equal(config.edgeCacheTtlSeconds,31536000);assert.equal(config.dailyPreloadLimit,10000);assert.deepEqual(config.publicCacheMediaIds,[]);
+ assert.equal(esaDefaults.publicCacheEnabled,true);assert.equal(esaDefaults.autoPreload,true);assert.equal(esaDefaults.edgeCacheTtlSeconds,31536000);
 });
 
 test('公开图片失效保护默认关闭且只接受布尔值',()=>{
