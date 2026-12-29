@@ -12,7 +12,6 @@ const invalid=(code='ESA_URL_INVALID',message='资源地址不符合本站公开
 const validId=value=>typeof value==='string'&&/^[1-9][0-9]{0,19}$/.test(value)&&BigInt(value)<=maxId;
 const stringId=value=>typeof value==='string'?value:Number.isSafeInteger(value)&&value>0?String(value):'';
 const validVersion=value=>Number.isInteger(Number(value))&&Number(value)>=1&&Number(value)<=maxVersion;
-const availabilityTtlMs=30000,availabilityCache=new WeakMap();
 
 // 这里再次检查精确主机与URL语法；域名确属所选ESA站点由官方站点记录校验负责。
 function domainOrigin(domain){
@@ -79,12 +78,15 @@ const homeQuery="SELECT 'home' AS owner_type,h.id AS owner_id,1 AS owner_version
  * eligible是业务资格；执行器仍必须逐次验证源站与站点的真实缓存能力。
  * bytes为媒体记录的源文件大小；水印/缩略图实际传输大小须以真实响应为准。
  */
-export async function collectESAResources(config,database,auth,settings,{planId}={}){
+export async function collectESAResources(config,database,auth,settings,{planId,mediaId}={}){
  const origin=domainOrigin(settings?.domain);
  if(!validId(stringId(settings?.siteId)))throw invalid('ESA_SITE_REQUIRED','请先选择已验证的ESA站点');
  const target=planId===undefined?null:stringId(planId);
  if(planId!==undefined&&!validId(target))throw invalid('ESA_PLAN_INVALID','方案编号无效');
+ const onlyMedia=mediaId===undefined?null:stringId(mediaId);
+ if(mediaId!==undefined&&!validId(onlyMedia))throw invalid('ESA_MEDIA_INVALID','媒体编号无效');
  if(!database||typeof database.transaction!=='function')throw new TypeError('资源提取需要事务数据库');
+ const withMedia=sql=>onlyMedia?sql.replace(' ORDER BY ',' AND f.id=? ORDER BY '):sql;
  const snapshot=await database.transaction(async tx=>{
   let policy=null,watermarkFailure=config?.watermarkEnabled===true?'WATERMARK_UNAVAILABLE':'WATERMARK_DISABLED';
   if(config?.watermarkEnabled===true&&typeof auth?.watermark?.snapshot==='function'){
@@ -94,16 +96,13 @@ export async function collectESAResources(config,database,auth,settings,{planId}
   // 即使指定方案，也从全局集合选择规范归属；否则共享材料会随查询范围改变增量指纹。
   const rows=[];
   for(const sql of [planQuery,...(target===null?[materialQuery,caseQuery,homeQuery]:[])]){
-   const direct=await tx.query(sql,[]);
+   const direct=await tx.query(withMedia(sql),onlyMedia?[onlyMedia]:[]);
    if(!Array.isArray(direct))throw new TypeError('资源查询结果无效');
    rows.push(...direct);
   }
   return {rows,policy,watermarkFailure};
  });
- const resources=new Map(),available=new Map();
- let fileCache=auth?.media&&typeof auth.media==='object'?availabilityCache.get(auth.media):null;
- const now=Date.now();
- if(auth?.media&&typeof auth.media.businessAvailable==='function'&&(!fileCache||now-fileCache.at>availabilityTtlMs)){fileCache={at:now,values:new Map()};availabilityCache.set(auth.media,fileCache);}
+ const resources=new Map();
  function add(row,{variant,url,bytes,policy,reason,title}){
   const ownerType=String(row.owner_type),owner=stringId(row.owner_id),media=stringId(row.media_id),plan=stringId(row.plan_id);
   const image=row.kind==='image';
@@ -140,18 +139,7 @@ export async function collectESAResources(config,database,auth,settings,{planId}
   if(!image&&config?.watermarkEnabled===true&&!auth?.watermark)continue;
   let reason=image?snapshot.watermarkFailure:null;
   if(image&&!mediaWatermarkEnabled(row))reason='MEDIA_WATERMARK_DISABLED';
-  if(typeof auth?.media?.businessAvailable==='function'){
-   const key=media+':'+row.storage_key+':'+bytes;
-   if(!available.has(key)){
-    if(!fileCache?.values.has(key)){
-     let exists=false;
-     try{exists=await auth.media.businessAvailable({...row,id:media,state:'ready',size_bytes:row.size_bytes});}catch{/* 文件状态不明确时关闭预热资格。 */}
-     fileCache?.values.set(key,exists===true);
-     available.set(key,exists===true);
-    }else available.set(key,fileCache.values.get(key));
-   }
-   if(!available.get(key))reason='MEDIA_FILE_UNAVAILABLE';
-  }
+  // 逐文件打开检查在数万媒体规模下会阻塞采集数分钟；实际可用性由预热前源站HEAD预检与完整正文验收逐项确认。
   const title=typeof row.owner_title==='string'?row.owner_title:typeof row.plan_title==='string'?row.plan_title:'';
   const plain=()=>origin+publicLibraryPath({mediaId:media,ownerType,ownerId:owner,screen:false});
   const screen=()=>origin+publicLibraryPath({mediaId:media,ownerType,ownerId:owner,screen:true});

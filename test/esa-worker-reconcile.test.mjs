@@ -49,7 +49,8 @@ function fixture({current=[],previous=[],autoPreload=false,onCollect,pollBatch=n
   async release(owner){if(state.worker_owner===owner)state.worker_owner=null;},
   async recover(){trace.recoveries++;},
   async settings(){return snapshot();},
-  async syncResources(_tx,s,items){assert.equal(s.config.siteId,siteId);assert.equal(s.config.domain,domain);assert.equal(items,current);trace.syncs++;return previous;},
+  async resourceSnapshot(s){assert.equal(s.config.siteId,siteId);assert.equal(s.config.domain,domain);return previous;},
+  async syncResources(s,items,prev){assert.equal(s.config.siteId,siteId);assert.equal(s.config.domain,domain);assert.equal(items,current);assert.equal(prev,previous);trace.syncs++;},
   async createJob(_tx,job){assert.ok(job.resources.length>0&&job.resources.length<=10000);trace.jobs.push(job);return {id:'fixture-job-'+trace.jobs.length};},
   async log(_tx,_job,code){trace.logs.push(code);},
   async info(){throw Error('本场景不应读取整任务依赖');},
@@ -111,7 +112,7 @@ test('12005条增量预热使用有界集合查询并分块，不逐URL查询历
  const current=Array.from({length:12005},(_,i)=>resource(i+1)),f=fixture({current,autoPreload:true});
  try{
   await f.worker.tick();
-  assert.equal(f.trace.syncs,1);assert.deepEqual(f.trace.jobs.map(j=>j.resources.length),[5000,5000,2005]);
+  assert.equal(f.trace.syncs,1);assert.deepEqual(f.trace.jobs.map(j=>j.resources.length),Array.from({length:24},()=>500).concat(5));
   assert.ok(f.trace.jobs.every(j=>j.action==='preload'&&j.settings.config.siteId===siteId&&j.settings.config.domain===domain));
   const lookups=f.trace.sql.filter(r=>r.sql.startsWith('SELECT DISTINCT i.resource_id,i.fingerprint'));
   assert.equal(lookups.length,13);assert.equal(lookups.reduce((n,r)=>n+r.values[0].length,0),12005);
@@ -124,8 +125,8 @@ test('12005条旧公开URL退出集合时全部分块刷新，不依赖预热历
  const previous=Array.from({length:12005},(_,i)=>{const r=resource(i+1);return {id:r.id,fingerprint:r.fingerprint,metadata:JSON.stringify(r)};}),f=fixture({previous});
  try{
   await f.worker.tick();
-  assert.deepEqual(f.trace.jobs.map(j=>j.resources.length),[5000,5000,2005]);assert.ok(f.trace.jobs.every(j=>j.action==='purge'&&j.source==='automatic'));
-  assert.deepEqual(f.trace.jobs.map(j=>j.dependencyId),[null,'fixture-job-1','fixture-job-2']);
+  assert.deepEqual(f.trace.jobs.map(j=>j.resources.length),Array.from({length:24},()=>500).concat(5));assert.ok(f.trace.jobs.every(j=>j.action==='purge'&&j.source==='automatic'));
+  assert.deepEqual(f.trace.jobs.map(j=>j.dependencyId),[null,...Array.from({length:24},(_,i)=>'fixture-job-'+(i+1))]);
   assert.equal(new Set(f.trace.jobs.flatMap(j=>j.resources.map(r=>r.id))).size,12005);
   assert.equal(f.trace.sql.some(r=>r.sql.includes("j.action='preload'")&&r.sql.includes('i.resource_id=?')),false);
   assert.ok(f.trace.sql.length<10);assert.equal(f.trace.errors.length,0);
@@ -152,9 +153,9 @@ test('多批旧URL刷新完整串链，新URL预热依赖刷新链尾',{timeout:
  const previous=Array.from({length:12005},(_,i)=>{const r=resource(i+1);return {id:r.id,fingerprint:r.fingerprint,metadata:r};});
  const f=fixture({previous,current:[resource(15000)],autoPreload:true});
  try{
-  await f.worker.tick();assert.deepEqual(f.trace.jobs.map(j=>j.action),['purge','purge','purge','preload']);
-  assert.deepEqual(f.trace.jobs.map(j=>j.dependencyId),[null,'fixture-job-1','fixture-job-2','fixture-job-3']);
-  assert.equal(new Set(f.trace.jobs.map(j=>j.operationId)).size,4);
+  await f.worker.tick();assert.deepEqual(f.trace.jobs.map(j=>j.action),Array.from({length:25},()=>'purge').concat('preload'));
+  assert.deepEqual(f.trace.jobs.map(j=>j.dependencyId),[null,...Array.from({length:25},(_,i)=>'fixture-job-'+(i+1))]);
+  assert.equal(new Set(f.trace.jobs.map(j=>j.operationId)).size,26);
  }finally{await f.worker.stop();}
 });
 

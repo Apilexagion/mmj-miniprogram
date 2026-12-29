@@ -49,17 +49,18 @@ export function createESAStore(database){
   // 发出云请求之前已落盘；进程在响应落盘前退出时，不能知道云端是否接受，绝不重发。
   await database.transaction(async tx=>{const rows=await tx.query("SELECT id,job_id FROM esa_cache_batches WHERE state='submitting' FOR UPDATE");for(const b of rows){await tx.query("UPDATE esa_cache_batches SET state='unknown',error_code='SUBMISSION_INTERRUPTED' WHERE id=?",[b.id]);await tx.query("UPDATE esa_cache_items SET state='unknown',error_code='SUBMISSION_INTERRUPTED',error_message='进程在提交确认前退出；结果未知，禁止自动重发' WHERE batch_id=? AND state='submitting'",[b.id]);await log(tx,b.job_id,'SUBMISSION_INTERRUPTED','服务已恢复；上次提交结果未知，保留配额占用并等待核查','warning');}});
  }
-async function syncResources(tx,s,current){
- const previous=await tx.query("SELECT id,url,fingerprint,JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.eligible')) AS eligible FROM esa_cache_resources WHERE site_id=? AND domain=? AND active=1",[s.config.siteId,s.config.domain]);
- const prevById=new Map(previous.map(r=>[r.id,r])),currentIds=new Set(current.map(r=>r.id)),changed=[];
- for(const r of current){const p=prevById.get(r.id);if(!p||p.fingerprint!==r.fingerprint||Boolean(p.eligible==='true')!==Boolean(r.eligible))changed.push(r);}
- // 只写新增或变化行；数万稳定资源的扫描不再产生整表重写与热点锁。
- for(let i=0;i<changed.length;i+=100){const chunk=changed.slice(i,i+100);await tx.query("INSERT INTO esa_cache_resources(id,site_id,domain,url,plan_id,media_id,variant,fingerprint,metadata,active) VALUES ? ON DUPLICATE KEY UPDATE last_success_fingerprint=IF(site_id=VALUES(site_id) AND domain=VALUES(domain),last_success_fingerprint,NULL),last_success_at=IF(site_id=VALUES(site_id) AND domain=VALUES(domain),last_success_at,NULL),site_id=VALUES(site_id),domain=VALUES(domain),plan_id=VALUES(plan_id),media_id=VALUES(media_id),variant=VALUES(variant),fingerprint=VALUES(fingerprint),metadata=JSON_SET(VALUES(metadata),'$.publicIssued',COALESCE(JSON_EXTRACT(metadata,'$.publicIssued'),CAST('false' AS JSON))),active=1,scanned_at=UTC_TIMESTAMP(3)",[chunk.map(r=>[r.id,s.config.siteId,s.config.domain,r.url,r.planId,r.mediaId,r.variant,r.fingerprint,JSON.stringify(r),1])]);}
+async function resourceSnapshot(s){
+ const rows=await database.query("SELECT id,url,fingerprint,JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.eligible')) AS eligible,JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.publicIssued')) AS publicIssued FROM esa_cache_resources WHERE site_id=? AND domain=? AND active=1",[s.config.siteId,s.config.domain]);
+ return rows;
+}
+// 仅更新已登记行；新资源在预热成功或公开发行时写入台账，避免首次部署对数万媒体做集中随机键写入。
+async function syncResources(s,current,previous){
+ const prevById=new Map(previous.map(r=>[r.id,r])),currentIds=new Set(current.map(r=>r.id));
+ for(const r of current){const p=prevById.get(r.id);if(!p||p.fingerprint===r.fingerprint&&Boolean(p.eligible==='true')===Boolean(r.eligible))continue;const metadata=JSON.stringify({...r,publicIssued:p.publicIssued==='true'});await database.query('UPDATE esa_cache_resources SET url=?,plan_id=?,media_id=?,variant=?,fingerprint=?,metadata=?,active=1,last_success_fingerprint=NULL,last_success_at=NULL,scanned_at=UTC_TIMESTAMP(3) WHERE id=? AND site_id=? AND domain=?',[r.url,r.planId,r.mediaId,r.variant,r.fingerprint,metadata,r.id,s.config.siteId,s.config.domain]);}
  const missing=previous.filter(p=>!currentIds.has(p.id)).map(p=>p.id);
- for(let i=0;i<missing.length;i+=500)await tx.query('UPDATE esa_cache_resources SET active=0 WHERE site_id=? AND domain=? AND id IN (?)',[s.config.siteId,s.config.domain,missing.slice(i,i+500)]);
- await tx.query('UPDATE esa_cache_settings SET last_scan_at=UTC_TIMESTAMP(3) WHERE id=1');
- return previous.map(p=>({id:p.id,url:p.url,fingerprint:p.fingerprint,eligible:p.eligible==='true'}));
+ for(let i=0;i<missing.length;i+=500)await database.query('UPDATE esa_cache_resources SET active=0 WHERE site_id=? AND domain=? AND id IN (?)',[s.config.siteId,s.config.domain,missing.slice(i,i+500)]);
+ await database.query('UPDATE esa_cache_settings SET last_scan_at=UTC_TIMESTAMP(3) WHERE id=1');
 }
 async function enrich(current,s){if(!current.length)return [];const rows=[];for(let i=0;i<current.length;i+=500){const chunk=current.slice(i,i+500);rows.push(...await database.query('SELECT id,last_success_fingerprint,last_success_at FROM esa_cache_resources WHERE site_id=? AND domain=? AND id IN (?)',[s.config.siteId,s.config.domain,chunk.map(r=>r.id)]));}const byId=new Map(rows.map(r=>[r.id,r])),since=Date.now()-s.config.edgeCacheTtlSeconds*1000;return current.map(r=>{const previous=byId.get(r.id);return {...r,changed:previous?.last_success_fingerprint!==r.fingerprint||!previous?.last_success_at||new Date(previous.last_success_at).getTime()<=since};});}
- return {database,settings,initialize,log,info,createJob,list,details,pauseJob,lease,release,recover,syncResources,enrich,stamp:esaStamp};
+ return {database,settings,initialize,log,info,createJob,list,details,pauseJob,lease,release,recover,resourceSnapshot,syncResources,enrich,stamp:esaStamp};
 }

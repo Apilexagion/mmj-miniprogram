@@ -6,7 +6,12 @@ import {verifyESAEdge} from './esa-edge-verify.js';
 
 export function createESAWorker({store,vault,providerFactory,collect,originProbe=checkESAOrigin,edgeVerifier=verifyESAEdge,intervalMs=2000}){
  const db=store.database,owner=randomUUID();let timer,running,stopping=false,wakeRequested=true,lastScan=0,scanBlocked=false;
+ // 生产磁盘fsync偶发超过全局查询超时；后台缓存台账事务允许较短等待，避免锁等待误判为扫描故障。
+ const transaction=work=>db.transaction(work,{queryTimeoutMs:8000});
  const integer=(value,fallback,min,max)=>Number.isInteger(value)&&value>=min&&value<=max?value:fallback;
+ // 单批台账写入保持小事务：生产磁盘fsync较慢，大事务提交超过查询超时会导致整次扫描中断。
+ const jobChunk=500;
+ const mediaIdFromUrl=url=>/\/api\/v1\/media\/([1-9][0-9]{0,19})\/content\?/.exec(String(url??''))?.[1]??null;
  const attemptsLimit=config=>integer(config.maxAttempts,3,1,10);
  const retryDelay=attempts=>Math.min(3600,30*2**Math.min(6,Math.max(0,Number(attempts)-1)));
  const paused=(config,job)=>config.preloadPaused===true||Array.isArray(config.pausedPreloadJobs)&&config.pausedPreloadJobs.includes(job.id);
@@ -28,7 +33,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  async function recoverUnknownSubmissions(){
   const batches=await db.query("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown' AND provider_task_id IS NULL AND updated_at<=DATE_SUB(UTC_TIMESTAMP(3),INTERVAL ? SECOND) ORDER BY updated_at LIMIT 20",[UNKNOWN_RECOVERY_SECONDS]);
   for(const b of batches){
-   await db.transaction(async tx=>{
+   await transaction(async tx=>{
     const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_batches WHERE id=? AND state='unknown' AND provider_task_id IS NULL",[b.id]);
     if(!Number(n))return;
     await tx.query("UPDATE esa_cache_items SET state='failed',error_code='SUBMISSION_UNKNOWN_EXPIRED',error_message='提交未取得ESA任务编号，未自动重发；请人工核对云端后重试' WHERE batch_id=? AND state='unknown'",[b.id]);
@@ -39,24 +44,28 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  async function reconcile(s){
   const current=await collect(s.config),map=new Map(current.map(r=>[r.id,r]));
-  return db.transaction(async tx=>{
-   const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return false;
-   const previous=await store.syncResources(tx,s,current),retired=[];
-   // 正常访客或外部任务也可能填充缓存；旧公开URL失效不依赖本模块的预热历史。
-   for(const p of previous){const now=map.get(p.id),old=parseJSON(p.metadata??{}),oldEligible=p.eligible!==undefined?Boolean(p.eligible):Boolean(old.eligible);if(now&&now.fingerprint===p.fingerprint&&Boolean(now.eligible)===oldEligible)continue;
-    retired.push({id:p.id,url:p.url??old.url,fingerprint:p.fingerprint});
-   }
-   let dependencyId=null;
-   // 单列依赖串成完整刷新链；预热依赖链尾，而不是仅等待最后一批独立刷新。
-   for(let offset=0;offset<retired.length;offset+=5000){const chunk=retired.slice(offset,offset+5000),op=stableUUID('invalidate-chain-v1:'+s.config.siteId+':'+chunk.map(r=>r.id+':'+r.fingerprint+':'+(map.get(r.id)?.fingerprint??'removed')).sort().join('|')+':after:'+(dependencyId??''));dependencyId=(await store.createJob(tx,{operationId:op,action:'purge',scope:'resources',source:'automatic',settings:s,resources:chunk,dependencyId})).id;}
-   if(!s.config.autoPreload)return true;
-   const done=new Set();
-   for(let offset=0;offset<current.length;offset+=1000){const ids=current.slice(offset,offset+1000).map(r=>r.id);const rows=await tx.query("SELECT DISTINCT i.resource_id,i.fingerprint FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.resource_id IN (?) AND j.site_id=? AND j.domain=? AND j.action='preload' AND (j.source='automatic' OR i.state IN ('queued','submitting','submitted','unknown','succeeded'))",[ids,s.config.siteId,s.config.domain]);for(const r of rows)done.add(r.resource_id+':'+r.fingerprint);}
-   const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')"),room=Math.max(0,200000-Number(n));
-   const candidates=current.filter(r=>esaResourcePolicy(r,s.config).eligible&&!done.has(r.id+':'+r.fingerprint)).slice(0,room);
-   for(let offset=0;offset<candidates.length;offset+=5000){const chunk=candidates.slice(offset,offset+5000);await store.createJob(tx,{operationId:stableUUID('automatic:'+s.config.siteId+':'+chunk.map(r=>r.id+':'+r.fingerprint).sort().join('|')),action:'preload',scope:'incremental',source:'automatic',settings:s,resources:chunk,dependencyId});}
-   return true;
+  // 先短事务校验版本与租约并读取旧清单；随后的清单写入按批自动提交，刷新/预热任务逐个短事务创建。
+  const previous=await transaction(async tx=>{
+   const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return null;
+   return store.resourceSnapshot(s);
   });
+  if(previous===null)return false;
+  const retired=[];
+  // 正常访客或外部任务也可能填充缓存；旧公开URL失效不依赖本模块的预热历史。
+  for(const p of previous){const now=map.get(p.id),old=parseJSON(p.metadata??{}),oldEligible=p.eligible!==undefined?Boolean(p.eligible):Boolean(old.eligible);if(now&&now.fingerprint===p.fingerprint&&Boolean(now.eligible)===oldEligible)continue;
+   retired.push({id:p.id,url:p.url??old.url,fingerprint:p.fingerprint});
+  }
+  let dependencyId=null;
+  // 单列依赖串成完整刷新链；预热依赖链尾，而不是仅等待最后一批独立刷新。
+  for(let offset=0;offset<retired.length;offset+=jobChunk){const chunk=retired.slice(offset,offset+jobChunk),op=stableUUID('invalidate-chain-v1:'+s.config.siteId+':'+chunk.map(r=>r.id+':'+r.fingerprint+':'+(map.get(r.id)?.fingerprint??'removed')).sort().join('|')+':after:'+(dependencyId??''));const created=await transaction(async tx=>{const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return null;return store.createJob(tx,{operationId:op,action:'purge',scope:'resources',source:'automatic',settings:s,resources:chunk,dependencyId});});if(!created)return false;dependencyId=created.id;}
+  await store.syncResources(s,current,previous);
+  if(!s.config.autoPreload)return true;
+  const done=new Set();
+  for(let offset=0;offset<current.length;offset+=1000){const ids=current.slice(offset,offset+1000).map(r=>r.id);const rows=await db.query("SELECT DISTINCT i.resource_id,i.fingerprint FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.resource_id IN (?) AND j.site_id=? AND j.domain=? AND j.action='preload' AND (j.source='automatic' OR i.state IN ('queued','submitting','submitted','unknown','succeeded'))",[ids,s.config.siteId,s.config.domain]);for(const r of rows)done.add(r.resource_id+':'+r.fingerprint);}
+  const [{n}]=await db.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')"),room=Math.max(0,200000-Number(n));
+  const candidates=current.filter(r=>esaResourcePolicy(r,s.config).eligible&&!done.has(r.id+':'+r.fingerprint)).slice(0,room);
+  for(let offset=0;offset<candidates.length;offset+=jobChunk){const chunk=candidates.slice(offset,offset+jobChunk);const created=await transaction(async tx=>{const locked=await store.settings(tx,true);if(!locked||locked.version!==s.version||locked.worker_owner!==owner)return null;return store.createJob(tx,{operationId:stableUUID('automatic:'+s.config.siteId+':'+chunk.map(r=>r.id+':'+r.fingerprint).sort().join('|')),action:'preload',scope:'incremental',source:'automatic',settings:s,resources:chunk,dependencyId});});if(!created)return false;}
+  return true;
  }
  async function poll(s,provider){
   const batches=await db.query("SELECT b.*,j.action,j.site_id,j.domain FROM esa_cache_batches b JOIN esa_cache_jobs j ON j.id=b.job_id WHERE b.state IN ('submitted','unknown') AND b.provider_task_id IS NOT NULL AND b.next_poll_at<=UTC_TIMESTAMP(3) ORDER BY IF(j.action='purge',0,1),b.next_poll_at LIMIT 1");
@@ -66,25 +75,28 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
   if(!items.length){await db.query("UPDATE esa_cache_batches SET state='succeeded' WHERE id=?",[b.id]);return true;}
   try{
    const results=await provider.describe(b.action,b.site_id,{taskId:b.provider_task_id,urls:items.map(i=>i.url),sentAt:new Date(b.sent_at).toISOString()});
-   const mapped=new Map(results.map(r=>[r.url,{...r}])),verified=new Map();
+   const mapped=new Map(results.map(r=>[r.url,{...r}])),verified=new Map(),successResources=new Map();
    // 官方Complete只表示云任务终态；每轮最多验证一个资源，串行完整GET不占用数据库事务。
    // 尚未轮到正文验证的Complete仍保持submitted，避免同轮大量下载争抢源站带宽。
    if(b.action==='preload'){
-    let checked=false,current;
+    let checked=false,current,scope;
+    const scopedCollect=async(mediaId)=>{const options=mediaId?{mediaId}:undefined;return new Map((await collect(s.config,options)).filter(resource=>esaResourcePolicy(resource,s.config).eligible).map(resource=>[resource.id,resource]));};
     for(const item of items){const result=mapped.get(item.url);if(result?.status!=='succeeded')continue;
      if(checked||stopping){result.status='submitted';continue;}checked=true;
-     current??=new Map((await collect(s.config)).filter(resource=>esaResourcePolicy(resource,s.config).eligible).map(resource=>[resource.id,resource]));
+     current??=await scopedCollect(mediaIdFromUrl(item.url));
      const resource=current.get(item.resource_id);let verification;
      if(!resource||resource.url!==item.url||resource.fingerprint!==item.fingerprint)verification={ok:false,code:'RESOURCE_CHANGED',message:'资源已下架、权限变化或版本更新，未读取旧缓存正文',attempts:[]};
      else{
+      scope={mediaId:resource.mediaId??mediaIdFromUrl(item.url)};
       const probe=await originProbe(resource).catch(()=>({ok:false,code:'ORIGIN_UNAVAILABLE',message:'源站公开表示核验失败，不能确认预热成功'}));
       verification=probe.ok&&probe.edgeCacheTtlSeconds>0?await edgeVerifier(resource,{expected:probe.expected}).catch(()=>({ok:false,code:'EDGE_VERIFICATION_FAILED',message:'边缘完整正文核验失败，未确认预热成功',attempts:[]})):probe.ok?{ok:false,code:'ORIGIN_CACHE_DISABLED',message:'源站共享缓存未开启，未确认预热成功',attempts:[]}:{...probe,attempts:[]};
-      if(verification.ok){const latest=new Map((await collect(s.config)).filter(resource=>esaResourcePolicy(resource,s.config).eligible).map(resource=>[resource.id,resource]));if(latest.get(item.resource_id)?.fingerprint!==item.fingerprint||latest.get(item.resource_id)?.url!==item.url)verification={...verification,ok:false,code:'RESOURCE_CHANGED',message:'正文读取期间资源或公开资格发生变化，不能确认当前版本成功'};}
+      if(verification.ok){const latest=await scopedCollect(scope.mediaId);if(latest.get(item.resource_id)?.fingerprint!==item.fingerprint||latest.get(item.resource_id)?.url!==item.url)verification={...verification,ok:false,code:'RESOURCE_CHANGED',message:'正文读取期间资源或公开资格发生变化，不能确认当前版本成功'};}
      }
+     if(verification.ok&&resource)successResources.set(item.id,resource);
      verified.set(item.id,verification);if(!verification.ok){result.status='failed';result.reasonCode=safeCode(verification.code,'EDGE_VERIFICATION_FAILED');}
     }
    }
-   await db.transaction(async tx=>{
+   await transaction(async tx=>{
     const latest=await store.settings(tx,true);if(!latest||latest.version!==s.version||latest.worker_owner!==owner)return;
     for(const item of items){const result=mapped.get(item.url);if(!result||!['submitted','succeeded','failed'].includes(result.status))continue;
      const unresolved=['ESA_TASK_HISTORY_EXPIRED','ESA_TASK_ID_MISSING','ESA_TASK_STATE_CONFLICT'].includes(result.reasonCode);
@@ -105,7 +117,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
       }
       await store.log(tx,b.job_id,verification.ok?'EDGE_BODY_VERIFIED':'EDGE_BODY_NOT_VERIFIED',label+(verification.ok?'：完整正文长度/强ETag/摘要及快速HIT核验通过':'：'+(verification.message??'完整正文尚未确认就绪')),(verification.ok?'info':'warning'));
      }
-     if(result.status==='succeeded'&&b.action==='preload'&&verification?.ok)await tx.query('UPDATE esa_cache_resources SET last_success_fingerprint=?,last_success_at=UTC_TIMESTAMP(3) WHERE id=? AND fingerprint=? AND active=1',[item.fingerprint,item.resource_id,item.fingerprint]);
+     if(result.status==='succeeded'&&b.action==='preload'&&verification?.ok){const res=successResources.get(item.id);if(res)await tx.query("INSERT INTO esa_cache_resources(id,site_id,domain,url,plan_id,media_id,variant,fingerprint,metadata,active,last_success_fingerprint,last_success_at,scanned_at) VALUES (?,?,?,?,?,?,?,?,?,1,?,UTC_TIMESTAMP(3),UTC_TIMESTAMP(3)) ON DUPLICATE KEY UPDATE url=VALUES(url),plan_id=VALUES(plan_id),media_id=VALUES(media_id),variant=VALUES(variant),fingerprint=VALUES(fingerprint),metadata=JSON_SET(VALUES(metadata),'$.publicIssued',COALESCE(JSON_EXTRACT(metadata,'$.publicIssued'),CAST('false' AS JSON))),active=1,last_success_fingerprint=VALUES(last_success_fingerprint),last_success_at=UTC_TIMESTAMP(3)",[res.id,b.site_id??s.config.siteId,b.domain??s.config.domain,res.url,res.planId??'0',res.mediaId,res.variant,res.fingerprint,JSON.stringify(res),res.fingerprint]);else await tx.query('UPDATE esa_cache_resources SET last_success_fingerprint=?,last_success_at=UTC_TIMESTAMP(3) WHERE id=? AND fingerprint=? AND active=1',[item.fingerprint,item.resource_id,item.fingerprint]);}
      if(result.status==='succeeded'&&b.action==='purge')await tx.query('UPDATE esa_cache_resources SET last_success_fingerprint=NULL,last_success_at=NULL WHERE id=? AND site_id=? AND domain=?',[item.resource_id,b.site_id,b.domain]);
     }
     const states=await tx.query('SELECT state,COUNT(*) n FROM esa_cache_items WHERE batch_id=? GROUP BY state',[b.id]);
@@ -115,7 +127,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
    });
   }catch(e){await db.query('UPDATE esa_cache_batches SET poll_attempts=poll_attempts+1,error_code=?,next_poll_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 60 SECOND) WHERE id=?',[safeCode(e.code),b.id]);}
   // 官方任务可能被历史保留策略清理。未取得终态不能宣布成功，也不能重新预热。
-  if(Date.now()-new Date(b.sent_at).getTime()>3*86400000)await db.transaction(async tx=>{await tx.query("UPDATE esa_cache_items SET state='unknown',error_code='PROVIDER_RESULT_EXPIRED',error_message='超过官方结果核查窗口，终态未知，禁止自动重发' WHERE batch_id=? AND state='submitted'",[b.id]);await tx.query("UPDATE esa_cache_batches SET state='unknown',next_poll_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 DAY) WHERE id=?",[b.id]);});
+  if(Date.now()-new Date(b.sent_at).getTime()>3*86400000)await transaction(async tx=>{await tx.query("UPDATE esa_cache_items SET state='unknown',error_code='PROVIDER_RESULT_EXPIRED',error_message='超过官方结果核查窗口，终态未知，禁止自动重发' WHERE batch_id=? AND state='submitted'",[b.id]);await tx.query("UPDATE esa_cache_batches SET state='unknown',next_poll_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 1 DAY) WHERE id=?",[b.id]);});
   return true;
  }
  async function dependenciesResolved(job,s){
@@ -171,7 +183,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
   const quota=job.action==='preload'?caps.quotas?.preload:caps.quotas?.purge;
   if(!Number.isFinite(quota?.remaining)||!Number.isFinite(quota?.limit30Day)||quota.limit30Day<0||quota.limit30Day>0&&!Number.isFinite(quota?.remaining30Day)){await failItems(selected.map(i=>i.id),'ESA_QUOTA_UNKNOWN','无法确认官方日/月剩余额度，未发送请求');return;}
   let batch;
-  await db.transaction(async tx=>{
+  await transaction(async tx=>{
    const now=await store.settings(tx,true);if(!now||now.version!==s.version||!now.config.workerEnabled)return;
    if(now.worker_owner!==owner||stopping)return;
    // HEAD资格检查在事务外；认领前必须在同一settings排他锁下再次检查持久门。
@@ -207,10 +219,10 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
   if(!batch)return;
   try{
    const result=await provider.submit(job.action,s.config.siteId,selected.map(i=>i.url));if(!result?.taskId)throw Object.assign(Error(),{uncertain:true,code:'ESA_MISSING_TASK_ID'});
-   await db.transaction(async tx=>{await tx.query("UPDATE esa_cache_batches SET state='submitted',provider_task_id=?,provider_request_id=?,next_poll_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 15 SECOND) WHERE id=?",[String(result.taskId),result.requestId??null,batch]);await tx.query("UPDATE esa_cache_items SET state='submitted' WHERE batch_id=? AND state='submitting'",[batch]);await store.log(tx,job.id,'SUBMITTED','ESA已接受任务；等待官方查询确认实际完成');});
+   await transaction(async tx=>{await tx.query("UPDATE esa_cache_batches SET state='submitted',provider_task_id=?,provider_request_id=?,next_poll_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 15 SECOND) WHERE id=?",[String(result.taskId),result.requestId??null,batch]);await tx.query("UPDATE esa_cache_items SET state='submitted' WHERE batch_id=? AND state='submitting'",[batch]);await store.log(tx,job.id,'SUBMITTED','ESA已接受任务；等待官方查询确认实际完成');});
   }catch(e){
    const unknown=e.uncertain!==false,code=safeCode(e.code),retryable=!unknown&&e.retryable===true&&selected.every(i=>Number(i.attempts)+1<s.config.maxAttempts);
-   await db.transaction(async tx=>{await tx.query('UPDATE esa_cache_batches SET state=?,error_code=? WHERE id=?',[unknown?'unknown':'failed',code,batch]);await tx.query('UPDATE esa_cache_items SET state=?,error_code=?,error_message=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND) WHERE batch_id=? AND state IN (\'submitting\',\'submitted\')',[unknown?'unknown':retryable?'queued':'failed',code,unknown?'ESA提交结果未知；保留配额占用，禁止自动重发':retryable?'ESA明确拒绝本次请求，将按退避计划重试':'ESA明确拒绝任务，请核对配置和失败代码',Math.min(3600,30*2**Math.min(6,Number(selected[0].attempts))),batch]);await store.log(tx,job.id,unknown?'SUBMISSION_UNKNOWN':retryable?'RETRY_SCHEDULED':'SUBMISSION_REJECTED',unknown?'网络或确认写入失败，不能确认ESA是否已接受；禁止自动重发':retryable?'官方明确拒绝且可重试，已安排有界退避':'官方明确拒绝，任务失败',unknown?'warning':'error');});
+   await transaction(async tx=>{await tx.query('UPDATE esa_cache_batches SET state=?,error_code=? WHERE id=?',[unknown?'unknown':'failed',code,batch]);await tx.query('UPDATE esa_cache_items SET state=?,error_code=?,error_message=?,next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL ? SECOND) WHERE batch_id=? AND state IN (\'submitting\',\'submitted\')',[unknown?'unknown':retryable?'queued':'failed',code,unknown?'ESA提交结果未知；保留配额占用，禁止自动重发':retryable?'ESA明确拒绝本次请求，将按退避计划重试':'ESA明确拒绝任务，请核对配置和失败代码',Math.min(3600,30*2**Math.min(6,Number(selected[0].attempts))),batch]);await store.log(tx,job.id,unknown?'SUBMISSION_UNKNOWN':retryable?'RETRY_SCHEDULED':'SUBMISSION_REJECTED',unknown?'网络或确认写入失败，不能确认ESA是否已接受；禁止自动重发':retryable?'官方明确拒绝且可重试，已安排有界退避':'官方明确拒绝，任务失败',unknown?'warning':'error');});
   }
  }
  async function tick(){

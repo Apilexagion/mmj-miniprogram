@@ -77,7 +77,7 @@ test('公开方案生成版本化原图与小程序实际使用的screen/封面�
  assert.deepEqual(cover.map(x=>x.url),['https://'+domain+'/api/v1/media/101/content?ownerType=plan&ownerId=17']);
  for(const item of original){assert.equal(item.eligible,true);assert.equal(item.reason,null);assert.equal(item.bytes,1200);assert.equal(item.planVersion,3);assert.equal(item.watermarkVersion,7);assert.equal(item.ownerType,'plan');assert.equal(item.ownerId,'17');assert.equal(item.planId,'17');assert.deepEqual(item.planIds,['17']);assert.equal(item.id,createHash('sha256').update(item.url).digest('hex'));assert.match(item.fingerprint,/^[a-f0-9]{64}$/);}
  for(const item of [...screen,...cover]){assert.equal(item.eligible,true);assert.equal(item.watermarkVersion,7);assert.equal(item.planVersion,3);}
- assert.equal(f.checks.length,2);assert.equal(f.queries.length,4);
+ assert.equal(f.checks.length,0);assert.equal(f.queries.length,4);
  const sql=f.queries.map(q=>q.sql).join('\n');assert.match(sql,/p\.state='normal'/);assert.match(sql,/r\.is_cover=1/);assert.match(sql,/f\.purpose='business'/);assert.match(sql,/f\.state='ready'/);assert.match(sql,/NOT EXISTS\(SELECT 1 FROM media_refs pr/);
 });
 
@@ -116,7 +116,7 @@ test('SQL过滤外再防御排除非公开、非业务、坏格式、坏归属�
  assert.deepEqual(await collect(fixture({plans:[],home:[homeRow({linked_material_id:'9',linked_material_state:'normal',linked_plan_id:'3',linked_plan_state:'normal'})]})).then(x=>x.map(r=>r.url)),['https://'+domain+'/api/v1/media/501/content?ownerType=home&ownerId=55']);
 });
 
-test('水印关闭、缺失或读取失败均使图片失败闭锁，文件不可用不能预热',async()=>{
+test('水印关闭、缺失或读取失败均使图片失败闭锁',async()=>{
  for(const options of [{snapshotError:true},{policy:{...policy,fingerprint:'错误指纹'}},{policy:{...policy,version:0}}]){
   assert.deepEqual(await collect(fixture(undefined,options)),[]);
  }
@@ -125,13 +125,11 @@ test('水印关闭、缺失或读取失败均使图片失败闭锁，文件不�
  const disabled=await collect(fixture(),{},{});assert.deepEqual(disabled,[]);
  const noWatermark=await collect(fixture({plans:[row({watermark_enabled:0})]}));
  assert.ok(noWatermark.length>0&&noWatermark.every(x=>!x.eligible&&x.reason==='MEDIA_WATERMARK_DISABLED'));
- for(const options of [{fileAvailable:false},{fileError:true}])assert.ok((await collect(fixture(undefined,options))).every(x=>!x.eligible&&x.reason==='MEDIA_FILE_UNAVAILABLE'));
 });
 
-test('实际文件检查可选、重复行按精确URL稳定去重且方案过滤只查方案',async()=>{
+test('重复行按精确URL稳定去重且方案过滤只查方案，采集不逐文件阻塞',async()=>{
  const duplicate=row(),f=fixture({plans:[duplicate,{...duplicate}]});
- const result=await collect(f);assert.equal(result.length,3);assert.equal(f.checks.length,1);assert.ok(byVariant(result,'original').every(x=>x.planIds.length===1&&x.planIds[0]==='17'));
- const before=f.checks.length;await collect(f);assert.equal(f.checks.length,before,'30秒内复用同一文件可用性检查结果');
+ const result=await collect(f);assert.equal(result.length,3);assert.equal(f.checks.length,0);assert.ok(byVariant(result,'original').every(x=>x.planIds.length===1&&x.planIds[0]==='17'));
  const f2=fixture({plans:[row()],materials:[materialRow()]});const targeted=await collect(f2,{planId:'17'});assert.equal(f2.queries.length,1);assert.ok(targeted.every(x=>x.ownerType==='plan'));
  const noCheck=fixture();delete noCheck.auth.media.businessAvailable;assert.ok((await collect(noCheck)).every(x=>x.eligible));
 });
