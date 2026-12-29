@@ -158,7 +158,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  async function submit(s,provider){
   const pausedJobs=Array.isArray(s.config.pausedPreloadJobs)&&s.config.pausedPreloadJobs.length?s.config.pausedPreloadJobs:[''];
-  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3) AND (j.action='purge' OR i.url LIKE '%ownerType=plan%')) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(j.action='purge',0,1),IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
+  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3) AND (j.action='purge' OR i.url LIKE '%ownerType=plan%')) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),IF(j.action='purge',0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
   if(job.action==='preload'&&paused(s.config,job))return;
   const items=await db.query("SELECT * FROM esa_cache_items WHERE job_id=? AND state='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY id LIMIT ?",[job.id,job.action==='preload'?1:s.config.batchSize]);if(!items.length)return;
   const ids=items.map(i=>i.id);
