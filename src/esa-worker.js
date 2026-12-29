@@ -158,9 +158,11 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  async function submit(s,provider){
   const pausedJobs=Array.isArray(s.config.pausedPreloadJobs)&&s.config.pausedPreloadJobs.length?s.config.pausedPreloadJobs:[''];
-  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3) AND (j.action='purge' OR i.url LIKE '%ownerType=plan%')) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),IF(j.action='purge',0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
+  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3) AND (j.action='purge' OR i.url LIKE '%ownerType=plan%')) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(j.action='preload',0,1),IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
   if(job.action==='preload'&&paused(s.config,job))return;
-  const items=await db.query("SELECT * FROM esa_cache_items WHERE job_id=? AND state='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY id LIMIT ?",[job.id,job.action==='preload'?1:s.config.batchSize]);if(!items.length)return;
+  // 自动预热任务仅处理方案资源；历史非方案项由后台逐批标记跳过，避免阻塞方案预热队列。
+  const planOnly=job.action==='preload'&&job.source==='automatic';
+  const items=await db.query("SELECT * FROM esa_cache_items WHERE job_id=? AND state='queued' AND next_attempt_at<=UTC_TIMESTAMP(3)"+(planOnly?" AND url LIKE '%ownerType=plan%'":"")+" ORDER BY id LIMIT ?",[job.id,job.action==='preload'?1:s.config.batchSize]);if(!items.length)return;
   const ids=items.map(i=>i.id);
   if(job.site_id!==s.config.siteId||job.domain!==s.config.domain){await failItems(ids,'SETTINGS_CHANGED','站点或域名已变化；禁止向其他站点提交旧任务','skipped');return;}
   const waitPublicMutation=tx=>tx.query("UPDATE esa_cache_items SET error_code='WAITING_PUBLIC_MUTATION',error_message='公开图片变更正在等待旧缓存失效；暂停新预热，刷新继续',next_attempt_at=DATE_ADD(UTC_TIMESTAMP(3),INTERVAL 30 SECOND) WHERE id IN (?) AND state='queued'",[ids]);
