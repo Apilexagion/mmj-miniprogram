@@ -16,6 +16,7 @@ function fixture({action='preload',resources=[resource(1)],verifyResult={ok:true
   if(sql.startsWith("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown'"))return []; // 未知提交回收：本测试不构造超时批次。
   if(sql.startsWith('SELECT * FROM esa_cache_items WHERE batch_id='))return items.filter(item=>['submitted','unknown'].includes(item.state)).map(item=>({...item}));
   if(sql.startsWith('SELECT j.* FROM esa_cache_jobs'))return [];
+  if(sql.startsWith('SELECT i.id FROM esa_cache_items i JOIN esa_cache_jobs j'))return [];
   if(sql.startsWith('UPDATE esa_cache_items SET state=?')){assert(trace.transactionDepth>0);const item=items.find(item=>item.id===values[4]);if(item&&['submitted','unknown'].includes(item.state)){item.state=values[0];item.error_code=values[2];item.error_message=values[3];}return {affectedRows:1};}
   if(sql.startsWith("UPDATE esa_cache_items SET state='queued',next_attempt_at=")){const item=items.find(item=>item.id===values[1]);assert.equal(item.state,'failed');item.state='queued';trace.retryDelay=values[0];return {affectedRows:1};}
   if(sql.startsWith('UPDATE esa_cache_resources SET last_success_fingerprint=NULL')){trace.successClears++;assert(trace.transactionDepth>0);assert.deepEqual(values,[items[0].resource_id,siteId,domain]);return {affectedRows:1};}

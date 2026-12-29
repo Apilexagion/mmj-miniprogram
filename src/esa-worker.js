@@ -6,6 +6,18 @@ import {verifyESAEdge} from './esa-edge-verify.js';
 
 export function createESAWorker({store,vault,providerFactory,collect,originProbe=checkESAOrigin,edgeVerifier=verifyESAEdge,intervalMs=2000}){
  const db=store.database,owner=randomUUID();let timer,running,stopping=false,wakeRequested=true,lastScan=0,scanBlocked=false;
+ // 策略收敛：历史自动预热队列中的非方案条目逐小批标记跳过，避免集中大事务阻塞生产库。
+ let retireCursor=0,retireDone=false;
+ async function retireOutOfScopePreloadItems(){
+  if(retireDone)return;
+  try{
+   const rows=await db.query("SELECT i.id FROM esa_cache_items i JOIN esa_cache_jobs j ON j.id=i.job_id WHERE i.id>? AND j.action='preload' AND j.source='automatic' AND i.state='queued' AND i.url NOT LIKE '%ownerType=plan%' ORDER BY i.id LIMIT 200",[retireCursor]);
+   if(!rows.length){retireDone=true;return;}
+   const ids=rows.map(r=>r.id);
+   await db.query("UPDATE esa_cache_items SET state='skipped',error_code='SCOPE_PLAN_ONLY',error_message='策略调整：仅缓存设计方案资源' WHERE id IN (?) AND state='queued'",[ids]);
+   retireCursor=Math.max(...ids.map(Number));
+  }catch{/* 下轮重试同一游标，不阻断预热主流程 */}
+ }
  // 生产磁盘fsync偶发超过全局查询超时；后台缓存台账事务允许较短等待，避免锁等待误判为扫描故障。
  const transaction=work=>db.transaction(work,{queryTimeoutMs:8000});
  const integer=(value,fallback,min,max)=>Number.isInteger(value)&&value>=min&&value<=max?value:fallback;
@@ -146,7 +158,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
  }
  async function submit(s,provider){
   const pausedJobs=Array.isArray(s.config.pausedPreloadJobs)&&s.config.pausedPreloadJobs.length?s.config.pausedPreloadJobs:[''];
-  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3)) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(j.action='purge',0,1),IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
+  const [job]=await db.query("SELECT j.* FROM esa_cache_jobs j WHERE EXISTS(SELECT 1 FROM esa_cache_items i WHERE i.job_id=j.id AND i.state='queued' AND i.next_attempt_at<=UTC_TIMESTAMP(3) AND (j.action='purge' OR i.url LIKE '%ownerType=plan%')) AND (j.action='purge' OR (?=0 AND j.id NOT IN (?))) ORDER BY IF(j.action='purge',0,1),IF(EXISTS(SELECT 1 FROM esa_cache_items pi WHERE pi.job_id=j.id AND pi.state='queued' AND pi.next_attempt_at<=UTC_TIMESTAMP(3) AND pi.url LIKE '%ownerType=plan%'),0,1),j.created_at,j.id LIMIT 1",[s.config.preloadPaused===true?1:0,pausedJobs]);if(!job)return;
   if(job.action==='preload'&&paused(s.config,job))return;
   const items=await db.query("SELECT * FROM esa_cache_items WHERE job_id=? AND state='queued' AND next_attempt_at<=UTC_TIMESTAMP(3) ORDER BY id LIMIT ?",[job.id,job.action==='preload'?1:s.config.batchSize]);if(!items.length)return;
   const ids=items.map(i=>i.id);
@@ -237,6 +249,7 @@ export function createESAWorker({store,vault,providerFactory,collect,originProbe
     let scanReady=!scanBlocked;
     if(wakeRequested||Date.now()-lastScan>60000){wakeRequested=false;try{scanReady=await reconcile(s);scanBlocked=!scanReady;if(!scanReady)wakeRequested=true;}catch(e){scanReady=false;scanBlocked=true;await alarm(e.code??'ESA_SCAN_FAILED');}lastScan=Date.now();}
     if(!s.config.workerEnabled)return;
+    await retireOutOfScopePreloadItems();
     const provider=providerFactory(await vault.unseal(s.credentials));
     // 查询已提交任务独立于自动预热开关；先查官方状态，再认领下一批。
     await poll(s,provider);if(!stopping&&scanReady)await submit(s,provider);
