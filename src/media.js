@@ -251,8 +251,8 @@ export function createMedia(config,database,auth){
   if(publicOriginal&&(!original||owner!=='plan'))throw missing();
   // 媒体库匿名公开内容沿用现有规范地址：不带任何身份凭据、Range或参数别名，只给规范URL共享缓存头。
   let canonicalLibrary=null;
-  if(!publicOriginal&&!original&&owner!==null&&['plan','material','case','home'].includes(owner)){try{canonicalLibrary=publicLibraryPath({mediaId:target,ownerType:owner,ownerId:String(ownerId),screen});}catch{}}
-  const libraryRequest=!publicOriginal&&!original&&!adminPreview&&!workPreview&&!planPreview&&!cleanPreview&&owner!==null&&['plan','material','case','home'].includes(owner)&&!req.get('cookie')&&!req.get('authorization')&&!own(req.query,'wmv')&&!own(req.headers,'range')&&req.originalUrl===canonicalLibrary;
+  if(!publicOriginal&&!original&&owner==='plan'){try{canonicalLibrary=publicLibraryPath({mediaId:target,ownerType:owner,ownerId:String(ownerId),screen});}catch{}}
+  const libraryRequest=!publicOriginal&&!original&&!adminPreview&&!workPreview&&!planPreview&&!cleanPreview&&owner==='plan'&&Boolean(canonicalLibrary)&&!req.get('cookie')&&!req.get('authorization')&&!own(req.query,'wmv')&&!own(req.headers,'range')&&req.originalUrl===canonicalLibrary;
   // 不接受等价查询串别名：每个可共享对象都必须能被发行登记及精确刷新完整覆盖。
   if(publicOriginal){
    let canonical;try{canonical=publicMediaPath({mediaId:target,planId:ownerId,planVersion:req.query.v,watermarkVersion:req.query.wmv});}catch{throw missing();}

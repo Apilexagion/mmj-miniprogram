@@ -74,7 +74,7 @@ const caseQuery="SELECT 'case' AS owner_type,c.id AS owner_id,c.version AS owner
 const homeQuery="SELECT 'home' AS owner_type,h.id AS owner_id,1 AS owner_version,'normal' AS owner_state,COALESCE(h.custom_title,'') AS owner_title,h.material_id AS linked_material_id,m.state AS linked_material_state,h.plan_id AS linked_plan_id,p.state AS linked_plan_state,h.case_id AS linked_case_id,c.state AS linked_case_state,f.id AS media_id,f.storage_key,f.kind,f.mime_type,f.size_bytes,f.state AS media_state,f.purpose,f.watermark_enabled,r.is_cover FROM home_items h JOIN media_refs r ON r.home_item_id=h.id JOIN media_files f ON f.id=r.media_id LEFT JOIN materials m ON m.id=h.material_id LEFT JOIN design_plans p ON p.id=h.plan_id LEFT JOIN renovation_cases c ON c.id=h.case_id WHERE h.enabled=1 AND ((h.kind='banner' AND h.banner_type='custom') OR (h.kind='module' AND h.cover_source='custom')) AND f.state='ready' AND f.purpose='business' AND NOT EXISTS(SELECT 1 FROM media_refs pr WHERE pr.media_id=f.id AND pr.plan_id IS NOT NULL) ORDER BY h.id,r.sort_order,r.media_id";
 
 /**
- * 自动覆盖媒体库中全部匿名公开内容：方案原图/缩略图/封面、材料、案例、首页及视频。
+ * 仅覆盖设计方案的匿名公开内容：方案原图、缩略图与封面；不缓存材料、案例、首页图片。
  * eligible是业务资格；执行器仍必须逐次验证源站与站点的真实缓存能力。
  * bytes为媒体记录的源文件大小；水印/缩略图实际传输大小须以真实响应为准。
  */
@@ -95,7 +95,7 @@ export async function collectESAResources(config,database,auth,settings,{planId,
   if(policy)watermarkFailure=null;
   // 即使指定方案，也从全局集合选择规范归属；否则共享材料会随查询范围改变增量指纹。
   const rows=[];
-  for(const sql of [planQuery,...(target===null?[materialQuery,caseQuery,homeQuery]:[])]){
+  for(const sql of [planQuery]){
    const direct=await tx.query(withMedia(sql),onlyMedia?[onlyMedia]:[]);
    if(!Array.isArray(direct))throw new TypeError('资源查询结果无效');
    rows.push(...direct);

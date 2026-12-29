@@ -77,25 +77,20 @@ test('公开方案生成版本化原图与小程序实际使用的screen/封面�
  assert.deepEqual(cover.map(x=>x.url),['https://'+domain+'/api/v1/media/101/content?ownerType=plan&ownerId=17']);
  for(const item of original){assert.equal(item.eligible,true);assert.equal(item.reason,null);assert.equal(item.bytes,1200);assert.equal(item.planVersion,3);assert.equal(item.watermarkVersion,7);assert.equal(item.ownerType,'plan');assert.equal(item.ownerId,'17');assert.equal(item.planId,'17');assert.deepEqual(item.planIds,['17']);assert.equal(item.id,createHash('sha256').update(item.url).digest('hex'));assert.match(item.fingerprint,/^[a-f0-9]{64}$/);}
  for(const item of [...screen,...cover]){assert.equal(item.eligible,true);assert.equal(item.watermarkVersion,7);assert.equal(item.planVersion,3);}
- assert.equal(f.checks.length,0);assert.equal(f.queries.length,4);
- const sql=f.queries.map(q=>q.sql).join('\n');assert.match(sql,/p\.state='normal'/);assert.match(sql,/r\.is_cover=1/);assert.match(sql,/f\.purpose='business'/);assert.match(sql,/f\.state='ready'/);assert.match(sql,/NOT EXISTS\(SELECT 1 FROM media_refs pr/);
+ assert.equal(f.checks.length,0);assert.equal(f.queries.length,1);
+ const sql=f.queries.map(q=>q.sql).join('\n');assert.match(sql,/p\.state='normal'/);assert.match(sql,/r\.is_cover=1/);assert.match(sql,/f\.purpose='business'/);assert.match(sql,/f\.state='ready'/);
 });
 
-test('材料、案例、首页与视频纳入媒体库自动缓存并生成匿名公开URL',async()=>{
+test('材料、案例、首页图片与视频不进入自动缓存清单，仅保留设计方案',async()=>{
  const f=fixture({plans:[],materials:[materialRow()],cases:[caseRow()],home:[homeRow()]});
- const result=await collect(f),material=result.filter(x=>x.ownerType==='material'),cases=result.filter(x=>x.ownerType==='case'),home=result.filter(x=>x.ownerType==='home');
- assert.equal(result.length,5);
- assert.deepEqual(material.map(x=>[x.variant,x.url]),[['full','https://'+domain+'/api/v1/media/301/content?ownerType=material&ownerId=33'],['screen','https://'+domain+'/api/v1/media/301/content?ownerType=material&ownerId=33&size=screen']]);
- assert.deepEqual(cases.map(x=>[x.variant,x.url]),[['full','https://'+domain+'/api/v1/media/401/content?ownerType=case&ownerId=44'],['screen','https://'+domain+'/api/v1/media/401/content?ownerType=case&ownerId=44&size=screen']]);
- assert.deepEqual(home.map(x=>[x.variant,x.url]),[['full','https://'+domain+'/api/v1/media/501/content?ownerType=home&ownerId=55']]);
- for(const item of result){assert.equal(item.eligible,true);assert.equal(item.reason,null);assert.equal(item.watermarkVersion,7);assert.equal(item.planId,item.ownerType==='plan'?'17':'0');assert.deepEqual(item.planIds,item.ownerType==='plan'?['17']:[]);}
- assert.equal(byVariant(result,'original').length,0);
+ assert.deepEqual(await collect(f),[]);
+ assert.equal(f.queries.length,1);assert.ok(f.queries[0].sql.includes('FROM design_plans p'));
 });
 
-test('视频按原始mp4直出缓存且无需水印版本',async()=>{
+test('方案视频按原始mp4直出缓存且无需水印版本，材料视频不缓存',async()=>{
  const f=fixture({plans:[row({media_id:'201',kind:'video',mime_type:'video/mp4',is_cover:0,storage_key:'55555555-5555-4555-8555-555555555555.mp4',size_bytes:10000})],materials:[materialRow({media_id:'202',kind:'video',mime_type:'video/mp4',storage_key:'66666666-6666-4666-8666-666666666666.mp4',size_bytes:20000})]});
  const result=await collect(f);
- assert.deepEqual(result.map(x=>[x.ownerType,x.variant,x.kind,x.url]),[['material','video','video','https://'+domain+'/api/v1/media/202/content?ownerType=material&ownerId=33'],['plan','video','video','https://'+domain+'/api/v1/media/201/content?ownerType=plan&ownerId=17']]);
+ assert.deepEqual(result.map(x=>[x.ownerType,x.variant,x.kind,x.url]),[['plan','video','video','https://'+domain+'/api/v1/media/201/content?ownerType=plan&ownerId=17']]);
  for(const item of result){assert.equal(item.watermarkVersion,null);assert.equal(item.eligible,true);}
 });
 
@@ -108,12 +103,12 @@ test('公开DTO与预热清单共用同一个规范原图URL合同而非各自�
 test('SQL过滤外再防御排除非公开、非业务、坏格式、坏归属和越界媒体',async()=>{
  const badPlan=[row({plan_state:'archived'}),row({plan_state:'deleted'}),row({owner_state:'archived'}),row({media_state:'deleted'}),row({purpose:'avatar'}),row({purpose:'unclassified'}),row({owner_id:'18'}),row({owner_type:'draft'}),row({kind:'document',mime_type:'application/pdf'}),row({mime_type:'image/svg+xml'}),row({size_bytes:15000001}),row({media_id:'0'}),row({plan_version:0}),row({storage_key:'../private.jpg'})];
  assert.deepEqual(await collect(fixture({plans:badPlan})),[]);
- const badLibrary=[materialRow({owner_state:'archived'}),materialRow({media_state:'deleted'}),materialRow({purpose:'avatar'}),materialRow({mime_type:'image/gif'}),materialRow({size_bytes:15000001}),caseRow({owner_version:0}),homeRow({linked_material_id:'9',linked_material_state:'deleted'}),homeRow({linked_plan_id:'3',linked_plan_state:'archived'}),homeRow({linked_case_id:'4',linked_case_state:'deleted'})];
- assert.deepEqual(await collect(fixture({plans:[],materials:badLibrary.slice(0,5),cases:badLibrary.slice(5,6),home:badLibrary.slice(6,9)})),[]);
+ const badLibrary=[materialRow({owner_state:'archived'}),materialRow({media_state:'deleted'}),materialRow({purpose:'avatar'}),materialRow({mime_type:'image/gif'}),materialRow({size_bytes:15000001}),caseRow({owner_version:0}),homeRow({linked_plan_id:'3',linked_plan_state:'archived'})];
+ assert.deepEqual(await collect(fixture({plans:[],materials:badLibrary.slice(0,5),cases:badLibrary.slice(5,6),home:badLibrary.slice(6)})),[]);
  assert.deepEqual(await collect(fixture(),{planId:'18'}),[]);
  await assert.rejects(collect(fixture(),{planId:'0'}),{code:'ESA_PLAN_INVALID'});
  await assert.rejects(collectESAResources(config,fixture().db,fixture().auth,{domain}),{code:'ESA_SITE_REQUIRED'});
- assert.deepEqual(await collect(fixture({plans:[],home:[homeRow({linked_material_id:'9',linked_material_state:'normal',linked_plan_id:'3',linked_plan_state:'normal'})]})).then(x=>x.map(r=>r.url)),['https://'+domain+'/api/v1/media/501/content?ownerType=home&ownerId=55']);
+ assert.deepEqual(await collect(fixture({plans:[],home:[homeRow({linked_material_id:'9',linked_material_state:'normal',linked_plan_id:'3',linked_plan_state:'normal'})]})),[]);
 });
 
 test('水印关闭、缺失或读取失败均使图片失败闭锁',async()=>{
@@ -135,14 +130,14 @@ test('重复行按精确URL稳定去重且方案过滤只查方案，采集不�
 });
 
 test('稳定URL指纹不随归属版本变化，源文件与水印变化才触发重新预热',async()=>{
- const first=await collect(fixture({plans:[row()],materials:[materialRow()]})),screen=byVariant(first,'screen').find(x=>x.ownerType==='plan'),material=first.find(x=>x.ownerType==='material'&&x.variant==='full'),original=byVariant(first,'original')[0];
+ const first=await collect(fixture({plans:[row()],materials:[materialRow()]})),screen=byVariant(first,'screen').find(x=>x.ownerType==='plan'),original=byVariant(first,'original')[0];
+ assert.equal(first.some(x=>x.ownerType==='material'),false,'材料资源不纳入');
  const next=await collect(fixture({plans:[row({plan_version:4,owner_version:4})],materials:[materialRow({owner_version:9,owner_title:'改标题'})]}));
  assert.notEqual(original.fingerprint,byVariant(next,'original')[0].fingerprint,'版本化原图地址与指纹随方案版本更新');
  assert.equal(screen.fingerprint,byVariant(next,'screen').find(x=>x.ownerType==='plan').fingerprint,'方案编辑不重复失效稳定缩略图');
- assert.equal(material.fingerprint,next.find(x=>x.ownerType==='material'&&x.variant==='full').fingerprint,'材料编辑不重复失效稳定图片');
  for(const patch of [{storage_key:'other.jpg'},{size_bytes:1201}]){
-  const changed=await collect(fixture({plans:[row()],materials:[materialRow(patch)]}));
-  assert.notEqual(material.fingerprint,changed.find(x=>x.ownerType==='material'&&x.variant==='full').fingerprint);
+  const changed=await collect(fixture({plans:[row(patch)]}));
+  assert.notEqual(screen.fingerprint,byVariant(changed,'screen').find(x=>x.ownerType==='plan').fingerprint);
  }
  const changedPolicy={version:8,templateHash:'b'.repeat(64),fingerprint:'watermark-v8-'+'b'.repeat(64)};
  const policyChanged=await collect(fixture({plans:[row()]},{policy:changedPolicy}));
