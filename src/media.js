@@ -10,7 +10,7 @@ import {pipeline} from 'node:stream/promises';
 import {Readable} from 'node:stream';
 import {validateMedia} from './media-validation.js';
 import {protectedMediaSQL,requirePlanAccess,publicPlanSQL} from './plan-access.js';
-import {publicMediaPath,publicLibraryPath,publicMediaCacheControl} from './public-media.js';
+import {publicMediaPath,publicLibraryPath,publicMediaCacheControl,planOriginalScope,planSourceOriginalScope,libraryScope} from './public-media.js';
 import {mediaWatermarkEnabled} from './media-watermark-policy.js';
 import {MEDIA_ROLES,requireDesignerMediaEnabled,designerMediaScopeSQL,assertDesignerMediaAccess,assertWorkResourceUnused} from './designer-media-access.js';
 import {W,M,createContentTools,contentType,own,keys,id,integer,text,like,invalid,missing,conflict,failure,mapped} from './content-common.js';
@@ -351,8 +351,10 @@ export function createMedia(config,database,auth){
     const cleanGrant=cleanPreview?await auth.watermark.cleanAccess(tx,actor):null;
     if(cleanPreview&&!cleanGrant?.allowed)throw failure(403,'CLEAN_IMAGE_FORBIDDEN','当前账号没有有效的无水印查看权限');
     const file=await mediaPath(cfg.dir,f.storage_key);handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);const s=await handle.stat();if(!s.isFile()||s.size!==Number(f.size_bytes))throw adminPreview?failure(404,'MEDIA_FILE_INVALID','媒体文件与记录不一致，请联系管理员核对'):missing();
-    const publicRepresentation=config.watermarkEnabled===true&&mediaWatermarkEnabled(f)&&publicOriginal&&original&&owner==='plan'&&publicPlanImage&&!coverPreview&&!screen&&Boolean(watermarkSnapshot)&&!cleanPreview&&!adminPreview&&!workPreview;
-    const publicLibrary=libraryRequest&&!actor&&(f.kind==='image'?(config.watermarkEnabled===true&&mediaWatermarkEnabled(f)&&Boolean(watermarkSnapshot)&&['image/jpeg','image/png','image/webp'].includes(f.mime_type)):f.kind==='video'&&f.mime_type==='video/mp4');
+    // 自带水印图片（watermark_enabled=0，上传时显式关闭服务端叠加）同样属于方案公开内容：
+    // 它仍经像素重编码去除EXIF/XMP/IPTC，只是不叠加服务端水印；公开资格由方案公开、匿名规范URL与精确引用共同约束。
+    const publicRepresentation=config.watermarkEnabled===true&&publicOriginal&&original&&owner==='plan'&&publicPlanImage&&!coverPreview&&!screen&&Boolean(watermarkSnapshot)&&!cleanPreview&&!adminPreview&&!workPreview;
+    const publicLibrary=libraryRequest&&!actor&&(f.kind==='image'?(config.watermarkEnabled===true&&Boolean(watermarkSnapshot)&&['image/jpeg','image/png','image/webp'].includes(f.mime_type)):f.kind==='video'&&f.mime_type==='video/mp4');
     if(publicRepresentation&&!req.get('range'))await auth.esaCache?.registerPublic?.(tx,{mediaId:target,planId:ownerId,planVersion:req.query.v,watermarkVersion:String(watermarkSnapshot.version)});
     entry={key:randomUUID(),mediaId:target,customerId,accountId:actor?String(actor.id):null,owners:streamOwners,res,cancelled:false,clean:cleanPreview,public:publicRepresentation||publicLibrary};streams.set(entry.key,entry);
     if(cleanGrant?.endsAt){
@@ -398,9 +400,10 @@ export function createMedia(config,database,auth){
    }
    const size=derived?.length??s.size;
    // 资格、精确引用、当前水印和文件检查均已完成，强校验符绑定实际交付像素。
-   const etag=publicRepresentation?'"plan-watermarked-sha256-v2-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"':publicLibrary?(f.kind==='video'?'"media-file-v1-'+target+'-'+s.size+'-'+Math.trunc(s.mtimeMs)+'"':'"media-sha256-v1-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"'):derivedEtag;
+   const sourcePublic=publicRepresentation&&!mediaWatermarkEnabled(f);
+   const etag=publicRepresentation?'"'+(sourcePublic?'plan-source-sha256-v2-':'plan-watermarked-sha256-v2-')+target+'-'+createHash('sha256').update(derived).digest('hex')+'"':publicLibrary?(f.kind==='video'?'"media-file-v1-'+target+'-'+s.size+'-'+Math.trunc(s.mtimeMs)+'"':'"media-sha256-v1-'+target+'-'+createHash('sha256').update(derived).digest('hex')+'"'):derivedEtag;
    res.set({'Cache-Control':publicCacheable?publicMediaCacheControl(publicPolicy):'private, no-store','X-Content-Type-Options':'nosniff','Content-Type':small?'image/jpeg':f.mime_type,'Content-Disposition':'inline','Accept-Ranges':'bytes','ETag':etag});
-   if(publicCacheable){res.removeHeader('Vary');res.removeHeader('Last-Modified');res.set('X-MMJ-Cache-Scope',publicRepresentation?'public-watermarked-plan-original':'public-media-library');}
+   if(publicCacheable){res.removeHeader('Vary');res.removeHeader('Last-Modified');res.set('X-MMJ-Cache-Scope',publicRepresentation?(sourcePublic?planSourceOriginalScope:planOriginalScope):libraryScope);}
    else{res.set('Vary','Authorization, Cookie');if(publicRepresentation)res.removeHeader('Last-Modified');else res.set('Last-Modified',s.mtime.toUTCString());}
    const ifNoneMatch=req.get('if-none-match');
    if(publicCacheable&&typeof ifNoneMatch==='string'&&ifNoneMatch.length<=2048&&ifNoneMatch.split(',').some(value=>{const tag=value.trim();return tag===etag||tag==='W/'+etag||tag==='*';})){res.status(304).end();return;}

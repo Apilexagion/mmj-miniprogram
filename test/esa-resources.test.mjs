@@ -118,8 +118,10 @@ test('水印关闭、缺失或读取失败均使图片失败闭锁',async()=>{
  assert.deepEqual(await collect(fixture({materials:[materialRow()]},{policy:null})),[]);
  const missing=fixture();delete missing.auth.watermark;assert.deepEqual(await collect(missing),[]);
  const disabled=await collect(fixture(),{},{});assert.deepEqual(disabled,[]);
- const noWatermark=await collect(fixture({plans:[row({watermark_enabled:0})]}));
- assert.ok(noWatermark.length>0&&noWatermark.every(x=>!x.eligible&&x.reason==='MEDIA_WATERMARK_DISABLED'));
+ const noWatermark=await collect(fixture({plans:[row({watermark_enabled:0})]})),watermarked=await collect(fixture({plans:[row({watermark_enabled:1})]}));
+ assert.ok(noWatermark.length>0&&noWatermark.every(x=>x.eligible&&x.reason===null),'自带水印方案图仍纳入公开缓存资格');
+ assert.deepEqual(noWatermark.map(x=>x.url),watermarked.map(x=>x.url),'自带水印与叠加水印共用规范URL合同');
+ assert.notEqual(noWatermark[0].fingerprint,watermarked[0].fingerprint,'自带水印源图与叠加水印表示以指纹区分以便重新预热');
 });
 
 test('重复行按精确URL稳定去重且方案过滤只查方案，采集不逐文件阻塞',async()=>{

@@ -96,15 +96,21 @@ test('视频上传不保存关闭水印，旧视频上传继续默认1且DTO不�
  const enabled=await f.upload([],{bytes:video,name:'choice.mp4',mime:'video/mp4'});assert.equal(enabled.status,201,JSON.stringify(json(enabled)));assert.equal(f.state.uploads[0].watermark_enabled,1);assert.equal(Object.hasOwn(json(enabled).data,'watermarkEnabled'),false);
 });
 
-test('关闭系统水印的规范原图可读取但不共享、不预热登记，去元数据且源文件保持',async t=>{
- const f=await fixture(t),response=await f.request();privateOriginal(response);assert.equal(response.headers['x-mmj-media-protection'],'original');assert.equal(response.headers['x-mmj-watermark-version'],undefined);assert.equal(f.state.renders,0);assert.equal(f.state.registrations.length,0);
+test('自带水印方案图（关闭服务端叠加）的规范原图可公开共享并预热登记，去元数据且源文件保持',async t=>{
+ const f=await fixture(t),response=await f.request();
+ assert.equal(response.status,200);assert.equal(response.headers['cache-control'],'public, max-age=0, s-maxage=2592000, must-revalidate');assert.equal(response.headers.vary,undefined);assert.equal(response.headers['x-mmj-cache-scope'],'public-source-plan-original');assert.equal(response.headers['x-mmj-media-protection'],'original');assert.equal(response.headers['x-mmj-watermark-version'],undefined);assert.equal(response.headers.etag,'"plan-source-sha256-v2-154-'+hash(response.body)+'"');assert.equal(f.state.renders,0);assert.deepEqual(f.state.registrations,[{mediaId:'154',planId:'17',planVersion:'1',watermarkVersion:'7'}]);
  const metadata=await sharp(response.body).metadata();assert.equal(metadata.width,1600);assert.equal(metadata.height,1000);assert.equal(metadata.exif,undefined);assert.equal(metadata.xmp,undefined);assert.equal(metadata.iptc,undefined);assert.deepEqual(await sharp(response.body).raw().toBuffer(),await sharp(f.input).raw().toBuffer());assert.deepEqual(await readFile(path.join(f.root,key)),f.input);
- const conditional=await f.request(publicPath,{headers:{'If-None-Match':response.headers.etag}});privateOriginal(conditional);assert.deepEqual(conditional.body,response.body);
+ const conditional=await f.request(publicPath,{headers:{'If-None-Match':response.headers.etag}});assert.equal(conditional.status,304);assert.equal(conditional.body.length,0);
+ for(const headers of [{Cookie:'fixture-admin=1',Authorization:'Bearer synthetic'},{Range:'bytes=0-31'}]){const r=await f.request(publicPath,{headers});if(headers.Range)privateOriginal(r,206);else assert.equal(r.headers['cache-control'],response.headers['cache-control']);}
 });
 
-test('关闭水印的封面与screen继续生成正确缩略图、后台和设计师读取策略一致',async t=>{
+test('自带水印方案图的封面与screen公开共享且生成正确缩略图、后台和设计师读取策略一致',async t=>{
  const f=await fixture(t),base='/api/v1/media/154/content?ownerType=plan&ownerId=17';
- for(const [url,width]of [[base,480],[base+'&size=screen',1280],['/api/v1/admin/media/154/preview',1600],['/api/v1/admin/contents/plans/17/media/154/preview',1600],['/api/v1/admin/designer/media/154/preview?draftId=23',1600]]){
+ for(const [url,width]of [[base,480],[base+'&size=screen',1280]]){
+  const response=await f.request(url);assert.equal(response.status,200);assert.equal(response.headers['cache-control'],'public, max-age=0, s-maxage=2592000, must-revalidate');assert.equal(response.headers.vary,undefined);assert.equal(response.headers['x-mmj-cache-scope'],'public-media-library');assert.equal(response.headers['x-mmj-media-protection'],'original');assert.equal(response.headers.etag,'"media-sha256-v1-154-'+hash(response.body)+'"');const metadata=await sharp(response.body).metadata();assert.equal(metadata.width,width);assert.equal(metadata.exif,undefined);
+  for(const headers of [{Cookie:'fixture-admin=1'},{Authorization:'Bearer synthetic'},{Range:'bytes=0-31'}])privateOriginal(await f.request(url,{headers}),headers.Range?206:200);
+ }
+ for(const [url,width]of [['/api/v1/admin/media/154/preview',1600],['/api/v1/admin/contents/plans/17/media/154/preview',1600],['/api/v1/admin/designer/media/154/preview?draftId=23',1600]]){
   const response=await f.request(url);privateOriginal(response);assert.equal(response.headers['x-mmj-media-protection'],'original');const metadata=await sharp(response.body).metadata();assert.equal(metadata.width,width);assert.equal(metadata.exif,undefined);
  }
  assert.equal(f.state.renders,0);
@@ -118,10 +124,10 @@ test('关闭水印保持精确方案/引用/设计师范围及独立无水印授
  assert.equal(f.state.registrations.length,0);
 });
 
-test('原图策略Range/HEAD维持私有头并隔离ETag，历史字段缺省继续水印共享',async t=>{
+test('自带水印原图Range维持私有头并隔离ETag，切换叠加水印后隔离ETag且历史字段缺省继续水印共享',async t=>{
  const f=await fixture(t),first=await f.request(),ranged=await f.request(publicPath,{headers:{Range:'bytes=0-31','If-Range':first.headers.etag}});privateOriginal(ranged,206);assert.deepEqual(ranged.body,first.body.subarray(0,32));
- const head=await f.request(publicPath,{method:'HEAD'});privateOriginal(head);assert.equal(head.headers.etag,first.headers.etag);assert.equal(head.body.length,0);
- f.source.watermark_enabled=1;const marked=await f.request();assert.equal(marked.status,200);assert.equal(marked.headers['x-mmj-media-protection'],'watermarked');assert.notEqual(marked.headers.etag,first.headers.etag);assert.notDeepEqual(marked.body,first.body);assert.equal(f.state.registrations.length,1);
+ const head=await f.request(publicPath,{method:'HEAD'});assert.equal(head.status,200);assert.equal(head.headers['cache-control'],'public, max-age=0, s-maxage=2592000, must-revalidate');assert.equal(head.headers.etag,first.headers.etag);assert.equal(head.body.length,0);
+ f.source.watermark_enabled=1;const marked=await f.request();assert.equal(marked.status,200);assert.equal(marked.headers['x-mmj-media-protection'],'watermarked');assert.equal(marked.headers['x-mmj-cache-scope'],'public-watermarked-plan-original');assert.notEqual(marked.headers.etag,first.headers.etag);assert.notDeepEqual(marked.body,first.body);
  delete f.source.watermark_enabled;const historical=await f.request();assert.equal(historical.headers['x-mmj-media-protection'],'watermarked');assert.deepEqual(historical.body,marked.body);assert.equal(historical.headers['cache-control'],'public, max-age=0, s-maxage=2592000, must-revalidate');
 });
 
@@ -138,8 +144,8 @@ test('媒体DTO逐图返回选择，缺失字段默认true，视频不附加图�
  const dto=await contentMediaDTO({query:async()=>{throw Error('不应重新查询预加载数据');}},'plans','17',true,rows,true,1,{snapshot:async()=>({version:7})});assert.equal(dto.cover.watermarkEnabled,false);assert.deepEqual(dto.media.map(item=>item.watermarkEnabled),[false,true,undefined]);assert.equal(dto.media[0].originalUrl,'/api/v1/media/1/content?ownerType=plan&ownerId=17&size=original&public=1&v=1&wmv=7');
 });
 
-test('ESA收集器排除关闭水印图资格，开启/历史图片指纹与资格保持',async()=>{
+test('ESA收集器接受自带水印方案图资格，开启/历史图片指纹与资格保持',async()=>{
  const policy={version:7,templateHash:'a'.repeat(64),fingerprint:'watermark-v7-'+'a'.repeat(64)},base={plan_id:'17',plan_title:'虚构方案',plan_version:1,plan_state:'normal',media_id:'154',storage_key:key,kind:'image',mime_type:'image/png',size_bytes:1200,media_state:'ready',purpose:'business',is_cover:1,owner_type:'plan',owner_id:'17',owner_version:1,owner_state:'normal'};
  async function collect(choice){return (await collectESAResources({watermarkEnabled:true},{transaction:async work=>work({query:async sql=>{assert.match(sql,/f\.watermark_enabled/);return [{...base,...(choice===undefined?{}:{watermark_enabled:choice})}];}})},{watermark:{snapshot:async()=>policy},media:{businessAvailable:async()=>true}},{domain:'esa-fixture.example.com',siteId:'183889904230616'}))[0];}
- const old=await collect(),enabled=await collect(1),disabled=await collect(0);assert.equal(old.eligible,true);assert.equal(enabled.eligible,true);assert.equal(enabled.fingerprint,old.fingerprint);assert.equal(disabled.eligible,false);assert.equal(disabled.reason,'MEDIA_WATERMARK_DISABLED');assert.notEqual(disabled.fingerprint,old.fingerprint);assert.equal(disabled.url,old.url);
+ const old=await collect(),enabled=await collect(1),disabled=await collect(0);assert.equal(old.eligible,true);assert.equal(enabled.eligible,true);assert.equal(enabled.fingerprint,old.fingerprint);assert.equal(disabled.eligible,true);assert.equal(disabled.reason,null);assert.notEqual(disabled.fingerprint,old.fingerprint);assert.equal(disabled.url,old.url);
 });

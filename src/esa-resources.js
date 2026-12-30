@@ -138,7 +138,9 @@ export async function collectESAResources(config,database,auth,settings,{planId,
   if(image&&!policy)continue;
   if(!image&&config?.watermarkEnabled===true&&!auth?.watermark)continue;
   let reason=image?snapshot.watermarkFailure:null;
-  if(image&&!mediaWatermarkEnabled(row))reason='MEDIA_WATERMARK_DISABLED';
+  // 自带水印图片（watermark_enabled=0，上传时关闭服务端叠加）属于合法方案公开内容，
+  // 仍纳入公开缓存资格；指纹保留 watermarkEnabled:false 以区分同一URL下的源图与叠加水印表示。
+
   // 逐文件打开检查在数万媒体规模下会阻塞采集数分钟；实际可用性由预热前源站HEAD预检与完整正文验收逐项确认。
   const title=typeof row.owner_title==='string'?row.owner_title:typeof row.plan_title==='string'?row.plan_title:'';
   const plain=()=>origin+publicLibraryPath({mediaId:media,ownerType,ownerId:owner,screen:false});

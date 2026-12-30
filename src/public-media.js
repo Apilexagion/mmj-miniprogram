@@ -5,6 +5,7 @@ const version=value=>typeof value==='number'&&Number.isInteger(value)?String(val
 const validVersion=value=>typeof value==='string'&&/^[1-9][0-9]{0,9}$/.test(value)&&Number(value)<=maxVersion;
 const stringId=value=>typeof value==='number'&&Number.isSafeInteger(value)?String(value):value;
 export const planOriginalScope='public-watermarked-plan-original';
+export const planSourceOriginalScope='public-source-plan-original';
 export const libraryScope='public-media-library';
 export const libraryOwners=Object.freeze(['plan','material','case','home']);
 export const libraryScreenOwners=Object.freeze(['plan','material','case']);
