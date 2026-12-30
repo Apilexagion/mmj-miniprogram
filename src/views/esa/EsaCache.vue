@@ -47,7 +47,7 @@ useFlash(requestError,notice);
 const requestTrace=computed(()=>trace.value||settingsRequest.requestId.value||resourceRequest.requestId.value||jobsRequest.requestId.value||planRequest.requestId.value);
 const stateName=state=>esaStateNames[state]||state||'未确认';
 const actionName=action=>action==='purge'?'刷新':'添加缓存（预热）';
-const resourceReason=reason=>({PUBLIC_CACHE_DISABLED:'公开共享缓存尚未开启',PUBLIC_CACHE_OUTSIDE_SCOPE:'尚未纳入已启用的公开缓存范围',MEDIA_WATERMARK_DISABLED:'媒体未启用公开水印，不进入公开缓存',MEDIA_FILE_UNAVAILABLE:'源文件不可用或超过公开缓存大小上限',WATERMARK_UNAVAILABLE:'水印快照尚未就绪'}[reason]||reason);
+const resourceReason=reason=>({PUBLIC_CACHE_DISABLED:'公开共享缓存尚未开启',PUBLIC_CACHE_OUTSIDE_SCOPE:'尚未纳入已启用的公开缓存范围',MEDIA_WATERMARK_DISABLED:'历史排除项（自带水印方案图现已纳入公开缓存，重新同步后清除）',MEDIA_FILE_UNAVAILABLE:'源文件不可用或超过公开缓存大小上限',WATERMARK_UNAVAILABLE:'水印快照尚未就绪'}[reason]||reason);
 const tagType=state=>state==='succeeded'||state==='completed'?'success':state==='failed'?'danger':['unknown','partial','partial_failed','blocked'].includes(state)?'warning':'info';
 const uncertainWrite=error=>['TIMEOUT','NETWORK_ERROR','INVALID_RESPONSE','INVALID_ESA','ESA_WRITE_UNKNOWN'].includes(error.code);
 const quota=value=>value===null||value===undefined?'未确认':Number.isSafeInteger(value)?String(value):'未确认';
@@ -240,7 +240,7 @@ if(authorized.value){loadSettings();loadResources();loadPlans();loadJobs();}
 
 <template><AdminLayout>
  <div class="page-title"><div><h1>ESA 缓存管理</h1><p class="page-subtitle">管理公开静态资源的添加缓存（预热）、刷新与实际任务进度。</p></div><el-tag type="info">仅超级管理员</el-tag></div>
- <el-alert title="默认自动缓存设计方案的匿名公开内容（原图、缩略图与封面，含已有及新增），边缘缓存一年；材料、案例、首页图片不缓存。带身份、后台预览、未启用公开水印或无资格的资源始终私有。任务提交成功不代表已缓存或提速。" type="info" :closable="false" show-icon/>
+ <el-alert title="默认自动缓存设计方案的匿名公开内容（原图、缩略图与封面，含已有及新增；自带水印图片同样纳入），边缘缓存一年；材料、案例、首页图片不缓存。带身份、后台预览或无资格的资源始终私有。任务提交成功不代表已缓存或提速。" type="info" :closable="false" show-icon/>
  <section v-if="snapshot?.publicMutation" class="esa-uncertain" role="alert"><h2>公开缓存失效准备尚未结束</h2><p>相关业务修改尚未保存，公开图片暂不重新回源填充。请查看刷新任务；全部成功后，回原编辑页面用保留的草稿重新保存，系统会再次校验业务版本及权限，不会自动提交修改。</p><p class="trace">失效任务：{{snapshot.publicMutation.jobId}} · 建立于{{beijingTime(snapshot.publicMutation.createdAt)}}</p><div class="row-actions"><el-button :disabled="unavailable" @click="openDetail({id:snapshot.publicMutation.jobId})">查看失效任务</el-button><el-button :disabled="unavailable" :loading="busy==='cancel-mutation'" @click="cancelPublicMutation">取消失效准备</el-button></div></section>
  <section v-if="pendingOperation" class="esa-uncertain" role="alert"><h2>操作结果待核对</h2><p>{{beijingTime(pendingOperation.createdAt)}} 发起的{{esaScopeNames[pendingOperation.scope]}}{{actionName(pendingOperation.action)}}请求尚未确认，已暂停本页新提交。</p><p class="trace">操作标识：{{pendingOperation.operationId}}</p><div class="row-actions"><el-button :disabled="unavailable" @click="tab='jobs';loadJobs()">核对任务列表</el-button><el-button :disabled="unavailable||!pendingChecked" @click="acknowledgePending">已核对，允许新的操作</el-button></div></section>
  <el-tabs v-model="tab" class="esa-tabs">
