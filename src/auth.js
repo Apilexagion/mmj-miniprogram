@@ -21,7 +21,8 @@ export function lanAdminOrigins(value=''){
 export function proxyHttpsOrigins(value=''){
  return value.split(',').map(v=>v.trim()).filter(Boolean).map(v=>{let u;try{u=new URL(v);}catch{throw error(503,'AUTH_NOT_CONFIGURED','后台HTTPS代理来源配置无效');}if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash||u.origin!==v)throw error(503,'AUTH_NOT_CONFIGURED','后台HTTPS代理必须使用明确的HTTPS来源');return u.origin;});
 }
-const publicUser=a=>({id:String(a.id),role:a.role,status:a.status,displayName:a.display_name,accountCode:a.account_code,...(a.role==='customer'?{}:{loginName:a.login_name,mustChangePassword:Boolean(a.must_change_password)})});
+// 小程序加权标记（查看设计方案）随微信登录和 /me 返回，供客户端判定「首页/灵感」可见性。
+const publicUser=a=>({id:String(a.id),role:a.role,status:a.status,displayName:a.display_name,accountCode:a.account_code,...(a.role==='customer'?{canViewDesigns:Boolean(a.can_view_designs)}:{loginName:a.login_name,mustChangePassword:Boolean(a.must_change_password)})});
 const invalid=()=>error(400,'INVALID_INPUT','请求参数无效');
 function objectBody(body,keys){if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!keys.includes(k)))throw invalid();}
 function settings(raw={}) {

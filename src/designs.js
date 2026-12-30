@@ -77,6 +77,7 @@ export function createDesigns(config,database,auth){
    if(req.get('if-match')!==accessStamp(a,g))throw failure(412,'VERSION_CONFLICT','客户授权状态已变化，请重新查找');
    let version=Number(g?.version??0);if(Boolean(g?.enabled)!==req.body.authorized){if(version===4294967295)throw conflict('授权版本已达上限');version++;
     await tx.query('INSERT INTO customer_design_access(account_id,enabled,version,granted_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled),version=VALUES(version),granted_by=VALUES(granted_by),granted_at=UTC_TIMESTAMP(3)',[a.id,req.body.authorized?1:0,version,actor.id]);
+    await tx.query('UPDATE accounts SET can_view_designs=? WHERE id=?',[req.body.authorized?1:0,a.id]);
     await audit(tx,req,actor,'designs.access.change','accounts',String(a.id),{scope:'all_plans',authorized:req.body.authorized});
    }return {accountId:String(a.id),data:{scope:'all_plans',accountCode:req.body.accountCode,authorized:req.body.authorized},etag:accessStamp(a,{version})};
   });auth.media?.revokeCustomer(result.accountId);res.set({'ETag':result.etag,'Cache-Control':'private, no-store'});ok(res,result.data);

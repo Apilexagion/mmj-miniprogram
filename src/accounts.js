@@ -6,10 +6,10 @@ import { M, failure, invalid, conflict, own, keys, id, text, like, mapped, creat
 
 const roles=['customer','employee','admin','super_admin','designer'],statuses=['active','disabled'];
 // 查询与响应只取管理必需字段，不读取微信身份或密码摘要。
-const columns='id,account_code,role,status,login_name,display_name,must_change_password,created_at,updated_at';
+const columns='id,account_code,role,status,login_name,display_name,must_change_password,can_view_designs,created_at,updated_at';
 const forbidden=()=>failure(403,'FORBIDDEN','无权执行此账号操作');
 const absent=()=>failure(404,'NOT_FOUND','账号不存在或不可访问');
-function dto(row){return {id:String(row.id),accountCode:row.account_code,role:row.role,status:row.status,displayName:row.display_name,loginName:row.login_name,mustChangePassword:Boolean(row.must_change_password),createdAt:new Date(row.created_at).toISOString()};}
+function dto(row){return {id:String(row.id),accountCode:row.account_code,role:row.role,status:row.status,displayName:row.display_name,loginName:row.login_name,mustChangePassword:Boolean(row.must_change_password),canViewDesigns:Boolean(row.can_view_designs),createdAt:new Date(row.created_at).toISOString()};}
 // 既定账号表没有version列；强制If-Match比较非敏感管理快照。
 const etag=row=>'"account-'+createHash('sha256').update(JSON.stringify([dto(row),new Date(row.updated_at).toISOString()])).digest('hex')+'"';
 const visible=(actor,row)=>actor.role==='super_admin'||['customer','employee','designer'].includes(row.role);
@@ -73,11 +73,13 @@ export function createAccounts(config,database,auth){
   res.set('ETag',etag(row));ok(res,dto(row));
  });
  router.post('/admin/accounts',guard(true),async(req,res)=>{
-  keys(req.query,[]);keys(req.body,['loginName','displayName','password','role','mustChangePassword']);
+  keys(req.query,[]);keys(req.body,['loginName','displayName','password','role','mustChangePassword','canViewDesigns']);
   if(req.body.role==='super_admin')throw forbidden();
   if(own(req.body,'mustChangePassword')&&typeof req.body.mustChangePassword!=='boolean')throw invalid();
   if(own(req.body,'mustChangePassword')&&req.body.mustChangePassword===false&&req.identity.account.role!=='super_admin')throw forbidden();
   const mustChangePassword=own(req.body,'mustChangePassword')?req.body.mustChangePassword:true;
+  if(own(req.body,'canViewDesigns')&&typeof req.body.canViewDesigns!=='boolean')throw invalid();
+  const canViewDesigns=own(req.body,'canViewDesigns')&&req.body.canViewDesigns;
   if(typeof req.body.loginName!=='string'||! /^[A-Za-z0-9_.-]{3,64}$/.test(req.body.loginName)||!validPassword(req.body.password))throw invalid();
   const role=enumValue(req.body.role,['employee','admin','designer']),name=req.body.loginName.toLowerCase(),displayName=own(req.body,'displayName')?display(req.body.displayName):'';
   if(role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');
@@ -85,9 +87,9 @@ export function createAccounts(config,database,auth){
   const passwordHash=await hashPassword(req.body.password);
   const row=await write(req,'accounts.create',null,async(tx,{actor})=>{
    if(actor.role==='admin'&&(!['employee','designer'].includes(role)||!mustChangePassword))throw forbidden();
-   const result=await allocateAccountCode(tx,role,code=>tx.query('INSERT INTO accounts(role,login_name,password_hash,display_name,must_change_password,account_code) VALUES (?,?,?,?,?,?)',[role,name,passwordHash,displayName,mustChangePassword?1:0,code]));
+   const result=await allocateAccountCode(tx,role,code=>tx.query('INSERT INTO accounts(role,login_name,password_hash,display_name,must_change_password,can_view_designs,account_code) VALUES (?,?,?,?,?,?,?)',[role,name,passwordHash,displayName,mustChangePassword?1:0,canViewDesigns?1:0,code]));
    const [created]=await tx.query('SELECT '+columns+' FROM accounts WHERE id=?',[String(result.insertId)]);
-   await audit(tx,req,actor,'accounts.create','accounts',String(created.id),{role,initialPasswordRequiresChange:mustChangePassword});return created;
+   await audit(tx,req,actor,'accounts.create','accounts',String(created.id),{role,initialPasswordRequiresChange:mustChangePassword,canViewDesigns});return created;
   });res.set('ETag',etag(row));ok(res,dto(row),201);
  });
  router.patch('/admin/accounts/:id/code',auth.requireIdentity({channel:'web',roles:['super_admin'],write:true}),async(req,res)=>{
