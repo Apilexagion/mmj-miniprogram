@@ -1,5 +1,6 @@
 const favorites = require('../services/favorites');
 const contentRefresh = require('./content-refresh');
+const designAccess = require('./design-access');
 let instanceSequence = 0;
 const PUBLIC_CONTENT_TTL_MS = 5 * 60 * 1000;
 // 显式将页面生命周期映射为组件首次初始化、激活、隐藏及宿主前后台。
@@ -79,9 +80,9 @@ function createMainView(key, definition) {
       onViewRefresh() { if (!this.viewActive || this.data.refreshing) return; this.setData({ refreshing: true }); this.loadView(onPullDownRefresh || onShow); },
       onViewReachBottom() { if (this.viewActive && onReachBottom) return onReachBottom.call(this); },
       scrollToTop() { this.setData({ retainedScrollTop: (this.viewScrollTop || 0) + 1 }, () => this.setData({ retainedScrollTop: 0 })); },
-      emitSection(section, options = {}) { this.triggerEvent('section', { section, ...options }); },
+      emitSection(section, options = {}) { const allowed = designAccess.allowedSection(section); if (allowed !== section) return; this.triggerEvent('section', { section: allowed, ...options }); },
       onRankingOpen(event) { this.emitDetail(key === 'materials' ? 'materials' : 'plans', event.detail.id); },
-      emitDetail(type, id, title = '') { if(this.data.staleResults || this.data.loading)return; if (['materials', 'plans'].includes(type) && require('./session').validId(id)) this.triggerEvent('detail', { type, id, title }); }
+      emitDetail(type, id, title = '') { if(this.data.staleResults || this.data.loading)return; if (type === 'plans' && !designAccess.canViewDesigns()) return; if (['materials', 'plans'].includes(type) && require('./session').validId(id)) this.triggerEvent('detail', { type, id, title }); }
     }
   };
 }

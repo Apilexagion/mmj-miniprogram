@@ -3,6 +3,7 @@ const { createMainView } = require('../../../utils/main-view');
 const { loadHome } = require('../../../services/home');
 const auth = require('../../../utils/auth');
 const session = require('../../../utils/session');
+const designAccess = require('../../../utils/design-access');
 const { getConfig } = require('../../../config/public');
 const materials = require('../../../services/materials');
 const numberLabel = n => String(n).padStart(2, '0');
@@ -54,13 +55,14 @@ const definition = {
       const result = await loadHome();
       if (this.visible && seq === this.sequence) {
         const rows = result.data.recommendations.map((row, sourceIndex) => ({ ...row, sourceIndex }));
+        const canView = designAccess.canViewDesigns();
         const heroSlides = result.data.banners.map(row => ({...row,lines:[row.title],cta:row.hideButton||row.jumpType==='none'?'':row.jumpType==='materials'?'去选材':row.jumpType==='plans'?'浏览灵感':row.jumpType==='home'?'返回首页':'查看详情'}));
-        this.setData({ ...result.data, heroSlides, spaces: rows.filter(row => row.type === 'plans' || row.type === 'cases'), featuredMaterials: rows.filter(row => row.type === 'materials'),items:rows.filter(row=>row.type==='materials').map(row=>({id:row.targetId})), heroCountLabel: numberLabel(heroSlides.length), requestId: result.requestId });this.syncCardFavorites();this.applyModuleCovers();
+        this.setData({ ...result.data, heroSlides, spaces: rows.filter(row => row.type === 'cases' || canView && row.type === 'plans'), featuredMaterials: rows.filter(row => row.type === 'materials'),items:rows.filter(row=>row.type==='materials').map(row=>({id:row.targetId})), heroCountLabel: numberLabel(heroSlides.length), requestId: result.requestId });this.syncCardFavorites();this.applyModuleCovers();
       }
     } catch (e) { if (this.visible && seq === this.sequence) this.setData({ error: e.message || '首页加载失败', requestId: e.requestId || '' }); }
     finally { await categoryRequest; if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
   },
-  applyModuleCovers(){const map=Object.fromEntries((this.data.modules||[]).map(m=>[m.moduleKey,m]));this.setData({hotMaterialCover:map.hot_materials?.image||'',hotPlanCover:map.hot_plans?.image||'',hotMaterialVisible:map.hot_materials?.enabled!==false,hotPlanVisible:map.hot_plans?.enabled!==false,categories:this.data.categories.map(c=>({...c,image:map['category:'+c.id]?.image||'',hidden:map['category:'+c.id]?.enabled===false,homeSort:map['category:'+c.id]?.sortOrder??c.catalogIndex*10})).sort((a,b)=>a.homeSort-b.homeSort||a.catalogIndex-b.catalogIndex)});},
+  applyModuleCovers(){const map=Object.fromEntries((this.data.modules||[]).map(m=>[m.moduleKey,m]));this.setData({hotMaterialCover:map.hot_materials?.image||'',hotPlanCover:map.hot_plans?.image||'',hotMaterialVisible:map.hot_materials?.enabled!==false,hotPlanVisible:designAccess.canViewDesigns()&&map.hot_plans?.enabled!==false,categories:this.data.categories.map(c=>({...c,image:map['category:'+c.id]?.image||'',hidden:map['category:'+c.id]?.enabled===false,homeSort:map['category:'+c.id]?.sortOrder??c.catalogIndex*10})).sort((a,b)=>a.homeSort-b.homeSort||a.catalogIndex-b.catalogIndex)});},
   onModuleImageError(event){const key=event.currentTarget.dataset.key;if(key==='hot_materials')this.setData({hotMaterialCover:''});else if(key==='hot_plans')this.setData({hotPlanCover:''});else{const i=this.data.categories.findIndex(c=>c.id===key);if(i>=0)this.setData({['categories['+i+'].image']:''});}},
   onPullDownRefresh() { return this.reload(); },
   onRetry() { return this.reload(); },
@@ -93,6 +95,7 @@ const definition = {
     const jump=row.jumpType;
     if(jump==='none')return;
     if(['home','materials','plans'].includes(jump)){if(jump==='home')this.scrollToTop();else this.emitSection(jump);return;}
+    if (jump === 'plan' && !designAccess.canViewDesigns()) return;
     const type={material:'materials',plan:'plans',case:'cases'}[jump];
     if(type)return this.onOpenRecommendation({currentTarget:{dataset:{type,id:row.targetId}}});
   },
@@ -108,7 +111,7 @@ const definition = {
   },
   onLogin() { return this.runAuth(auth.login); },
   onBrowseMaterials() { this.emitSection('materials'); },
-  onBrowsePlans() { this.emitSection('plans'); },
+  onBrowsePlans() { if (!designAccess.canViewDesigns()) return; this.emitSection('plans'); },
   onBrowseCases() { wx.navigateTo({ url: '/pages/cases/list' }); },
   onProfile() { this.emitSection('profile'); },
   onOpenRecommendation(event) {

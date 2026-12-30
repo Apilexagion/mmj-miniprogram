@@ -1,24 +1,36 @@
-const { keys, normalize } = require('../../utils/main-link');
+const { normalize } = require('../../utils/main-link');
+const designAccess = require('../../utils/design-access');
 const session = require('../../utils/session');
 const auth = require('../../utils/auth');
 const contentRefresh = require('../../utils/content-refresh');
 Page({
-  data: { current: 0, selected: 'home', visited: [false,false,false,false], contentHeight: 600, hostVisible: false, materialOptions: {},profileOptions:{},profileGuide:false, detailOpen: false, transitioning: false, inspirationViewer: null, viewerBacking: false, safeBottom: 0 },
+  data: { current: 0, selected: 'materials', slots: ['materials','profile'], visited: [false,false,false,false], contentHeight: 600, hostVisible: false, materialOptions: {},profileOptions:{},profileGuide:false, detailOpen: false, transitioning: false, inspirationViewer: null, viewerBacking: false, safeBottom: 0 },
   onLoad(options = {}) {
     this.guideSession = session.getSession()?.token || '';
     this.unsubscribeIdentity = session.subscribe(() => {
       const next = session.getSession()?.token || '';
       if (next !== this.guideSession) { this.guideSession = next; this.hideProfileGuide(); this.guideIdentity = ''; this.guidePending = null; }
       this.hideProfileGuide();
+      this.applyAccessSlots();
+      this.selectSection(designAccess.allowedSection(this.data.selected));
     });
     this.navigationTimings = []; this.viewInstances = {}; this.windowMetrics();
-    this.selectSection(normalize(options.section), options);
-    if (['materials','plans'].includes(options.detailType) && session.validId(options.detailId)) this.initialDetail = { type: options.detailType, id: options.detailId };
+    this.applyAccessSlots();
+    this.selectSection(designAccess.allowedSection(normalize(options.section)), options);
+    if (options.detailType === 'materials' && session.validId(options.detailId)) this.initialDetail = { type: 'materials', id: options.detailId };
+    else if (options.detailType === 'plans' && designAccess.canViewDesigns() && session.validId(options.detailId)) this.initialDetail = { type: 'plans', id: options.detailId };
   },
   onShow() { this.setData({ hostVisible: true }); this.updateBar(); },
   onReady() { if (this.initialDetail) { this.openDetail(this.initialDetail); this.initialDetail = null; } },
   onHide() { this.setData({ hostVisible: false }); if (this.data.inspirationViewer) this.setData({ inspirationViewer: null, viewerBacking: false }); const drawer = this.selectComponent('#detail-drawer'); if (drawer) drawer.suspend(); },
   onUnload() { this.guideDisposed=true;clearTimeout(this.motionTimer); if(this.unsubscribeIdentity)this.unsubscribeIdentity(); },
+  applyAccessSlots() {
+    const slots = designAccess.slots();
+    if (this.slots && this.slots.join(',') === slots.join(',')) return;
+    this.slots = slots; this.nativeCurrent = undefined;
+    this.setData({ slots, visited: [false,false,false,false], current: 0, detailOpen: false, inspirationViewer: null, viewerBacking: false });
+    const drawer = this.selectComponent('#detail-drawer'); if (drawer) drawer.reset();
+  },
   async offerProfileGuide() {
     // 联系资料仅在“我的”由用户主动编辑；任何栏目均不自动弹出资料收集。
     this.hideProfileGuide();
@@ -36,7 +48,10 @@ Page({
   updateBar() { try { const home=this.selectComponent('#view-home'),dark = (this.data.selected === 'home' && !(home && home.data.navSolid)); wx.setNavigationBarColor({ frontColor: dark && !this.data.detailOpen ? '#ffffff' : '#000000', backgroundColor: dark ? '#443C37' : '#FBFAF8' }); } catch (_) {} },
   onSection(event) { this.selectSection(event.detail.section || event.detail.key, event.detail); },
   selectSection(value, options = {}) {
-    const key=normalize(value), index = keys.indexOf(key);
+    const key = designAccess.allowedSection(normalize(value));
+    const slots = this.slots || this.data.slots;
+    const index = slots.indexOf(key);
+    if (index < 0) return;
     if (index === this.data.current && this.data.visited[index] && !options.categoryId) { const view = this.selectComponent('#view-' + key); if (view && options.key) view.scrollToTop(); return; }
     const record = { from: this.data.selected, to: key, started: Date.now(), source: options.key ? 'navigation' : 'entry', times: {} };
     this.currentTiming = record; this.navigationTimings.push(record); if (this.navigationTimings.length > 20) this.navigationTimings.shift();
@@ -51,9 +66,9 @@ Page({
   onSwiperChange(event) {
     if (event.target.id !== 'main-swiper') return;
     // current受唯一目标控制，旧动画回执不能覆盖快速点击的新目标。
-    const index = event.detail.current;
-    if (Number.isInteger(index) && index >= 0 && index < 4) this.nativeCurrent = index;
-    if (event.detail.source === 'touch' && Number.isInteger(index) && index >= 0 && index < 4) this.selectSection(keys[index], { key: keys[index], fromTouch: true });
+    const index = event.detail.current, slots = this.slots || this.data.slots;
+    if (Number.isInteger(index) && index >= 0 && index < slots.length) this.nativeCurrent = index;
+    if (event.detail.source === 'touch' && Number.isInteger(index) && index >= 0 && index < slots.length) this.selectSection(slots[index], { key: slots[index], fromTouch: true });
   },
   onBlockMainGesture() {},
   onAnimationFinish(event) {
@@ -67,6 +82,7 @@ Page({
   onDetail(event) { this.openDetail(event.detail); },
   openDetail(target) {
     if (!['materials','plans'].includes(target.type) || !session.validId(target.id)) return;
+    if (target.type === 'plans' && !designAccess.canViewDesigns()) return;
     this.setData({ detailOpen: true }, () => { const drawer=this.selectComponent('#detail-drawer'); if (drawer) drawer.open(target); }); this.updateBar();
   },
   closeDetail() { const drawer=this.selectComponent('#detail-drawer'); if (drawer) drawer.dismiss(); this.setData({ detailOpen: false }); this.updateBar(); },
@@ -76,11 +92,13 @@ Page({
   onRefreshDirectory(event) {
     const {type,id} = event.detail || {}, drawer = this.selectComponent('#detail-drawer'), target = drawer && drawer.publicTarget();
     if (!this.data.detailOpen || !drawer?.data.unavailable || !target || target.type !== type || target.id !== id || !['materials','plans'].includes(type)) return;
+    if (type === 'plans' && !designAccess.canViewDesigns()) return;
     contentRefresh.mark(type);
     this.closeDetail();
     this.selectSection(type);
   },
   onInspirationViewerOpen(event) {
+    if (!designAccess.canViewDesigns()) return;
     const detail = event.detail || {}, photos = detail.photos;
     if (!Array.isArray(photos) || !photos.length) return;
     const current = Number.isInteger(detail.current) && detail.current >= 0 && detail.current < photos.length ? detail.current : 0;
@@ -92,6 +110,6 @@ Page({
     if (detail && detail.viewerKey && detail.viewerKey !== viewer.viewerKey) return;
     this.setData({ inspirationViewer: null });
   },
-  onShareAppMessage() { const drawer=this.selectComponent('#detail-drawer'), target=this.data.detailOpen && drawer && drawer.publicTarget(); return { title: target && target.title || '美美佳电竞空间', path: '/pages/main/index?section='+this.data.selected+(target ? '&detailType='+target.type+'&detailId='+target.id : '') }; },
-  getMainMetrics() { return { route:this.route, pageCount:getCurrentPages().length, instances:{...this.viewInstances}, timings:this.navigationTimings.map(r=>({...r,times:{...r.times}})) }; }
+  onShareAppMessage() { const drawer=this.selectComponent('#detail-drawer'), raw=this.data.detailOpen && drawer && drawer.publicTarget(), target=raw && !(raw.type==='plans'&&!designAccess.canViewDesigns()) ? raw : null; return { title: target && target.title || '美美佳电竞空间', path: '/pages/main/index?section='+designAccess.allowedSection(this.data.selected)+(target ? '&detailType='+target.type+'&detailId='+target.id : '') }; },
+  getMainMetrics() { return { route:this.route, pageCount:getCurrentPages().length, slots:this.slots||this.data.slots, instances:{...this.viewInstances}, timings:this.navigationTimings.map(r=>({...r,times:{...r.times}})) }; }
 });

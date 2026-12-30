@@ -3,6 +3,7 @@ const media = require('./content-media');
 const favorite = require('./favorite-actions');
 const { detailError } = require('./detail-error');
 const contentRefresh = require('./content-refresh');
+const designAccess = require('./design-access');
 const all = name => ({ id: '', name });
 // 仅方案和案例两组原生页面复用加载与筛选逻辑，不动态生成路由或页面布局。
 function listPage(type) {
@@ -42,7 +43,7 @@ function listPage(type) {
     onSearch() { const q = this.data.keywordInput.trim(); if ([...q].length > 100) { this.setData({ error: '关键词最多100个字符' }); return; } this.setData({ q }); return this.reload(); },
     onClear() { this.setData({ keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', areaId: '', areaName: '全部区域', areaOpen: false }); return this.reload(); },
     onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); },
-    onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
+    onOpenContent(event) { if(this.data.staleResults || this.data.loading || type === 'plans' && !designAccess.canViewDesigns())return; const id = event.currentTarget.dataset.id; try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
     onCoverError(event) { if (!this.visible) return; const index = this.data.items.findIndex(row => row.id === event.currentTarget.dataset.id); if (index >= 0) this.setData({ ['items[' + index + '].coverFailed']: true }); }
   };
 }
@@ -51,7 +52,7 @@ function detailPage(type) {
   return {
     data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [], area: '', address: '' },
     ...media.methods, ...favorite.methods,
-    onLoad(options) { this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, unavailable:true, error: '内容编号无效' }); } },
+    onLoad(options) { if (type === 'plans' && !designAccess.canViewDesigns()) { wx.reLaunch({ url: '/pages/main/index?section=materials' }); return; } this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, unavailable:true, error: '内容编号无效' }); } },
     onShow() { this.visible = true; if (this.contentId) return this.reload(); },
     onHide() { this.visible = false; this.sequence++; this.hideFavorite(); this.stopVideos(); }, onUnload() { this.visible = false; this.sequence++; this.destroyFavorite(); this.stopVideos(); },
     async reload() {
@@ -63,7 +64,7 @@ function detailPage(type) {
       } catch (e) { if (this.visible && seq === this.sequence) this.setData(detailError(e,type,this.contentId)); }
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
     },
-    onShareAppMessage(){return this.data.content&&!this.data.unavailable&&!this.data.error?{title:this.data.content.title,path:'/pages/'+type+'/detail?id='+encodeURIComponent(this.contentId)}:{title:'美美佳装修灵感',path:'/pages/main/index?section=plans'};},
+    onShareAppMessage(){return this.data.content&&!this.data.unavailable&&!this.data.error&&(type!=='plans'||designAccess.canViewDesigns())?{title:this.data.content.title,path:'/pages/'+type+'/detail?id='+encodeURIComponent(this.contentId)}:{title:'美美佳电竞空间',path:'/pages/main/index?section='+designAccess.allowedSection('plans')};},
     onReturnDirectory() { if (this.visible && this.data.unavailable) contentRefresh.returnToDirectory(type); },
     onRetry() { if (this.contentId) return this.reload(); }, onPullDownRefresh() { if (this.contentId) return this.reload(); wx.stopPullDownRefresh(); },
     onOpenMaterial(event) { const id = event.currentTarget.dataset.id; if (type !== 'plans' || !this.data.materials.some(row => row.materialId === id)) return; try { designs.checkId(id); wx.navigateTo({ url: '/pages/materials/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },

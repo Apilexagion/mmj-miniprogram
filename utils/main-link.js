@@ -1,19 +1,22 @@
-// 仅兼容入口/辅助页返回使用；主容器内四栏目切换不调用任何路由API。
-const keys = ['home', 'materials', 'plans', 'profile'];
-function normalize(value) { return value === 'designs' ? 'plans' : keys.includes(value) ? value : 'home'; }
+// 仅兼容入口/辅助页返回使用；主容器内栏目切换不调用任何路由API。
+// 所有旧路由经统一加权门禁，非加权账号不得进入「首页」「灵感」及方案详情。
+const { keys, normalize, allowedSection, canViewDesigns } = require('./design-access');
+const { validId } = require('./session');
 function openMain(section, options = {}, replace = false) {
-  section = normalize(section);
+  section = allowedSection(section);
+  const detailType = options.detailType === section && (section === 'materials' || section === 'plans' && canViewDesigns()) && validId(options.detailId) ? section : '';
+  const detailId = detailType ? options.detailId : '';
   const pages = getCurrentPages(), index = pages.findIndex(page => page.route === 'pages/main/index');
   if (index >= 0) {
     pages[index].selectSection(section, options);
-    if(['plans','materials'].includes(options.detailType)&&require('./session').validId(options.detailId))pages[index].openDetail({type:options.detailType,id:options.detailId});
+    if (detailType) pages[index].openDetail({ type: detailType, id: detailId });
     const delta = pages.length - index - 1;
     if (delta) wx.navigateBack({ delta });
     return;
   }
   let url = '/pages/main/index?section=' + section;
   if (typeof options.categoryId === 'string' && /^[1-9]\d{0,19}$/.test(options.categoryId)) url += '&categoryId=' + encodeURIComponent(options.categoryId);
-  if(['plans','materials'].includes(options.detailType)&&require('./session').validId(options.detailId))url+='&detailType='+options.detailType+'&detailId='+encodeURIComponent(options.detailId);
+  if (detailType) url += '&detailType=' + detailType + '&detailId=' + encodeURIComponent(detailId);
   wx[replace ? 'redirectTo' : 'navigateTo']({ url });
 }
 function legacy(section) { return { onLoad(options) { openMain(section, options, true); } }; }

@@ -9,7 +9,8 @@ const validId = value => typeof value === 'string' && /^[1-9][0-9]{0,19}$/.test(
 function publicUser(user) {
   if (!user || !validId(user.id) || user.role !== 'customer' || user.status !== 'active' || (user.displayName !== null && typeof user.displayName !== 'string')) throw new Error('客户会话响应无效');
   if(user.accountCode!=null&&(typeof user.accountCode!=='string'||!/^\d{6}$/.test(user.accountCode)))throw new Error('客户编号响应无效');
-  return { id: user.id, accountCode:user.accountCode||null, role: 'customer', status: 'active', displayName: user.displayName };
+  if(user.canViewDesigns!==undefined&&typeof user.canViewDesigns!=='boolean')throw new Error('方案查看权限响应无效');
+  return { id: user.id, accountCode:user.accountCode||null, role: 'customer', status: 'active', displayName: user.displayName, canViewDesigns: user.canViewDesigns === true };
 }
 function valid(value) {
   try {
