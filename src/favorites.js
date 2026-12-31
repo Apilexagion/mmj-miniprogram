@@ -6,7 +6,7 @@ import {publicPlanSQL} from './plan-access.js';
 
 export function createFavorites(config,database,auth){
  const router=Router(),{pagination,ok}=createContentTools(config,database,auth);
- const customer=auth.requireIdentity({channel:'mini',roles:['customer']});
+ const customer=auth.requireMini||auth.requireIdentity({channel:'mini',roles:['customer']});
  const typeOf=value=>{if(typeof value!=='string')throw invalid();return contentType(value);};
  const emptyBody=req=>{
   if(req.body===undefined&&(Number(req.get('content-length')||0)>0||req.get('transfer-encoding')))throw invalid();

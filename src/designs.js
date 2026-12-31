@@ -50,17 +50,18 @@ export async function designDTO(tx,type,row,admin=false,detail=false,authorized=
 // 仅两个已确认类型；表名、关联列来自服务器固定映射，路由不接收任意SQL标识符。
 export function createDesigns(config,database,auth){
  const router=Router(),tools=createContentTools(config,database,auth);
+ const miniGuard=auth.requireMini||auth.requireIdentity({channel:'mini',roles:['customer']});
  const {guard,ok,audit,write,pagination}=tools;
  const kinds=['label','scene','style'];
  async function locked(tx,type,target){const {table}=contentType(type);const [row]=await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);if(!row)throw missing();return row;}
  const dto=(tx,type,row,admin=false,detail=false,authorized=false,completeView=false,batch,versionedOriginal=false)=>designDTO(tx,type,row,admin,detail,authorized,completeView,batch,auth.watermark,versionedOriginal,auth.materialParameters);
- router.get('/contents/plans/:id/full',auth.requireIdentity({channel:'mini',roles:['customer']}),async(req,res)=>{
+ router.get('/contents/plans/:id/full',miniGuard,async(req,res)=>{
   keys(req.query,[]);const target=id(req.params.id);
   const data=await database.transaction(async tx=>{await requirePlanAccess(tx,auth,req,target);const [row]=await tx.query("SELECT * FROM design_plans WHERE id=? AND state='normal' FOR SHARE",[target]);if(!row)throw missing();return dto(tx,'plans',row,false,true,true);});res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie'});ok(res,data);
  });
- router.get('/me/plans/:id/access',auth.requireIdentity({channel:'mini',roles:['customer']}),async(req,res)=>{
+ router.get('/me/plans/:id/access',miniGuard,async(req,res)=>{
   keys(req.query,[]);const target=id(req.params.id);
-  const data=await database.transaction(async tx=>{const actor=await auth.recheckCustomer(tx,req);const [p]=await tx.query("SELECT title FROM design_plans WHERE id=? AND state='normal'",[target]);if(!p)throw missing();const [grant]=await tx.query('SELECT account_id FROM customer_design_access WHERE account_id=? AND enabled=1',[actor.id]);return {scope:'all_plans',planId:target,title:p.title,accountCode:actor.account_code,authorized:!!grant};});res.set({'Cache-Control':'private, no-store','Vary':'Authorization'});ok(res,data);
+  const data=await database.transaction(async tx=>{const actor=await auth.recheckCustomer(tx,req);const [p]=await tx.query("SELECT title FROM design_plans WHERE id=? AND state='normal'",[target]);if(!p)throw missing();const [grant]=actor.role==='customer'?await tx.query('SELECT account_id FROM customer_design_access WHERE account_id=? AND enabled=1',[actor.id]):[];return {scope:'all_plans',planId:target,title:p.title,accountCode:actor.account_code,authorized:actor.role!=='customer'||!!grant};});res.set({'Cache-Control':'private, no-store','Vary':'Authorization'});ok(res,data);
  });
  // 客户级授权覆盖全部正常方案（包括今后新增方案），与方案内容版本互不干扰。
  const accessStamp=(a,g)=>'"design-access-'+a.id+'-v'+(g?.version??0)+'"';

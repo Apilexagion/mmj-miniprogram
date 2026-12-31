@@ -9,6 +9,7 @@ export class AuthError extends Error {
 }
 const error=(status,code,message)=>new AuthError(status,code,message);
 const backendRoles=['employee','admin','super_admin','designer'];
+const miniRoles=['customer',...backendRoles];
 const digest=token=>createHash('sha256').update(token).digest();
 const cookieName='__Host-mmj_session';
 const lanCookieName='mmj_lan_session';
@@ -21,8 +22,10 @@ export function lanAdminOrigins(value=''){
 export function proxyHttpsOrigins(value=''){
  return value.split(',').map(v=>v.trim()).filter(Boolean).map(v=>{let u;try{u=new URL(v);}catch{throw error(503,'AUTH_NOT_CONFIGURED','后台HTTPS代理来源配置无效');}if(u.protocol!=='https:'||u.username||u.password||u.pathname!=='/'||u.search||u.hash||u.origin!==v)throw error(503,'AUTH_NOT_CONFIGURED','后台HTTPS代理必须使用明确的HTTPS来源');return u.origin;});
 }
-// 小程序加权标记（查看设计方案）随微信登录和 /me 返回，供客户端判定「首页/灵感」可见性。
+// 小程序加权标记（查看设计方案）随微信登录、账密登录和 /me 返回，供客户端判定「首页/灵感」可见性。
 const publicUser=a=>({id:String(a.id),role:a.role,status:a.status,displayName:a.display_name,accountCode:a.account_code,...(a.role==='customer'?{canViewDesigns:Boolean(a.can_view_designs)}:{loginName:a.login_name,mustChangePassword:Boolean(a.must_change_password)})});
+// mini通道的后台员工账号以客户形态对外暴露：只授予灵感访问权，绝不返回后台角色或web凭据。
+const miniUser=a=>a.role==='customer'?publicUser(a):{id:String(a.id),accountCode:a.account_code,role:'customer',status:a.status,displayName:a.display_name||a.login_name,canViewDesigns:true};
 const invalid=()=>error(400,'INVALID_INPUT','请求参数无效');
 function objectBody(body,keys){if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).some(k=>!keys.includes(k)))throw invalid();}
 function settings(raw={}) {
@@ -88,7 +91,7 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    const rows=await tx.query(`SELECT a.*,s.channel,s.csrf_token,s.expires_at FROM auth_sessions s JOIN accounts a ON a.id=s.account_id WHERE s.token_hash=?${lock?' FOR UPDATE':''}`,[digest(c.token)]);
    return rows[0];
  }
- function validSession(a){return a&&a.status==='active'&&new Date(a.expires_at).getTime()>clock()&&((a.channel==='mini'&&a.role==='customer')||(a.channel==='web'&&backendRoles.includes(a.role)));}
+ function validSession(a){return a&&a.status==='active'&&new Date(a.expires_at).getTime()>clock()&&((a.channel==='mini'&&miniRoles.includes(a.role))||(a.channel==='web'&&backendRoles.includes(a.role)));}
  function requireIdentity({channel,roles,allowPasswordChange=false,write=false}={}){
    return async(req,_res,next)=>{try{
      const c=credential(req);if(!c)throw error(401,'UNAUTHORIZED','请先登录');
@@ -183,10 +186,36 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    if(!result)throw error(401,'UNAUTHORIZED','无法登录');
    ok(req,res,{token:result.token,expiresAt:result.expiresAt,user:result.user});
  });
- router.get('/me',requireIdentity({channel:'mini',roles:['customer']}),async(req,res)=>{
-   if(Object.keys(req.query).length)throw invalid();
-   const [counts]=await database.query('SELECT COUNT(material_id) AS materials,COUNT(plan_id) AS plans,COUNT(case_id) AS cases FROM favorites WHERE account_id=?',[req.identity.account.id]);
-   ok(req,res,{...publicUser(req.identity.account),favorites:{materials:Number(counts.materials),plans:Number(counts.plans),cases:Number(counts.cases)}});
+ router.post('/auth/password',async(req,res)=>{
+  const cfg=loginLimit(req);objectBody(req.body,['loginName','password']);
+  if(typeof req.body.loginName!=='string'||!/^[A-Za-z0-9_.-]{3,64}$/.test(req.body.loginName)||!validPassword(req.body.password))throw invalid();
+  const name=req.body.loginName.toLowerCase();
+  // 公司全员凭后台预创建账密登录小程序；只签发mini会话，不设置后台Cookie，也不受首次改密限制。
+  const outcome=await database.transaction(async tx=>{
+    const [a]=await tx.query('SELECT * FROM accounts WHERE login_name=? FOR UPDATE',[name]);
+    const verified=await verifyPassword(req.body.password,a?.password_hash);
+    const isLocked=a?.locked_until&&new Date(a.locked_until).getTime()>clock();
+    if(!a){
+      const permitted=unknownFailures.take(digest(name).toString('hex'),cfg.failLimit-1,cfg.lockMinutes*60000);
+      await audit(tx,req,'auth.mini.password.login','failure',null,'INVALID_CREDENTIALS');return {failure:permitted?401:429};
+    }
+    if(isLocked){await audit(tx,req,'auth.mini.password.login','failure',a.id,'INVALID_CREDENTIALS');return {failure:429};}
+    if(a.status!=='active'||!backendRoles.includes(a.role)){await audit(tx,req,'auth.mini.password.login','failure',a.id,'INVALID_CREDENTIALS');return {failure:401};}
+    if(!verified){
+      const count=(a.locked_until?0:Number(a.failed_login_count))+1,locked=count>=cfg.failLimit;
+      await tx.query('UPDATE accounts SET failed_login_count=?,locked_until=? WHERE id=?',[Math.min(count,cfg.failLimit),locked?new Date(clock()+cfg.lockMinutes*60000):null,a.id]);
+      await audit(tx,req,'auth.mini.password.login','failure',a.id,'INVALID_CREDENTIALS');return {failure:locked?429:401};
+    }
+    await tx.query('UPDATE accounts SET failed_login_count=0,locked_until=NULL WHERE id=?',[a.id]);
+    const s=await newSession(tx,a,'mini',cfg);await audit(tx,req,'auth.mini.password.login','success',a.id);return {s,user:miniUser(a)};
+  });
+  if(outcome.failure)throw error(outcome.failure,outcome.failure===429?'LOGIN_LIMITED':'UNAUTHORIZED',outcome.failure===429?'账号或密码错误次数过多，请稍后重试':'账号或密码错误');
+  ok(req,res,{token:outcome.s.token,expiresAt:outcome.s.expiresAt,user:outcome.user});
+ });
+ router.get('/me',requireIdentity({channel:'mini',roles:miniRoles}),async(req,res)=>{
+  if(Object.keys(req.query).length)throw invalid();
+  const [counts]=await database.query('SELECT COUNT(material_id) AS materials,COUNT(plan_id) AS plans,COUNT(case_id) AS cases FROM favorites WHERE account_id=?',[req.identity.account.id]);
+  ok(req,res,{...miniUser(req.identity.account),favorites:{materials:Number(counts.materials),plans:Number(counts.plans),cases:Number(counts.cases)}});
  });
  router.post('/admin/auth/login',async(req,res)=>{
    const cfg=loginLimit(req);webRequest(req,true);objectBody(req.body,['loginName','password']);
@@ -266,12 +295,12 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    return a;
  }
  async function recheckCustomer(tx,req){
-   if(!req.identity)throw error(401,'UNAUTHORIZED','请先登录');
-   await tx.query('SELECT id FROM accounts WHERE id=? FOR UPDATE',[req.identity.account.id]);
-   const a=await session(tx,req.identity.credential,true);
-   if(!validSession(a))throw error(401,'UNAUTHORIZED','登录已失效');
-   if(a.channel!=='mini'||req.identity.credential.channel!=='mini'||a.role!=='customer')throw error(403,'FORBIDDEN','无权访问');
-   return a;
+  if(!req.identity)throw error(401,'UNAUTHORIZED','请先登录');
+  await tx.query('SELECT id FROM accounts WHERE id=? FOR UPDATE',[req.identity.account.id]);
+  const a=await session(tx,req.identity.credential,true);
+  if(!validSession(a))throw error(401,'UNAUTHORIZED','登录已失效');
+  if(a.channel!=='mini'||req.identity.credential.channel!=='mini'||!miniRoles.includes(a.role))throw error(403,'FORBIDDEN','无权访问');
+  return a;
  }
  async function recheckWeb(tx,req,roles){
    const c=req.identity?.credential??credential(req);
@@ -283,7 +312,8 @@ export function createAuth(config,database,{wechatRequest=fetch,clock=Date.now}=
    webRequest(req,false);if(a.must_change_password)throw error(403,'PASSWORD_CHANGE_REQUIRED','请先修改密码');return a;
  }
   // 媒体模块在createApp装配后挂到返回对象，避免闭包持有过期引用。
-  const api={router,requireIdentity,recheckWrite,recheckCustomer,recheckWeb};
+  const requireMini=(req,res,next)=>requireIdentity({channel:'mini',roles:miniRoles})(req,res,next);
+  const api={router,requireIdentity,requireMini,recheckWrite,recheckCustomer,recheckWeb};
   function authMediaRevoke(accountId){api.media?.revokeAccount(String(accountId));}
   return api;
 }

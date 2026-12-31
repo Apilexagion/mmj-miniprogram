@@ -279,7 +279,8 @@ export function createMedia(config,database,auth){
    let legacyIdentityError;
    // 旧版会话检查单独借用池连接，必须先于事务；事务仍复核账号、会话与授权。
    if(legacyBearer){
-    try{await new Promise((resolve,reject)=>auth.requireIdentity({channel:'mini',roles:['customer']})(req,res,e=>e?reject(e):resolve()));}
+    const miniGuard=auth.requireMini||auth.requireIdentity({channel:'mini',roles:['customer']});
+    try{await new Promise((resolve,reject)=>miniGuard(req,res,e=>e?reject(e):resolve()));}
     catch(e){legacyIdentityError=e;}
    }
    const output=await database.transaction(async tx=>{
