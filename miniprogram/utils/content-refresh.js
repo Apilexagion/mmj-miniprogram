@@ -5,6 +5,7 @@ function mark(type) { if (supported(type)) revisions[type]++; }
 function returnToDirectory(type) {
   if (!supported(type)) return;
   mark(type);
+  if (type === 'plans' && !require('./design-access').canViewDesigns()) { wx.reLaunch({ url: '/pages/main/index?section=materials' }); return; }
   const fallback = () => wx.reLaunch({ url: type === 'cases' ? '/pages/cases/list' : '/pages/main/index?section=' + type });
   const pages = typeof getCurrentPages === 'function' ? getCurrentPages() : [];
   const previous = pages[pages.length - 2];

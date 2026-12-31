@@ -13,7 +13,7 @@ function httpFailure(status, body, headerId) {
   const message = status === 404 ? contentUnavailable ? messages[404] : '服务接口异常，请稍后重试' : apiError ? error.message : messages[status] || '请求未成功，请稍后重试';
   return failure(code, message, { status, requestId, kind: 'http', responseKind: apiError ? 'api' : 'unexpected', contentUnavailable });
 }
-function handleUnauthorized(status,token){if(status===401&&token)session.clear(token);}
+function handleUnauthorized(status,token){if(status===401&&token){session.markExpired();session.clear(token);}}
 function queryString(query) {
   return Object.keys(query || {}).map(key => {
     const value = query[key];

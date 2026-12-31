@@ -8,7 +8,8 @@
     "designs-view": "/components/main-views/designs/index",
     "profile-view": "/components/main-views/profile/index",
     "main-nav": "/components/main-nav/index",
-    "detail-drawer": "/components/detail-drawer/index"
+    "detail-drawer": "/components/detail-drawer/index",
+    "image-viewer": "/components/image-viewer/index"
   },
   "pageOrientation": "auto"
 }

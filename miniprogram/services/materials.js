@@ -23,7 +23,7 @@ function readCatalog(data) {
   if (!data || !['categories', 'brands', 'tags', 'filters'].every(key => Array.isArray(data[key]))) throw bad();
   const category = (row, parentId) => {
     if (!row || !validId(row.id) || row.parentId !== parentId || typeof row.name !== 'string' || !row.enabled) throw bad();
-    return { id: row.id, name: row.name, parentId, filter1Label: text(row.filter1Label), filter2Label: text(row.filter2Label), children: [], count: Number.isSafeInteger(row.count) ? row.count : 0 };
+    return { id: row.id, name: row.name, parentId, filter1Label: text(row.filter1Label), filter2Label: text(row.filter2Label), filter3Label: text(row.filter3Label), children: [], count: Number.isSafeInteger(row.count) ? row.count : 0 };
   };
   const categories = data.categories.map(row => {
     const parent = category(row, null); if (!Array.isArray(row.children)) throw bad();
@@ -31,9 +31,10 @@ function readCatalog(data) {
   });
   const brands = data.brands.map(row => { if (!row || !validId(row.id) || typeof row.name !== 'string' || !row.enabled) throw bad(); return { id: row.id, name: row.name, count: Number.isSafeInteger(row.count) ? row.count : 0 }; });
   const filters = data.filters.map(row => {
-    if (!row || !validId(row.categoryId) || !Array.isArray(row.filter1Values) || !Array.isArray(row.filter2Values) || ![...row.filter1Values, ...row.filter2Values].every(v => typeof v === 'string')) throw bad();
+    if (!row || !validId(row.categoryId) || !Array.isArray(row.filter1Values) || !Array.isArray(row.filter2Values) || row.filter3Values !== undefined && !Array.isArray(row.filter3Values) || ![...row.filter1Values, ...row.filter2Values, ...(row.filter3Values || [])].every(v => typeof v === 'string')) throw bad();
     const counts = key => { const src = row[key]; if (!src || typeof src !== 'object' || Array.isArray(src)) return {}; return Object.fromEntries(Object.entries(src).filter(([k,v]) => typeof k === 'string' && Number.isSafeInteger(v)).slice(0,100)); };
-    return { categoryId: row.categoryId, filter1Label: text(row.filter1Label), filter2Label: text(row.filter2Label), filter1Values: [...new Set(row.filter1Values)], filter2Values: [...new Set(row.filter2Values)], filter1Counts: counts('filter1Counts'), filter2Counts: counts('filter2Counts'), valuesTruncated: row.valuesTruncated === true };
+    const filter3Values = row.filter3Values || [];
+    return { categoryId: row.categoryId, filter1Label: text(row.filter1Label), filter2Label: text(row.filter2Label), filter3Label: text(row.filter3Label), filter1Values: [...new Set(row.filter1Values)], filter2Values: [...new Set(row.filter2Values)], filter3Values: [...new Set(filter3Values)], filter1Counts: counts('filter1Counts'), filter2Counts: counts('filter2Counts'), filter3Counts: counts('filter3Counts'), valuesTruncated: row.valuesTruncated === true };
   });
   return { categories, brands, filters, tags: data.tags.map(row => ({ id: checkId(row.id), name: text(row.name) })) };
 }
@@ -52,24 +53,24 @@ function material(row) {
   });
   const cover = row.cover ? safeMedia.find(file => file.id === row.cover.id && file.kind === 'image') || null : null;
   return { id: row.id, title: row.title, description: text(row.description), categoryId: row.categoryId, brandId: row.brandId,
-    categoryName: text(row.category?.name), brandName: text(row.brand?.name), filter1Value: text(row.filter1Value), filter2Value: text(row.filter2Value),
+    categoryName: text(row.category?.name), brandName: text(row.brand?.name), filter1Value: text(row.filter1Value), filter2Value: text(row.filter2Value), filter3Value: text(row.filter3Value),
     tags: row.tags.map(tag => ({ id: checkId(tag.id), name: text(tag.name) })), publicParameters: publicParameters(row.publicParameters), media: safeMedia, cover, version: row.version };
 }
 function attributes(row, directory, includeParameters = true) {
   const category = findCategory(directory, row.categoryId);
-  const filters = [1, 2].filter(n => row['filter' + n + 'Value']).map(n => ({ key: 'filter' + n, label: category?.['filter' + n + 'Label'] || '行业属性' + n, value: row['filter' + n + 'Value'], labelUnavailable: !category?.['filter' + n + 'Label'] }));
+  const filters = [1, 2, 3].filter(n => row['filter' + n + 'Value']).map(n => ({ key: 'filter' + n, label: category?.['filter' + n + 'Label'] || '行业属性' + n, value: row['filter' + n + 'Value'], labelUnavailable: !category?.['filter' + n + 'Label'] }));
   return includeParameters ? filters.concat((row.publicParameters || []).map(field => ({ key: 'parameter-' + field.key, label: field.label, value: field.value + (field.unit ? ' ' + field.unit : ''), labelUnavailable: false }))) : filters;
 }
 function card(row, directory) {
-  return { id: row.id, title: row.title, description: row.description.slice(0, 120), categoryName: row.categoryName, brandName: row.brandName, attributes: attributes(row, directory, false), coverUrl: row.cover ? mediaUrl(row.cover) + '&size=screen' : '', coverFailed: false, flowCopyExtra: 28 };
+  return { id: row.id, title: row.title, description: row.description.slice(0, 120), categoryName: row.categoryName, brandName: row.brandName, attributes: attributes(row, directory, false), coverUrl: row.cover ? mediaUrl(row.cover) + '&size=screen' : '', coverFailed: false };
 }
 async function list(query = {}, scope) {
-  if (Object.keys(query).some(key => !['page', 'q', 'categoryId', 'brandId', 'brandIds', 'filter1', 'filter2', 'filter1Values', 'filter2Values', 'sort', 'tagIds'].includes(key))) throw bad();
+  if (Object.keys(query).some(key => !['page', 'q', 'categoryId', 'brandId', 'brandIds', 'filter1', 'filter2', 'filter3', 'filter1Values', 'filter2Values', 'filter3Values', 'sort', 'tagIds'].includes(key))) throw bad();
   const params = { page: query.page ?? 1, pageSize: PAGE_SIZE };
   if (!Number.isSafeInteger(params.page) || params.page < 1 || params.page > 1000000) throw bad();
   for (const key of ['categoryId', 'brandId']) if (query[key]) params[key] = checkId(query[key]);
-  for (const key of ['q', 'filter1', 'filter2']) if (query[key]) { if (typeof query[key] !== 'string' || [...query[key]].length > 100) throw Object.assign(new Error('关键词或筛选值最多100个字符'), { code: 'INVALID_QUERY' }); params[key] = query[key]; }
-  for(const key of ['filter1Values','filter2Values'])if(query[key]?.length){if(!Array.isArray(query[key])||query[key].length>10||query[key].some(x=>typeof x!=='string'||[...x].length>100))throw bad();params[key]=JSON.stringify(query[key]);}
+  for (const key of ['q', 'filter1', 'filter2', 'filter3']) if (query[key]) { if (typeof query[key] !== 'string' || [...query[key]].length > 100) throw Object.assign(new Error('关键词或筛选值最多100个字符'), { code: 'INVALID_QUERY' }); params[key] = query[key]; }
+  for(const key of ['filter1Values','filter2Values','filter3Values'])if(query[key]?.length){if(!Array.isArray(query[key])||query[key].length>10||query[key].some(x=>typeof x!=='string'||[...x].length>100))throw bad();params[key]=JSON.stringify(query[key]);}
   if(query.brandIds?.length){if(!Array.isArray(query.brandIds)||query.brandIds.length>10)throw bad();params.brandIds=JSON.stringify(query.brandIds.map(checkId));}
   if(query.sort)params.sort=query.sort;
   if (query.tagIds) params.tagIds = query.tagIds.map(checkId);

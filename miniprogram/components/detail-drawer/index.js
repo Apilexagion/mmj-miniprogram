@@ -4,6 +4,7 @@ const { designerName } = require('../../utils/designer-name');
 const media = require('../../utils/content-media');
 const favorites = require('../../services/favorites');
 const session = require('../../utils/session');
+const designAccess = require('../../utils/design-access');
 const historyStore = require('../../utils/browse-history');
 const { detailError } = require('../../utils/detail-error');
 const { request, createRequestScope, cancelRequestScope } = require('../../utils/request');
@@ -69,6 +70,7 @@ Component({
     publicTarget() { return this.data.targetId ? {type:this.data.type,id:this.data.targetId,title:this.data.title} : null; },
     open(target, nested = false) {
       if (!['materials','plans'].includes(target.type) || !session.validId(target.id)) return;
+      if (target.type === 'plans' && !designAccess.canViewDesigns()) return;
       this.pendingRestore = target.reading || null;
       if (nested && this.publicTarget()) { this.history.push({...this.publicTarget(),reading:this.readingState()}); if (this.history.length > 10) this.history.shift(); }
       else if (!nested) this.history = [];
@@ -125,6 +127,7 @@ Component({
       this.loadRelatedPlans(detail.id, scope, current, page);
     },
     async loadRelatedPlans(id, scope, current, page = 1) {
+      if (!designAccess.canViewDesigns()) { this.setData({related:[],relatedError:'',relatedPage:0,relatedTotal:0,relatedHasMore:false,relatedBusy:false}); return; }
       if(this.relatedJob)return;
       const job={id,page};this.relatedJob=job;this.setData({relatedBusy:true,relatedError:''});
       try {

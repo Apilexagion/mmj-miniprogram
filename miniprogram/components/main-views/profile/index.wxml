@@ -2,8 +2,8 @@
 <view class="main-page profile-page">
  <main-header/>
  <view class="profile-cover" style="padding-top:{{mainTop + 22}}px"><view class="profile-line"><button class="avatar-button" bindtap="onOpenEditor" aria-label="编辑个人资料"><image wx:if="{{avatarUrl}}" src="{{avatarUrl}}" mode="aspectFill"/><view wx:else class="avatar-placeholder">美</view></button><view class="identity"><text class="profile-name">{{verified ? userLabel : (loggedIn ? '微信用户' : '未登录')}}</text><view wx:if="{{verified && accountCode}}" class="profile-code-row"><text class="profile-id">客户编号：{{accountCode}}</text><button class="profile-code-copy" bindtap="onCopyCode" aria-label="复制客户编号">复制</button></view><text wx:elif="{{verified}}" class="profile-id">客户编号待更新</text></view><button wx:if="{{loggedIn}}" class="profile-edit" bindtap="onOpenEditor">编辑 ›</button></view>
-  <button wx:if="{{!loggedIn}}" class="profile-login" bindtap="onLogin" disabled="{{authBusy}}" loading="{{authBusy}}">使用微信登录</button>
-  <view class="profile-metrics"><button class="metric" bindtap="onFavorites"><text class="metric-number">{{verified ? total : '—'}}</text><text>我的收藏</text></button><button class="metric" bindtap="onScenes"><text class="metric-number">{{sceneCount === null ? '—' : sceneCount}}</text><text>空间场景</text></button></view>
+  <view wx:if="{{!loggedIn}}" class="profile-login-actions"><button class="profile-login" bindtap="onLogin" disabled="{{authBusy}}" loading="{{authBusy}}">使用微信登录</button><button class="profile-login profile-login-secondary" bindtap="onPasswordLogin" disabled="{{authBusy}}">账号密码登录</button></view>
+  <view class="profile-metrics"><button class="metric" bindtap="onFavorites"><text class="metric-number">{{verified ? total : '—'}}</text><text>我的收藏</text></button><button wx:if="{{canViewDesigns}}" class="metric" bindtap="onScenes"><text class="metric-number">{{sceneCount === null ? '—' : sceneCount}}</text><text>空间场景</text></button></view>
  </view>
  <view class="profile-body"><view wx:if="{{checking}}" class="profile-notice">正在加载个人资料…</view><view wx:if="{{error}}" class="profile-notice"><text class="error">{{error}}</text><button class="retry" bindtap="refresh">重试</button></view><text wx:if="{{message}}" class="profile-notice">{{message}}</text>
  <view wx:if="{{verified && profileLoaded}}" class="profile-summary {{!contactCompleted ? 'contact-incomplete' : ''}}" bindtap="onOpenEditor"><text class="summary-title">{{contactCompleted ? '我的资料' : '完善联系信息'}}</text><text>{{region.length ? region[0]+' · '+region[1]+' · '+region[2] : '地区未填写'}} · {{gender === 'male' ? '男' : gender === 'female' ? '女' : '性别不透露'}}</text><text>{{maskedPhone ? '联系电话 ' + maskedPhone + '' : '联系电话未填写'}}</text><text class="summary-action">{{contactCompleted ? '编辑资料' : '去完善'}} ›</text></view>
@@ -40,7 +40,7 @@
   <view class="about-card">
    <view class="about-brand"><image class="about-logo" src="/assets/首页/美美佳透明标志.png" mode="aspectFit"/><view class="about-heading"><text class="about-name">美美佳装饰</text><text class="about-position">装修材料 · 空间设计 · 灵感展示</text></view></view>
 
-   <view class="about-links"><button class="about-link" data-section="materials" bindtap="onAboutSection"><text>选材</text><text class="about-arrow">›</text></button><button class="about-link" data-section="plans" bindtap="onAboutSection"><text>灵感</text><text class="about-arrow">›</text></button></view>
+   <view class="about-links"><button class="about-link" data-section="materials" bindtap="onAboutSection"><text>选材</text><text class="about-arrow">›</text></button><button wx:if="{{canViewDesigns}}" class="about-link" data-section="plans" bindtap="onAboutSection"><text>灵感</text><text class="about-arrow">›</text></button></view>
    <button class="about-contact" open-type="contact" binderror="onConsultError">联系我们</button>
    <view class="about-version"><text>版本号</text><button class="about-version-value" bindtap="onVersionTap" aria-label="版本号，连续点击五次打开更新">{{appVersion}}</button></view>
   </view>

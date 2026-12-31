@@ -33,10 +33,17 @@ class FlowWindow {
     const metaRows = metaRowCount(slot.metaChips, this.cardWidth);
     const metaHeight = metaRows ? 6 + metaRows * 17 + (metaRows - 1) * 6 : 0;
     const designerHeight = slot.hasDesigner ? 24 : 0; // margin 上下各4 + line-height 16
-    // 原 28px 预留为下限：只有少量 meta 时也不会比旧版矮。
-    const extra = Math.max(28, metaHeight + designerHeight);
-    const base = 18 + extra;
-    slot.copy = base + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
+    // 材料卡：标题 1~2 行 + 最多 2 行规格 + 品牌行，按实际内容算，避免固定预留造成下方空白。
+    if (slot.materialCard) {
+      const specHeight = slot.specCount * 16; // card-spec line-height 16px
+      const brandHeight = slot.hasBrand ? 17 : 0; // margin-top 2 + line-height 15
+      slot.copy = 18 + lines * 20 + specHeight + brandHeight + (Number(slot.copyExtra) || 0);
+    } else {
+      // 原 28px 预留为下限：只有少量 meta 时也不会比旧版矮。
+      const extra = Math.max(28, metaHeight + designerHeight);
+      const base = 18 + extra;
+      slot.copy = base + (this.columns === 2 ? 2 : lines) * 21 + (Number(slot.copyExtra) || 0);
+    }
     const baseImage = this.columns === 2 ? this.cardWidth : Math.round(Math.min(260, this.width * .5));
     const aspect = Math.max(.65, Math.min(1.85, Number(slot.aspect) || 1));
     const maxImage = this.columns === 2 ? Math.round(this.cardWidth * 1.8) : Math.round(Math.min(340, this.width * .9));
@@ -56,10 +63,13 @@ class FlowWindow {
       // 固定封面框，图片下载或原始比例不同均不改变旧卡片位置。
       // 存 meta 原始内容，布局时按当前卡片宽度动态算行数（横竖屏切换重排也准确）。
       const metaChips = [];
+      if (row.areaTag && row.areaTag.name) metaChips.push(String(row.areaTag.name));
       for (const style of (row.styles || [])) metaChips.push(String(style?.name || ''));
       if (row.area) metaChips.push('面积 ' + row.area + '㎡');
       if (row.address) metaChips.push(String(row.address));
-      const slot = { id, titleUnits, metaChips, hasDesigner: !!row.designerName, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
+      // 材料卡由 attributes/brandName 判断（灵感卡没有这些字段），只渲染前两条规格。
+      const materialCard = Array.isArray(row.attributes);
+      const slot = { id, titleUnits, metaChips, hasDesigner: !!row.designerName, materialCard, specCount: materialCard ? Math.min(2, row.attributes.length) : 0, hasBrand: materialCard && !!row.brandName, copyExtra: Number(row.flowCopyExtra) || 0, aspect: Number(row.flowAspect) || 0 };
       this.layout(slot); slots.push(slot);
     }
     this.pages.push({ page, slots }); this.put(page, rows); this.height = Math.max(...this.ends, 0);
@@ -68,6 +78,15 @@ class FlowWindow {
   range(top, viewport) { const low = Math.max(0, top - viewport), high = top + viewport * 2; return this.pages.filter(p => p.slots.some(s => s.top + s.height >= low && s.top <= high)); }
   missing(top, viewport) { return this.range(top, viewport).filter(p => !this.cache.has(p.page)).map(p => p.page).slice(0, MAX_PAGES); }
   restore(page, rows) { this.put(page, rows); }
+  // 返回当前列表已加载页的完整条目（按页与项目顺序），供预览跨项目切换，不受渲染窗口裁剪影响。
+  loadedRows() {
+    const rows = [];
+    for (const p of this.pages) {
+      const pageRows = this.cache.get(p.page);
+      if (pageRows) rows.push(...pageRows);
+    }
+    return rows;
+  }
   clearCoverState() {
     for (const rows of this.cache.values()) for (const row of rows) {
       row.coverFailed = false; row.coverAttempt = 0; row.coverRetrying = false;

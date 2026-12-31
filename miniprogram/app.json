@@ -1,6 +1,7 @@
 {
   "pages": [
     "pages/main/index",
+    "pages/login/index",
     "pages/index/index",
     "pages/materials/list",
     "pages/materials/detail",

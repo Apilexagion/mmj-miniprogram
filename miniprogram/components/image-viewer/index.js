@@ -31,9 +31,11 @@ Component({
     current:{type:Number,value:0},
     standalone:{type:Boolean,value:false},
     viewerKey:{type:String,value:''},
+    reverseSwipe:{type:Boolean,value:false},
+    thumbnails:{type:Boolean,value:false},
     safeBottom:{type:Number,value:0}
   },
-  data: {...initialFrame,...emptyDismiss,...emptyDetail,...direction(0),entered:false,closing:false,motion:'',motionMs:0,detailGeneration:0,position:0,previous:-1,next:-1,stageWidth:0,stageHeight:0,topInset:0,states:[]},
+  data: {...initialFrame,...emptyDismiss,...emptyDetail,...direction(0),entered:false,closing:false,motion:'',motionMs:0,thumbVisible:false,thumbAnchor:'',detailGeneration:0,position:0,previous:-1,next:-1,prevOffset:-1,nextOffset:1,stageWidth:0,stageHeight:0,topInset:0,states:[]},
   lifetimes: {
     attached() {
       this.photoSizes = new Map();
@@ -42,6 +44,7 @@ Component({
       this.closingOriginal = null;
       this.disposed = false;
       this.closed = false;
+      this.thumbTimer = null;
       this.motionSequence = 0;
       const w = wx.getWindowInfo(), capsule = wx.getMenuButtonBoundingClientRect?.();
       this.setData({topInset:Math.max(w.statusBarHeight||0,capsule?.bottom||0)+6});
@@ -53,6 +56,7 @@ Component({
     ready() {
       if(this.disposed||this.closed)return;
       this.setData({entered:true});
+      this.armThumbs();
       const stage = this.createSelectorQuery().select('.viewer-stage');
       stage.boundingClientRect(rect => {
         if (this.disposed || this.closed || !rect || !rect.width || !rect.height) return;
@@ -60,10 +64,29 @@ Component({
         this.setData({stageWidth:rect.width,stageHeight:rect.height});
       }).exec();
     },
-    detached() { wx.offWindowResize?.(this.resizeListener); this.clearGestureFrame();this.disposed=true; this.gesture=null; this.cancelTap(); this.cancelClose(); this.clearMotion(false,false); this.cancelDetail(false); }
+    detached() { this.clearThumbs(); wx.offWindowResize?.(this.resizeListener); this.clearGestureFrame();this.disposed=true; this.gesture=null; this.cancelTap(); this.cancelClose(); this.clearMotion(false,false); this.cancelDetail(false); }
   },
-  pageLifetimes: { hide() { this.flushGestureFrame();this.gesture=null; this.cancelTap(); this.cancelClose(true); this.clearMotion(true); this.cancelDetail(); } },
+  pageLifetimes: { hide() { this.clearThumbs(); this.flushGestureFrame();this.gesture=null; this.cancelTap(); this.cancelClose(true); this.clearMotion(true); this.cancelDetail(); } },
   methods: {
+    armThumbs() {
+      if(!this.data.thumbnails||this.closed||this.disposed)return;
+      if(!this.data.thumbVisible)this.setData({thumbVisible:true});
+      if(this.thumbTimer)clearTimeout(this.thumbTimer);
+      this.thumbTimer=setTimeout(()=>{this.thumbTimer=null;if(!this.disposed&&!this.closed&&this.data.thumbVisible)this.setData({thumbVisible:false});},2000);
+    },
+    clearThumbs() {
+      if(this.thumbTimer)clearTimeout(this.thumbTimer);
+      this.thumbTimer=null;
+    },
+    onThumbTap(event) {
+      if(this.closed||this.disposed||this.activeMotion)return;
+      const index=Number(event.currentTarget.dataset.index);
+      if(!Number.isInteger(index)||index<0||index>=this.data.photos.length)return;
+      this.onControlTouch();
+      if(index===this.data.position){this.armThumbs();return;}
+      this.select(index,true);
+      this.armThumbs();
+    },
     onViewportResize() {
       if (this.closed || this.disposed) return;
       this.flushGestureFrame();this.gesture=null;this.cancelTap();this.clearMotion(true);
@@ -164,10 +187,14 @@ Component({
       this.clearMotion(false,false);
       this.touchTapUntil=0;
       this.cancelDetail();
-      const angle=this.data.angle;
-      this.setData({...initialFrame,...emptyDismiss,angle,renderAngle:angle,...direction(angle),motion:'',motionMs:0,position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1});
+      const angle=this.data.angle, reverse=this.data.reverseSwipe;
+      this.setData({...initialFrame,...emptyDismiss,angle,renderAngle:angle,...direction(angle),motion:'',motionMs:0,position,thumbAnchor:'viewer-thumb-'+position,previous:count>1?wrap(position-1,count):-1,next:count>1?wrap(position+1,count):-1,prevOffset:reverse?1:-1,nextOffset:reverse?-1:1});
       this.restoreOriginalCache();
-      if(notify&&!this.disposed)this.triggerEvent('change',this.positionDetail());
+      if(notify){this.armThumbs();if(!this.disposed)this.triggerEvent('change',this.positionDetail());}
+    },
+    stepFromDrag(drag) {
+      const delta = drag > 0 ? -1 : 1;
+      return this.data.reverseSwipe ? -delta : delta;
     },
     step(delta) {
       const {photos,position} = this.data;
@@ -176,7 +203,8 @@ Component({
       this.cancelTap();
       this.touchTapUntil=Date.now()+DOUBLE_TAP_MS;
       const span=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
-      this.startMotion('slide',{...emptyDismiss,drag:-delta*span,dragSide:delta},SLIDE_MS,wrap(position+delta,photos.length));
+      const reverse=this.data.reverseSwipe;
+      this.startMotion('slide',{...emptyDismiss,drag:(reverse?delta:-delta)*span,dragSide:reverse?-delta:delta},SLIDE_MS,wrap(position+delta,photos.length));
     },
     onStep(event) { this.step(Number(event.currentTarget.dataset.step)); },
     onRotate(event) {
@@ -190,6 +218,8 @@ Component({
     },
     onClose() {this.closePreview(false);},
     closePreview(dismiss=false,dismissVertical=!this.data.vertical) {
+      this.clearThumbs();
+      if(this.data.thumbVisible)this.setData({thumbVisible:false});
       this.flushGestureFrame();
       if(this.closed||this.disposed)return;
       const preserveFrame=this.pinchHandoff||this.data.pinchCarryScale!==1;
@@ -511,6 +541,8 @@ Component({
       if (Number.isFinite(x) && Number.isFinite(y)) this.finishTap({x,y},Date.now());
     },
     onTouchStart(event) {
+      this.armThumbs();
+      if(this.closed||this.disposed)return;
       this.flushGestureFrame();
       if (this.closed||this.disposed||this.activeMotion) { this.gesture=null; this.cancelTap(); return; }
       if (event.target?.dataset?.control) { this.gesture=null; this.cancelTap(); return; }
@@ -559,7 +591,7 @@ Component({
             if(gesture.zoomDismiss&&gesture.edgeAxis==='along'&&photos.length>1&&Math.abs(along)>SWIPE_SLOP){
               const span=(vertical?this.data.stageHeight:this.data.stageWidth)||360;
               gesture.edgeKind='swipe';
-              Object.assign(patch,{drag:clamp(along,-span,span),dragSide:along>0?-1:1});
+              Object.assign(patch,{drag:clamp(along,-span,span),dragSide:this.data.reverseSwipe?(along>0?1:-1):(along>0?-1:1)});
             }else if(gesture.zoomDismiss&&gesture.edgeAxis==='across'&&Math.abs(across)>SWIPE_SLOP){
               const span=(vertical?this.data.stageWidth:this.data.stageHeight)||600,offset=clamp(across,-span,span);
               gesture.edgeKind='dismiss';
@@ -585,7 +617,7 @@ Component({
               this.queueGestureFrame({dismissX:dismissVertical?0:offset,dismissY:dismissVertical?offset:0,dismissProgress:Math.abs(offset)/span});
             }else{
               const limit=(this.data.vertical?this.data.stageHeight:this.data.stageWidth)||360;
-              this.queueGestureFrame({drag:clamp(along,-limit,limit),dragSide:along>0?-1:1});
+              this.queueGestureFrame({drag:clamp(along,-limit,limit),dragSide:this.data.reverseSwipe?(along>0?1:-1):(along>0?-1:1)});
             }
           }
         }
@@ -617,7 +649,7 @@ Component({
       }
       if ((gesture?.kind === 'swipe'||gesture?.edgeKind==='swipe') && gesture.aligned) {
         const threshold=Date.now()-gesture.started<240?36:Math.max(56,(vertical?stageHeight:stageWidth)*.18);
-        if (Math.abs(drag) >= threshold) { this.step(drag>0?-1:1); return; }
+        if (Math.abs(drag) >= threshold) { this.step(this.stepFromDrag(drag)); return; }
       }
       this.returnToRest();
     },

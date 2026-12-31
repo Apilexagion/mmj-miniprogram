@@ -1,0 +1,20 @@
+.login-page { min-height: 100vh; padding: 96rpx 48rpx 64rpx; background: #FBFAF8; box-sizing: border-box; }
+.login-head { display: flex; flex-direction: column; align-items: center; }
+.login-logo { width: 120rpx; height: 120rpx; border-radius: 28rpx; background: #C4181F; color: #FFFFFF; font-size: 56rpx; font-weight: 600; display: flex; align-items: center; justify-content: center; }
+.login-title { margin-top: 28rpx; font-size: 36rpx; font-weight: 600; color: #26211E; }
+.login-subtitle { margin-top: 12rpx; font-size: 24rpx; color: #8A817A; }
+.login-notice, .login-error { margin-top: 40rpx; padding: 20rpx 24rpx; border-radius: 16rpx; font-size: 24rpx; line-height: 1.5; }
+.login-notice { background: #FFF3E8; color: #A85A12; }
+.login-error { background: #FDECEC; color: #C4181F; }
+.login-options, .login-form { margin-top: 56rpx; }
+.login-primary { width: 100%; height: 88rpx; line-height: 88rpx; border-radius: 44rpx; background: #C4181F; color: #FFFFFF; font-size: 28rpx; font-weight: 500; }
+.login-secondary { width: 100%; height: 88rpx; line-height: 88rpx; margin-top: 24rpx; border-radius: 44rpx; background: #FFFFFF; border: 2rpx solid #C4181F; color: #C4181F; font-size: 28rpx; }
+.login-hint { display: block; margin-top: 32rpx; text-align: center; font-size: 22rpx; color: #8A817A; }
+.login-tabs { display: flex; justify-content: space-between; align-items: center; margin-bottom: 32rpx; }
+.login-tab { font-size: 26rpx; color: #8A817A; }
+.login-tab.active { color: #26211E; font-size: 32rpx; font-weight: 600; }
+.login-field { margin-bottom: 32rpx; }
+.login-label { display: block; margin-bottom: 12rpx; font-size: 24rpx; color: #5C534D; }
+.login-input { height: 88rpx; padding: 0 28rpx; border-radius: 16rpx; background: #FFFFFF; border: 2rpx solid #E8E3DE; font-size: 28rpx; color: #26211E; }
+.login-field-error { display: block; margin-top: 10rpx; font-size: 22rpx; color: #C4181F; }
+.login-wechat-link { width: 100%; height: 80rpx; line-height: 80rpx; margin-top: 24rpx; background: transparent; color: #5C534D; font-size: 24rpx; }

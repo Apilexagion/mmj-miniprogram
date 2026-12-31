@@ -5,18 +5,41 @@ const cardFavorites = require('../../../utils/card-favorites');
 const base = listPage('plans');
 const definition = {
   ...base,
-  onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; this.emitDetail('plans', id, (this.data.items.find(row => row.id === id) || {}).title || ''); },
+  onOpenContent(event) {
+    if (this.data.staleResults || this.data.loading) return;
+    const { id, key } = event.currentTarget.dataset;
+    const row = this.data.items.find(item => item.key === key) || this.data.items.find(item => item.id === id) || {};
+    // 区域筛选后的逐图卡片：点击直接进入这张图的预览，不再进入整个方案详情；普通方案卡片仍进入方案详情。
+    if (row.mediaId) return this.openInspirationImage(row);
+    this.emitDetail('plans', id, row.title || '');
+  },
+  openInspirationImage(row) {
+    const now = Date.now();
+    if (!row.coverUrl || !row.mediaId || now - (this.viewerOpenedAt || 0) < 300) return;
+    // 按当前筛选结果（项目列表顺序）收集已加载的全部逐图，支持在预览内左右滑动切换，无需回到列表或打开详情。
+    const source = this.flow && typeof this.flow.loadedRows === 'function' ? this.flow.loadedRows() : (this.data.items || []);
+    const photos = [];
+    let current = -1;
+    for (const item of source) {
+      if (!item.mediaId || !item.coverUrl) continue;
+      if (item.key === row.key) current = photos.length;
+      photos.push({ id: item.mediaId, src: item.coverUrl, ...(item.detailSrc ? { detailSrc: item.detailSrc, ownerId: item.ownerId || item.planId } : {}) });
+    }
+    if (current < 0 || !photos.length) return;
+    this.viewerOpenedAt = now;
+    this.imageViewerSequence = (this.imageViewerSequence || 0) + 1;
+    const viewerKey = 'inspiration-' + this.imageViewerSequence;
+    this.triggerEvent('openphotos', { photos, current, viewerKey });
+  },
   data: { ...base.data, ...cardFavorites.initial, mainTop: 88, safeBottom: 0, coverGeneration: 0 },
   ...cardFavorites.methods,
-  onLoad() { base.onLoad.call(this); this.coverRetries = new Map(); updateMainLayout(this); this.initCardFavorites('plans'); },
+  onLoad() { base.onLoad.call(this); this.setData({ sceneId: '', styleId: '', areaId: '', sceneIndex: 0, styleIndex: 0, areaIndex: 0, areaOpen: false, areaName: '全部区域' }); this.coverRetries = new Map(); updateMainLayout(this); this.initCardFavorites('plans'); },
   onShow() { return this.resumeList(); },
   onHide() { base.onHide.call(this); this.clearCoverRetries(); this.hideCardFavorites(); },
   onUnload() { base.onUnload.call(this); this.clearCoverRetries(false); this.destroyCardFavorites(); },
   onResize() { updateMainLayout(this); this.resizeFlow(); },
   async reload() { const seq = this.sequence + 1; this.clearCoverRetries(); this.resetCardFavorites(); await base.reload.call(this); if (this.visible && seq === this.sequence) this.syncCardFavorites(); },
   async loadMore() { await base.loadMore.call(this); if (this.visible) this.syncCardFavorites(); },
-  onSceneTap(event) { const id = event.currentTarget.dataset.id; const index = this.data.scenes.findIndex(row => row.id === id); if (index < 0) return; this.setData({ sceneId: id, sceneIndex: index }); return this.reload(); },
-  onStyleTap(event) { const id = event.currentTarget.dataset.id; const index = this.data.styles.findIndex(row => row.id === id); if (index < 0) return; this.setData({ styleId: id, styleIndex: index }); return this.reload(); },
   onSaved() { wx.navigateTo({url:'/pages/favorites/index?type=plans'}); },
   onBrowseCases() { wx.navigateTo({ url: '/pages/cases/list' }); },
 
@@ -30,8 +53,8 @@ const definition = {
   },
   coverFromEvent(event) {
     if (!this.visible) return null;
-    const { id, url, generation, attempt } = event.currentTarget.dataset;
-    const index = this.data.items.findIndex(row => row.id === id), row = this.data.items[index];
+    const { key, url, generation, attempt } = event.currentTarget.dataset;
+    const index = this.data.items.findIndex(row => row.key === key), row = this.data.items[index];
     return row?.coverUrl && row.coverUrl === url && Number(generation) === this.data.coverGeneration && Number(attempt || 0) === (row.coverAttempt || 0) ? { index, row } : null;
   },
   onCoverError(event) {
@@ -43,14 +66,14 @@ const definition = {
     if (!retry) return;
     // 一次瞬时网络失败只自动重试一次，不把有地址的封面当作不存在。
     const timer = setTimeout(() => {
-      if (this.coverRetries.get(row.id) !== timer) return;
-      this.coverRetries.delete(row.id);
+      if (this.coverRetries.get(row.key) !== timer) return;
+      this.coverRetries.delete(row.key);
       if (!this.visible || generation !== this.data.coverGeneration) return;
-      const i = this.data.items.findIndex(item => item.id === row.id), current = this.data.items[i];
+      const i = this.data.items.findIndex(item => item.key === row.key), current = this.data.items[i];
       if (!current || current.coverUrl !== row.coverUrl || (current.coverAttempt || 0) !== attempt || !current.coverFailed) return;
       this.setData({ ['items[' + i + '].coverAttempt']: attempt + 1, ['items[' + i + '].coverFailed']: false, ['items[' + i + '].coverRetrying']: true });
     }, 700);
-    this.coverRetries.set(row.id, timer);
+    this.coverRetries.set(row.key, timer);
   },
   onCoverLoad(event) {
     const entry = this.coverFromEvent(event);
@@ -58,9 +81,9 @@ const definition = {
   },
   onRetryCover(event) {
     if (!this.visible) return;
-    const id = event.currentTarget.dataset.id, i = this.data.items.findIndex(row => row.id === id), row = this.data.items[i];
+    const key = event.currentTarget.dataset.key, i = this.data.items.findIndex(row => row.key === key), row = this.data.items[i];
     if (!row?.coverUrl || !row.coverFailed) return;
-    clearTimeout(this.coverRetries.get(id)); this.coverRetries.delete(id);
+    clearTimeout(this.coverRetries.get(key)); this.coverRetries.delete(key);
     this.setData({ ['items[' + i + '].coverAttempt']: (row.coverAttempt || 0) + 1, ['items[' + i + '].coverFailed']: false, ['items[' + i + '].coverRetrying']: true });
   },
 

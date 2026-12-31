@@ -53,3 +53,22 @@
 .flow-canvas .design-card-meta .meta-pill,.flow-canvas .design-card-meta .meta-chip{font-size:10px;line-height:15px;padding:1px 6px}
 .channel-row{display:flex;align-items:center;gap:24px;font-size:15px;margin:0 0 18px;color:#888}
 .channel-row .channel-active{color:#242220;font-weight:600;border-bottom:2px solid #c4181f;padding-bottom:7px}
+.area-filter{margin:0 0 12px;}
+.main-page .area-trigger{display:flex;align-items:center;gap:8px;width:100%;min-height:44px;padding:11px 12px 11px 14px;border-radius:12px;background:#FFFFFF;border:1rpx solid #EEEAE5;box-shadow:0 4rpx 14rpx rgba(25,18,13,.04);line-height:1.4;text-align:left;color:#242220;font-size:13px;}
+.main-page .area-trigger::after{border:0;}
+.main-page .area-trigger.active{border-color:#F0C4C5;background:#FFF8F8;}
+.area-trigger-name{flex:none;color:#8F8983;font-size:12px;}
+.area-trigger-value{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:14px;color:#242220;}
+.main-page .area-trigger.active .area-trigger-value{color:#C4181F;}
+.area-trigger-action{flex:none;padding:5px 12px;border-radius:999px;background:#F6F4F1;color:#514C46;font-size:11px;line-height:1.4;}
+.main-page .area-trigger.active .area-trigger-action{background:#C4181F;color:#FFFFFF;}
+.area-panel{margin-top:10px;padding:12px;background:#FFFFFF;border:1rpx solid #EEEAE5;border-radius:12px;box-shadow:0 10rpx 26rpx rgba(25,18,13,.06);}
+.area-panel-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:16rpx;}
+.area-panel-title{font-size:24rpx;font-weight:600;color:#242220;}
+.area-panel-count{font-size:21rpx;color:#8F8983;}
+.area-panel-scroll{max-height:520rpx;}
+.area-grid{display:flex;flex-wrap:wrap;gap:14rpx;}
+.area-chip{padding:12rpx 26rpx;border-radius:999rpx;background:#F6F4F1;color:#514C46;font-size:24rpx;line-height:1.4;}
+.area-chip.active{background:#C4181F;color:#FFFFFF;font-weight:600;}
+.design-card-meta .meta-area{font-size:20rpx;line-height:1.5;color:#FFFFFF;background:#C4181F;border-radius:8rpx;padding:2rpx 12rpx;font-weight:600;}
+.flow-canvas .design-card-meta .meta-area{font-size:10px;line-height:15px;padding:1px 6px;}

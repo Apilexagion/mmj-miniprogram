@@ -43,6 +43,9 @@ function install(app, wxApi) {
   });
   app.requestManualUpdate = () => {
     if (state.promptOpen) return false;
+    // 已确认无新版或下载失败时如实反馈，不再弹确认框假装可以强制检查。
+    if (state.phase === 'latest') { toast('当前没有可应用的新版本'); return false; }
+    if (state.phase === 'failed') { toast('新版下载失败，请重新打开小程序后重试'); return false; }
     if (typeof wxApi.showModal !== 'function') { toast('更新提示暂不可用，请重新打开小程序'); return false; }
     state.promptOpen = true;
     wxApi.showModal({

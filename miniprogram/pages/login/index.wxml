@@ -1,0 +1,31 @@
+<view class="login-page">
+  <view class="login-head">
+    <view class="login-logo">美</view>
+    <text class="login-title">美美佳电竞空间</text>
+    <text class="login-subtitle">登录后查看灵感与设计方案</text>
+  </view>
+  <view wx:if="{{reason === 'expired' && error}}" class="login-notice">{{error}}</view>
+  <view wx:elif="{{error}}" class="login-error">{{error}}</view>
+
+  <view wx:if="{{mode === 'choice'}}" class="login-options">
+    <button class="login-primary" bindtap="onWechatLogin" disabled="{{busy}}" loading="{{busy}}">微信快捷登录</button>
+    <button class="login-secondary" bindtap="onShowPassword" disabled="{{busy}}">账号密码登录</button>
+    <text class="login-hint">公司成员可使用后台分发的账号密码登录</text>
+  </view>
+
+  <view wx:else class="login-form">
+    <view class="login-tabs"><text class="login-tab active">账号密码登录</text><text class="login-tab" bindtap="onBackChoice">切换登录方式</text></view>
+    <view class="login-field">
+      <text class="login-label">账号</text>
+      <input class="login-input" type="text" value="{{loginName}}" placeholder="请输入账号" maxlength="64" confirm-type="next" disabled="{{busy}}" bindinput="onLoginNameInput"/>
+      <text wx:if="{{loginNameError}}" class="login-field-error">{{loginNameError}}</text>
+    </view>
+    <view class="login-field">
+      <text class="login-label">密码</text>
+      <input class="login-input" type="text" password="{{true}}" value="{{password}}" placeholder="请输入密码" maxlength="128" confirm-type="done" bindconfirm="onPasswordSubmit" disabled="{{busy}}" bindinput="onPasswordInput"/>
+      <text wx:if="{{passwordError}}" class="login-field-error">{{passwordError}}</text>
+    </view>
+    <button class="login-primary" bindtap="onPasswordSubmit" disabled="{{busy}}" loading="{{busy}}">登录</button>
+    <button class="login-wechat-link" bindtap="onWechatLogin" disabled="{{busy}}">使用微信快捷登录</button>
+  </view>
+</view>
