@@ -10,7 +10,13 @@ function listPage(type) {
   if (!['plans', 'cases'].includes(type)) throw new Error('内容类型无效');
   return {
     data: { keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', areaId: '', areaOpen: false, areaName: '全部区域', scenes: [all('全部场景')], styles: [all('全部风格')], tags: [all('全部标签')], areas: [all('全部区域')], sceneIndex: 0, styleIndex: 0, tagIndex: 0, areaIndex: 0, items: [], loading: false, loadingMore: false, catalogBusy: false, page: 0, total: 0, hasMore: false, error: '', requestId: '' },
-    onLoad() { this.sequence = 0; require('./main-layout').updateMainLayout(this); },
+    onLoad() {
+      if (type === 'plans') {
+        if (designAccess.loginRequired('plans')) { wx.reLaunch({ url: designAccess.loginUrl('plansList', require('./session').consumeExpired() ? 'expired' : '') }); return; }
+        if (!designAccess.canViewDesigns()) { wx.reLaunch({ url: '/pages/main/index?section=materials' }); return; }
+      }
+      this.sequence = 0; require('./main-layout').updateMainLayout(this);
+    },
     onResize() { require('./main-layout').updateMainLayout(this); this.resizeFlow(); },
     onShow() { this.visible = true; if (this.interruptedRead) return this.resumeList(); if(this.data.page && Date.now() - (this.listLoadedAt || 0) < 300000 && this.listRevision === contentRefresh.version(type)) return; this.listRevision = contentRefresh.version(type); return this.reload(); },
     onHide() { this.visible = false; this.cancelListRead(); this.sequence++; }, onUnload() { this.visible = false; this.cancelListRead(); this.sequence++; },
@@ -43,7 +49,7 @@ function listPage(type) {
     onSearch() { const q = this.data.keywordInput.trim(); if ([...q].length > 100) { this.setData({ error: '关键词最多100个字符' }); return; } this.setData({ q }); return this.reload(); },
     onClear() { this.setData({ keywordInput: '', q: '', sceneId: '', styleId: '', tagId: '', areaId: '', areaName: '全部区域', areaOpen: false }); return this.reload(); },
     onPullDownRefresh() { return this.reload(); }, onReachBottom() { return this.loadMore(); },
-    onOpenContent(event) { if(this.data.staleResults || this.data.loading || type === 'plans' && !designAccess.canViewDesigns())return; const id = event.currentTarget.dataset.id; try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
+    onOpenContent(event) { if(this.data.staleResults || this.data.loading)return; const id = event.currentTarget.dataset.id; if (type === 'plans') { if (designAccess.loginRequired('plans')) { wx.reLaunch({ url: designAccess.loginUrl('planDetail:' + String(id || '')) }); return; } if (!designAccess.canViewDesigns()) return; } try { designs.checkId(id); wx.navigateTo({ url: '/pages/' + type + '/detail?id=' + encodeURIComponent(id) }); } catch (_) {} },
     onCoverError(event) { if (!this.visible) return; const index = this.data.items.findIndex(row => row.id === event.currentTarget.dataset.id); if (index >= 0) this.setData({ ['items[' + index + '].coverFailed']: true }); }
   };
 }
@@ -52,7 +58,13 @@ function detailPage(type) {
   return {
     data: { ...favorite.initial, loading: true, error: '', unavailable: false, errorDiagnostic: '', content: null, images: [], videos: [], materials: [], labels: [], scenes: [], styles: [], area: '', address: '' },
     ...media.methods, ...favorite.methods,
-    onLoad(options) { if (type === 'plans' && !designAccess.canViewDesigns()) { wx.reLaunch({ url: '/pages/main/index?section=materials' }); return; } this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, unavailable:true, error: '内容编号无效' }); } },
+    onLoad(options) {
+      if (type === 'plans') {
+        if (designAccess.loginRequired('plans')) { wx.reLaunch({ url: designAccess.loginUrl('planDetail:' + String(options.id || ''), require('./session').consumeExpired() ? 'expired' : '') }); return; }
+        if (!designAccess.canViewDesigns()) { wx.reLaunch({ url: '/pages/main/index?section=materials' }); return; }
+      }
+      this.sequence = 0; this.initFavorite(type); try { this.contentId = designs.checkId(options.id); } catch (_) { this.contentId = ''; this.setData({ loading: false, unavailable:true, error: '内容编号无效' }); }
+    },
     onShow() { this.visible = true; if (this.contentId) return this.reload(); },
     onHide() { this.visible = false; this.sequence++; this.hideFavorite(); this.stopVideos(); }, onUnload() { this.visible = false; this.sequence++; this.destroyFavorite(); this.stopVideos(); },
     async reload() {
@@ -61,7 +73,12 @@ function detailPage(type) {
         const content = await designs.detail(type, this.contentId); if (!this.visible || seq !== this.sequence) return;
         this.setData({ content: { id: content.id, title: content.title, description: content.description, area: content.area, address: content.address }, images: content.images, videos: content.videos, materials: type === 'plans' ? content.materials : [], labels: content.tags.filter(row => row.kind === 'label'), scenes: content.tags.filter(row => row.kind === 'scene'), styles: content.tags.filter(row => row.kind === 'style'), area: content.area, address: content.address });
         this.loadFavorite();
-      } catch (e) { if (this.visible && seq === this.sequence) this.setData(detailError(e,type,this.contentId)); }
+      } catch (e) {
+        if (this.visible && seq === this.sequence) {
+          if (require('./session').consumeExpired()) { wx.reLaunch({ url: designAccess.loginUrl(type === 'plans' ? 'planDetail:' + this.contentId : 'caseDetail:' + this.contentId, 'expired') }); return; }
+          this.setData(detailError(e,type,this.contentId));
+        }
+      }
       finally { if (this.visible && seq === this.sequence) { this.setData({ loading: false }); wx.stopPullDownRefresh(); } }
     },
     onShareAppMessage(){return this.data.content&&!this.data.unavailable&&!this.data.error&&(type!=='plans'||designAccess.canViewDesigns())?{title:this.data.content.title,path:'/pages/'+type+'/detail?id='+encodeURIComponent(this.contentId)}:{title:'美美佳电竞空间',path:'/pages/main/index?section='+designAccess.allowedSection('plans')};},

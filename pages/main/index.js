@@ -2,14 +2,23 @@ const { normalize } = require('../../utils/main-link');
 const designAccess = require('../../utils/design-access');
 const session = require('../../utils/session');
 const auth = require('../../utils/auth');
+const privateSections = ['home', 'plans'];
 const contentRefresh = require('../../utils/content-refresh');
 Page({
   data: { current: 0, selected: 'materials', slots: ['materials','profile'], visited: [false,false,false,false], contentHeight: 600, hostVisible: false, materialOptions: {},profileOptions:{},profileGuide:false, detailOpen: false, transitioning: false, inspirationViewer: null, viewerBacking: false, safeBottom: 0 },
   onLoad(options = {}) {
+    if (designAccess.loginRequired(options.section)) {
+      wx.reLaunch({ url: designAccess.loginUrl(designAccess.redirectToken(options.section, options), session.consumeExpired() ? 'expired' : '') });
+      return;
+    }
     this.guideSession = session.getSession()?.token || '';
     this.unsubscribeIdentity = session.subscribe(() => {
       const next = session.getSession()?.token || '';
       if (next !== this.guideSession) { this.guideSession = next; this.hideProfileGuide(); this.guideIdentity = ''; this.guidePending = null; }
+      if (session.consumeExpired() && privateSections.includes(this.data.selected)) {
+        wx.reLaunch({ url: designAccess.loginUrl(designAccess.redirectToken(this.data.selected), 'expired') });
+        return;
+      }
       this.hideProfileGuide();
       this.applyAccessSlots();
       this.selectSection(designAccess.allowedSection(this.data.selected));

@@ -17,6 +17,24 @@ function login() {
   });
   pending = action.finally(() => { pending = null; }); return pending;
 }
+function passwordLogin(loginName, password) {
+  if (pending) return pending;
+  try { if (!getConfig().secure) throw Object.assign(new Error('账号密码登录需要 HTTPS API'), { code: 'HTTPS_REQUIRED' }); } catch (e) { return Promise.reject(e); }
+  const name = typeof loginName === 'string' ? loginName.trim() : '';
+  if (!/^[A-Za-z0-9_.-]{3,64}$/.test(name)) return Promise.reject(Object.assign(new Error('请输入正确的账号（3-64位字母、数字或 _.-）'), { code: 'INVALID_LOGIN_NAME' }));
+  if (typeof password !== 'string' || [...password].length < 6 || [...password].length > 128) return Promise.reject(Object.assign(new Error('请输入密码（6-128位）'), { code: 'INVALID_PASSWORD' }));
+  session.getSession(); const revision = session.revision();
+  const action = request('/auth/password', { method: 'POST', data: { loginName: name, password } }).catch(e => {
+    if (e.code === 'LOGIN_LIMITED') throw Object.assign(new Error('账号或密码错误次数过多，请稍后重试'), { code: e.code, status: e.status });
+    throw e;
+  }).then(result => {
+    if (revision !== session.revision()) throw Object.assign(new Error('登录已取消，请重新操作'), { code: 'LOGIN_CANCELLED' });
+    const saved = session.save(result.data);
+    signedOut = false;
+    return saved;
+  });
+  pending = action.finally(() => { pending = null; }); return pending;
+}
 async function validate() {
   const saved = session.getSession();
   const result = await request('/me', { auth: true, skipSessionInit: true });
@@ -54,5 +72,5 @@ function initialize() {
   catch(e) { return Promise.reject(e); }
   return ensure();
 }
-module.exports = { login, validate, logout, ensure, initialize, isSignedOut: () => signedOut };
+module.exports = { login, passwordLogin, validate, logout, ensure, initialize, isSignedOut: () => signedOut };
 

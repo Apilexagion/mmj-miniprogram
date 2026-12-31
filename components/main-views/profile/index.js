@@ -42,6 +42,7 @@ const definition = {
     catch (e) { if (this.visible && !token()) this.setData({ error: e.message || '微信登录失败', requestId: e.requestId || '' }); }
     finally { this.authWorking = false; if (this.visible) this.setData({ authBusy: false }); }
   },
+  onPasswordLogin() { if (this.authWorking) return; wx.navigateTo({ url: '/pages/login/index?mode=password' }); },
   async onLogout() {
     if (this.authWorking) return; this.authWorking = true; this.sequence++; this.setData({ authBusy: true, error: '', message: '' });
     try { await auth.logout(); if (this.visible && !token()) {this.setData({ ...guest, message: '已退出登录' });} }

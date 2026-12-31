@@ -1,8 +1,9 @@
 // 仅兼容入口/辅助页返回使用；主容器内栏目切换不调用任何路由API。
 // 所有旧路由经统一加权门禁，非加权账号不得进入「首页」「灵感」及方案详情。
-const { keys, normalize, allowedSection, canViewDesigns } = require('./design-access');
-const { validId } = require('./session');
+const { keys, normalize, allowedSection, canViewDesigns, loginRequired, redirectToken, loginUrl } = require('./design-access');
+const { validId, consumeExpired } = require('./session');
 function openMain(section, options = {}, replace = false) {
+  if (loginRequired(section)) { wx.reLaunch({ url: loginUrl(redirectToken(section, options), consumeExpired() ? 'expired' : '') }); return; }
   section = allowedSection(section);
   const detailType = options.detailType === section && (section === 'materials' || section === 'plans' && canViewDesigns()) && validId(options.detailId) ? section : '';
   const detailId = detailType ? options.detailId : '';
