@@ -5,12 +5,14 @@ const specs={materials:{table:'materials',title:'title',version:true},plans:{tab
 const stamp=rows=>'"order-'+createHash('sha256').update(JSON.stringify(rows)).digest('hex')+'"';
 export function createManualOrder(config,database,auth){
  const router=Router(),{guard,ok,audit}=createContentTools(config,database,auth);
- function scope(kind,query){const spec=specs[kind];if(!spec)throw missing();keys(query,['page','pageSize',...(kind==='categories'?['parentId']:kind==='options'?['categoryId','slot']:[])]);const params=[],parts=[];
+ function scope(kind,query){const spec=specs[kind];if(!spec)throw missing();keys(query,['page','pageSize',...(kind==='categories'?['parentId']:kind==='options'?['categoryId','slot']:kind==='tags'?['kind']:[])]);const params=[],parts=[];
   if(spec.title==='title')parts.push("state<>'deleted'");
   // 展示排序接口整体由 M（admin/super_admin）门禁保护；设计师/员工不能调用。
   // 管理员/超管可排列任意非删除方案，包括设计师归属作品，不受发布者限制。
   if(kind==='categories'){parts.push(query.parentId&&query.parentId!=='null'?'parent_id=?':'parent_id IS NULL');if(query.parentId&&query.parentId!=='null')params.push(id(query.parentId));}
-  if(kind==='options'){parts.push('category_id=?','slot=?');params.push(id(query.categoryId));if(!['filter1','filter2'].includes(query.slot))throw failure(400,'INVALID_INPUT','请选择属性槽位');params.push(query.slot);}
+  if(kind==='options'){parts.push('category_id=?','slot=?');params.push(id(query.categoryId));if(!['filter1','filter2','filter3'].includes(query.slot))throw failure(400,'INVALID_INPUT','请选择属性槽位');params.push(query.slot);}
+  // 标签按类型（普通/场景/风格/区域）独立排序，必须指定分类，避免跨类型重排互相覆盖顺序。
+  if(kind==='tags'){if(!['label','scene','style','area'].includes(query.kind))throw failure(400,'INVALID_INPUT','请选择标签类型');parts.push('kind=?');params.push(query.kind);}
   const page=query.page===undefined?1:integer(Number(query.page),1,100000),pageSize=query.pageSize===undefined?20:integer(Number(query.pageSize),1,100);return {spec,params,clause:parts.length?' WHERE '+parts.join(' AND '):'',page,pageSize};
  }
  async function rows(tx,s,lock=false){const data=await tx.query('SELECT id,'+s.spec.title+',sort_order,updated_at'+(s.spec.version?',version':'')+' FROM '+s.spec.table+s.clause+' ORDER BY id LIMIT 50001'+(lock?' FOR UPDATE':''),s.params);if(data.length>50000)throw failure(409,'ORDER_CAPACITY','排序范围过大，请联系管理员');return data.sort((a,b)=>a.sort_order-b.sort_order||(BigInt(a.id)<BigInt(b.id)?-1:1));}

@@ -21,8 +21,8 @@ export function createESAStore(database){
   if(!uuidPattern.test(operationId))throw failure(400,'INVALID_OPERATION_ID','操作编号无效');
   const [existing]=await tx.query('SELECT id FROM esa_cache_jobs WHERE operation_id=?',[operationId]);if(existing)return info(existing.id,tx);
   if(!['preload','purge'].includes(action)||!['all','incremental','plan','resources'].includes(scope)||!resources.length)throw failure(422,'EMPTY_RESOURCES','没有符合当前操作条件的资源');
-  if(resources.length>10000)throw failure(422,'TOO_MANY_RESOURCES','单次任务超过10000条，请按方案分次执行');
-  const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')");if(!(action==='purge'&&source==='automatic')&&Number(n)+resources.length>20000)throw failure(429,'ESA_QUEUE_FULL','待确认任务已达队列容量，请先处理已有任务');
+  if(resources.length>100000)throw failure(422,'TOO_MANY_RESOURCES','单次任务超过100000条，请按范围分次执行');
+  const [{n}]=await tx.query("SELECT COUNT(*) n FROM esa_cache_items WHERE state IN ('queued','submitting','submitted','unknown')");if(!(action==='purge'&&source==='automatic')&&Number(n)+resources.length>200000)throw failure(429,'ESA_QUEUE_FULL','待确认任务已达队列容量，请先处理已有任务');
   const id=randomUUID();await tx.query('INSERT INTO esa_cache_jobs(id,operation_id,action,scope,source,site_id,domain,settings_version,dependency_id,created_by) VALUES(?,?,?,?,?,?,?,?,?,?)',[id,operationId,action,scope,source,s.config.siteId,s.config.domain,s.version,dependencyId,actorId]);
   const unique=[...new Map(resources.map(r=>[r.id,r])).values()];
   for(let i=0;i<unique.length;i+=100){const chunk=unique.slice(i,i+100);await tx.query('INSERT INTO esa_cache_items(job_id,resource_id,fingerprint,url) VALUES ?',[chunk.map(r=>[id,r.id,r.fingerprint,r.url])]);}
@@ -49,12 +49,18 @@ export function createESAStore(database){
   // 发出云请求之前已落盘；进程在响应落盘前退出时，不能知道云端是否接受，绝不重发。
   await database.transaction(async tx=>{const rows=await tx.query("SELECT id,job_id FROM esa_cache_batches WHERE state='submitting' FOR UPDATE");for(const b of rows){await tx.query("UPDATE esa_cache_batches SET state='unknown',error_code='SUBMISSION_INTERRUPTED' WHERE id=?",[b.id]);await tx.query("UPDATE esa_cache_items SET state='unknown',error_code='SUBMISSION_INTERRUPTED',error_message='进程在提交确认前退出；结果未知，禁止自动重发' WHERE batch_id=? AND state='submitting'",[b.id]);await log(tx,b.job_id,'SUBMISSION_INTERRUPTED','服务已恢复；上次提交结果未知，保留配额占用并等待核查','warning');}});
  }
- async function syncResources(tx,s,current){
-  const previous=await tx.query('SELECT * FROM esa_cache_resources WHERE site_id=? AND domain=? AND active=1',[s.config.siteId,s.config.domain]);
-  await tx.query('UPDATE esa_cache_resources SET active=0 WHERE site_id=? AND domain=?',[s.config.siteId,s.config.domain]);
-  for(let i=0;i<current.length;i+=100){const chunk=current.slice(i,i+100);await tx.query("INSERT INTO esa_cache_resources(id,site_id,domain,url,plan_id,media_id,variant,fingerprint,metadata,active) VALUES ? ON DUPLICATE KEY UPDATE last_success_fingerprint=IF(site_id=VALUES(site_id) AND domain=VALUES(domain),last_success_fingerprint,NULL),last_success_at=IF(site_id=VALUES(site_id) AND domain=VALUES(domain),last_success_at,NULL),site_id=VALUES(site_id),domain=VALUES(domain),plan_id=VALUES(plan_id),media_id=VALUES(media_id),variant=VALUES(variant),fingerprint=VALUES(fingerprint),metadata=JSON_SET(VALUES(metadata),'$.publicIssued',COALESCE(JSON_EXTRACT(metadata,'$.publicIssued'),CAST('false' AS JSON))),active=1,scanned_at=UTC_TIMESTAMP(3)",[chunk.map(r=>[r.id,s.config.siteId,s.config.domain,r.url,r.planId,r.mediaId,r.variant,r.fingerprint,JSON.stringify(r),1])]);}
-  await tx.query('UPDATE esa_cache_settings SET last_scan_at=UTC_TIMESTAMP(3) WHERE id=1');return previous;
- }
- async function enrich(current,s){if(!current.length)return [];const rows=await database.query('SELECT id,last_success_fingerprint,last_success_at FROM esa_cache_resources WHERE site_id=? AND domain=? AND id IN (?)',[s.config.siteId,s.config.domain,current.map(r=>r.id)]),byId=new Map(rows.map(r=>[r.id,r])),since=Date.now()-s.config.edgeCacheTtlSeconds*1000;return current.map(r=>{const previous=byId.get(r.id);return {...r,changed:previous?.last_success_fingerprint!==r.fingerprint||!previous?.last_success_at||new Date(previous.last_success_at).getTime()<=since};});}
- return {database,settings,initialize,log,info,createJob,list,details,pauseJob,lease,release,recover,syncResources,enrich,stamp:esaStamp};
+async function resourceSnapshot(s){
+ const rows=await database.query("SELECT id,url,fingerprint,JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.eligible')) AS eligible,JSON_UNQUOTE(JSON_EXTRACT(metadata,'$.publicIssued')) AS publicIssued FROM esa_cache_resources WHERE site_id=? AND domain=? AND active=1",[s.config.siteId,s.config.domain]);
+ return rows;
+}
+// 仅更新已登记行；新资源在预热成功或公开发行时写入台账，避免首次部署对数万媒体做集中随机键写入。
+async function syncResources(s,current,previous){
+ const prevById=new Map(previous.map(r=>[r.id,r])),currentIds=new Set(current.map(r=>r.id));
+ for(const r of current){const p=prevById.get(r.id);if(!p||p.fingerprint===r.fingerprint&&Boolean(p.eligible==='true')===Boolean(r.eligible))continue;const metadata=JSON.stringify({...r,publicIssued:p.publicIssued==='true'});await database.query('UPDATE esa_cache_resources SET url=?,plan_id=?,media_id=?,variant=?,fingerprint=?,metadata=?,active=1,last_success_fingerprint=NULL,last_success_at=NULL,scanned_at=UTC_TIMESTAMP(3) WHERE id=? AND site_id=? AND domain=?',[r.url,r.planId,r.mediaId,r.variant,r.fingerprint,metadata,r.id,s.config.siteId,s.config.domain]);}
+ const missing=previous.filter(p=>!currentIds.has(p.id)).map(p=>p.id);
+ for(let i=0;i<missing.length;i+=500)await database.query('UPDATE esa_cache_resources SET active=0 WHERE site_id=? AND domain=? AND id IN (?)',[s.config.siteId,s.config.domain,missing.slice(i,i+500)]);
+ await database.query('UPDATE esa_cache_settings SET last_scan_at=UTC_TIMESTAMP(3) WHERE id=1');
+}
+async function enrich(current,s){if(!current.length)return [];const rows=[];for(let i=0;i<current.length;i+=500){const chunk=current.slice(i,i+500);rows.push(...await database.query('SELECT id,last_success_fingerprint,last_success_at FROM esa_cache_resources WHERE site_id=? AND domain=? AND id IN (?)',[s.config.siteId,s.config.domain,chunk.map(r=>r.id)]));}const byId=new Map(rows.map(r=>[r.id,r])),since=Date.now()-s.config.edgeCacheTtlSeconds*1000;return current.map(r=>{const previous=byId.get(r.id);return {...r,changed:previous?.last_success_fingerprint!==r.fingerprint||!previous?.last_success_at||new Date(previous.last_success_at).getTime()<=since};});}
+ return {database,settings,initialize,log,info,createJob,list,details,pauseJob,lease,release,recover,resourceSnapshot,syncResources,enrich,stamp:esaStamp};
 }

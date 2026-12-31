@@ -63,8 +63,8 @@ export function createExcelImport(config,database,auth,writers){
     if(cat&&child)cat=await lookup('material_categories',child,' AND parent_id=?',[cat.id],'二级规格');
     body.categoryId=cat?String(cat.id):'';
     const brand=limit(v[4],80,'品牌');body.brandId=brand?await dictionary('brands',null,brand,'品牌'):null;
-    for(const [index,key,slot,label]of[[5,'filter1Value','filter1','规格/尺寸'],[6,'filter2Value','filter2','材质/类型']]){
-     body[key]=limit(v[index],100,label);if(body[key]&&cat){if(!cat[slot==='filter1'?'filter_1_label':'filter_2_label'])errors.push(label+'需要选择配置对应属性的二级规格');else{const [count]=await tx.query('SELECT COUNT(*) n FROM material_filter_options WHERE category_id=? AND slot=?',[cat.id,slot]);if(Number(count.n)){const [option]=await tx.query('SELECT name FROM material_filter_options WHERE category_id=? AND slot=? AND name=? AND enabled=1',[cat.id,slot,body[key]]);if(!option)errors.push(label+'不属于该规格的有效候选');else body[key]=option.name;}}}
+    for(const [index,key,slot,label,labelCol]of[[5,'filter1Value','filter1','规格/尺寸','filter_1_label'],[6,'filter2Value','filter2','材质/类型','filter_2_label'],[8,'filter3Value','filter3','系列','filter_3_label']]){
+     body[key]=limit(v[index],100,label);if(body[key]&&cat){if(!cat[labelCol])errors.push(label+'需要选择配置对应属性的二级规格');else{const [count]=await tx.query('SELECT COUNT(*) n FROM material_filter_options WHERE category_id=? AND slot=?',[cat.id,slot]);if(Number(count.n)){const [option]=await tx.query('SELECT name FROM material_filter_options WHERE category_id=? AND slot=? AND name=? AND enabled=1',[cat.id,slot,body[key]]);if(!option)errors.push(label+'不属于该规格的有效候选');else body[key]=option.name;}}}
     }
    }else{
     body.publicDescription=limit(v[1],1000,'公开简介');

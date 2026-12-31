@@ -12,8 +12,9 @@ test('低带宽默认值保守，接口限制并发、间隔和总尝试数，�
 
 test('业务公开资格与实际共享开关/试点范围一致，空名单只开放已有业务合格表示',()=>{
  const r={mediaId:'291',eligible:true,reason:null};
- assert.equal(esaResourcePolicy(r,esaDefaults).eligible,false);
- assert.equal(esaResourcePolicy(r,{...esaDefaults,publicCacheEnabled:true,publicCacheMediaIds:['243']}).reason,'PUBLIC_CACHE_OUTSIDE_SCOPE');
+ assert.equal(esaResourcePolicy(r,esaDefaults).eligible,true);
+ assert.equal(esaResourcePolicy(r,{...esaDefaults,publicCacheEnabled:false}).reason,'PUBLIC_CACHE_DISABLED');
+ assert.equal(esaResourcePolicy(r,{...esaDefaults,publicCacheMediaIds:['243']}).reason,'PUBLIC_CACHE_OUTSIDE_SCOPE');
  assert.equal(esaResourcePolicy(r,{...esaDefaults,publicCacheEnabled:true}).eligible,true);
  assert.equal(esaResourcePolicy({...r,eligible:false,reason:'PRIVATE'},{...esaDefaults,publicCacheEnabled:true}).reason,'PRIVATE');
 });

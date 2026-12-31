@@ -53,6 +53,23 @@ test('loopback模式保留注入传输、端口边界、硬超时和连接清理
   }});assert.equal(result.code,'ORIGIN_TIMEOUT');assert.equal(req.destroyCalls,1);
  }
 });
+test('自带水印方案图源图公开范围与强ETag契约通过预检，且拒绝混用叠加水印头',async t=>{
+ const sourceEtag='"plan-source-sha256-v2-154-'+'a'.repeat(64)+'"';
+ const sourceHeaders={'Cache-Control':'public, no-cache, max-age=0, s-maxage=0, must-revalidate','Content-Type':'image/png','Content-Length':'1234','ETag':sourceEtag,'X-MMJ-Cache-Scope':'public-source-plan-original','X-MMJ-Media-Protection':'original'};
+ const sourceSuccess={ok:true,expected:{etag:sourceEtag,contentLength:1234,sha256:'a'.repeat(64)},edgeCacheTtlSeconds:0};
+ const sourceOrigin=await serverFixture(t,(req,res)=>{res.writeHead(200,sourceHeaders);res.end();});
+ assert.deepEqual(await checkESAOrigin(resource,{sourceOrigin,resolver:async()=>{throw Error('固定loopback不应进行DNS解析');}}),sourceSuccess);
+ const req=()=>{const channelReq=channel();return channelReq;};
+ const probe=extra=>checkESAOrigin(resource,{allowESASecurityCookies:true,resolver:async()=>[{address:'8.8.8.8',family:4}],request:(_url,_options,callback)=>{queueMicrotask(()=>callback({statusCode:200,headers:{...Object.fromEntries(Object.entries(sourceHeaders).map(([name,value])=>[name.toLowerCase(),value])),...extra},resume(){},destroy(){}}));return req();}});
+ assert.equal((await probe({'x-mmj-watermark-version':'7'})).code,'ORIGIN_WATERMARK_UNCONFIRMED','自带水印源图不得同时声明叠加水印版本');
+ assert.equal((await probe({'x-mmj-cache-scope':'public-watermarked-plan-original'})).code,'ORIGIN_CACHE_DISABLED');
+ assert.equal((await probe({'etag':etag})).code,'ORIGIN_CACHE_DISABLED');
+ const libraryEtag='"media-sha256-v1-154-'+'a'.repeat(64)+'"';
+ const libraryResource={url:'https://cdn.example.com/api/v1/media/154/content?ownerType=plan&ownerId=17&size=screen',kind:'image',variant:'screen',ownerType:'plan',ownerId:'17',watermarkVersion:7};
+ const libraryHeaders={'cache-control':'public, no-cache, max-age=0, s-maxage=0, must-revalidate','content-type':'image/png','content-length':'1234','etag':libraryEtag,'x-mmj-cache-scope':'public-media-library','x-mmj-media-protection':'original'};
+ const libraryOrigin=await serverFixture(t,(_req,res)=>{res.writeHead(200,libraryHeaders);res.end();});
+ assert.deepEqual(await checkESAOrigin(libraryResource,{sourceOrigin:libraryOrigin,resolver:async()=>{throw Error('固定loopback不应进行DNS解析');}}),{ok:true,expected:{etag:libraryEtag,contentLength:1234,sha256:'a'.repeat(64)},edgeCacheTtlSeconds:0});
+});
 test('未指定固定源站时仍使用原HTTPS地址并拒绝公网DNS解析至内网',async()=>{
  let requests=0;const req=channel();
  const result=await checkESAOrigin(resource,{resolver:async host=>{assert.equal(host,'cdn.example.com');return [{address:'8.8.8.8',family:4}];},request:(url,_options,callback)=>{

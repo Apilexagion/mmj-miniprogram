@@ -13,19 +13,21 @@ function fixture({action='preload',resources=[resource(1)],verifyResult={ok:true
  const snapshot=()=>({...state,config:{...state.config}});
  async function query(sql,values=[]){
   if(sql.startsWith('SELECT b.*,j.action'))return ['submitted','unknown'].includes(batch.state)?[{...batch}]:[];
+  if(sql.startsWith("SELECT id,job_id FROM esa_cache_batches WHERE state='unknown'"))return []; // 未知提交回收：本测试不构造超时批次。
   if(sql.startsWith('SELECT * FROM esa_cache_items WHERE batch_id='))return items.filter(item=>['submitted','unknown'].includes(item.state)).map(item=>({...item}));
   if(sql.startsWith('SELECT j.* FROM esa_cache_jobs'))return [];
+  if(sql.startsWith('SELECT i.id FROM esa_cache_items i JOIN esa_cache_jobs j'))return [];
   if(sql.startsWith('UPDATE esa_cache_items SET state=?')){assert(trace.transactionDepth>0);const item=items.find(item=>item.id===values[4]);if(item&&['submitted','unknown'].includes(item.state)){item.state=values[0];item.error_code=values[2];item.error_message=values[3];}return {affectedRows:1};}
   if(sql.startsWith("UPDATE esa_cache_items SET state='queued',next_attempt_at=")){const item=items.find(item=>item.id===values[1]);assert.equal(item.state,'failed');item.state='queued';trace.retryDelay=values[0];return {affectedRows:1};}
   if(sql.startsWith('UPDATE esa_cache_resources SET last_success_fingerprint=NULL')){trace.successClears++;assert(trace.transactionDepth>0);assert.deepEqual(values,[items[0].resource_id,siteId,domain]);return {affectedRows:1};}
-  if(sql.startsWith('UPDATE esa_cache_resources SET last_success_fingerprint=')){trace.successWrites++;assert(trace.transactionDepth>0);return {affectedRows:1};}
+  if(sql.startsWith('UPDATE esa_cache_resources SET last_success_fingerprint=')||sql.startsWith('INSERT INTO esa_cache_resources')){trace.successWrites++;assert(trace.transactionDepth>0);return {affectedRows:1};}
   if(sql.startsWith('SELECT state,COUNT(*) n')){const groups=new Map();for(const item of items)groups.set(item.state,(groups.get(item.state)??0)+1);return [...groups].map(([state,n])=>({state,n}));}
   if(sql.startsWith('UPDATE esa_cache_batches SET state=?')){batch.state=values[0];return {affectedRows:1};}
   if(sql.startsWith('UPDATE esa_cache_settings SET worker_error='))return {affectedRows:1};
   trace.unhandled.push(sql);throw Error('未声明SQL');
  }
  const db={query,async transaction(fn){trace.transactionDepth++;try{return await fn(db);}finally{trace.transactionDepth--;}}};
- const store={database:db,async lease(owner){state.worker_owner=owner;return true;},async release(owner){if(state.worker_owner===owner)state.worker_owner=null;},async recover(){},async settings(_tx,lock){if(lock){trace.locks++;assert(trace.transactionDepth>0);}return snapshot();},async syncResources(){return [];},async log(_tx,_job,code,message,level){assert(message.length<=255);trace.logs.push({code,message,level});}};
+ const store={database:db,async lease(owner){state.worker_owner=owner;return true;},async release(owner){if(state.worker_owner===owner)state.worker_owner=null;},async recover(){},async settings(_tx,lock){if(lock){trace.locks++;assert(trace.transactionDepth>0);}return snapshot();},async resourceSnapshot(){return [];},async syncResources(){return [];},async log(_tx,_job,code,message,level){assert(message.length<=255);trace.logs.push({code,message,level});}};
  const provider={async describe(){trace.describes++;assert.equal(trace.transactionDepth,0);return items.map(item=>({url:item.url,status:providerStatus,progress:100,reasonCode:providerReasonCode,retryable:providerRetryable}));},async submit(){trace.submissions++;throw Error('轮询正文核验不得重复提交云预热');}};
  const worker=createESAWorker({store,vault:{async unseal(){return {};}},providerFactory:()=>provider,async collect(){return current;},async originProbe(r){trace.probes++;assert.equal(trace.transactionDepth,0);assert(resources.some(item=>item.id===r.id));return probeResult;},async edgeVerifier(r,options){trace.verifies++;assert.equal(trace.transactionDepth,0);assert.deepEqual(options.expected,expected);if(afterVerify)await afterVerify({state,setCurrent:items=>{current=items;}});return verifyResult;}});
  return {worker,state,trace,items,batch,setCurrent:items=>{current=items;}};

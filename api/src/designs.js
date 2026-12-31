@@ -50,17 +50,18 @@ export async function designDTO(tx,type,row,admin=false,detail=false,authorized=
 // 仅两个已确认类型；表名、关联列来自服务器固定映射，路由不接收任意SQL标识符。
 export function createDesigns(config,database,auth){
  const router=Router(),tools=createContentTools(config,database,auth);
+ const miniGuard=auth.requireMini||auth.requireIdentity({channel:'mini',roles:['customer']});
  const {guard,ok,audit,write,pagination}=tools;
  const kinds=['label','scene','style'];
  async function locked(tx,type,target){const {table}=contentType(type);const [row]=await tx.query('SELECT * FROM '+table+' WHERE id=? FOR UPDATE',[target]);if(!row)throw missing();return row;}
  const dto=(tx,type,row,admin=false,detail=false,authorized=false,completeView=false,batch,versionedOriginal=false)=>designDTO(tx,type,row,admin,detail,authorized,completeView,batch,auth.watermark,versionedOriginal,auth.materialParameters);
- router.get('/contents/plans/:id/full',auth.requireIdentity({channel:'mini',roles:['customer']}),async(req,res)=>{
+ router.get('/contents/plans/:id/full',miniGuard,async(req,res)=>{
   keys(req.query,[]);const target=id(req.params.id);
   const data=await database.transaction(async tx=>{await requirePlanAccess(tx,auth,req,target);const [row]=await tx.query("SELECT * FROM design_plans WHERE id=? AND state='normal' FOR SHARE",[target]);if(!row)throw missing();return dto(tx,'plans',row,false,true,true);});res.set({'Cache-Control':'private, no-store','Vary':'Authorization, Cookie'});ok(res,data);
  });
- router.get('/me/plans/:id/access',auth.requireIdentity({channel:'mini',roles:['customer']}),async(req,res)=>{
+ router.get('/me/plans/:id/access',miniGuard,async(req,res)=>{
   keys(req.query,[]);const target=id(req.params.id);
-  const data=await database.transaction(async tx=>{const actor=await auth.recheckCustomer(tx,req);const [p]=await tx.query("SELECT title FROM design_plans WHERE id=? AND state='normal'",[target]);if(!p)throw missing();const [grant]=await tx.query('SELECT account_id FROM customer_design_access WHERE account_id=? AND enabled=1',[actor.id]);return {scope:'all_plans',planId:target,title:p.title,accountCode:actor.account_code,authorized:!!grant};});res.set({'Cache-Control':'private, no-store','Vary':'Authorization'});ok(res,data);
+  const data=await database.transaction(async tx=>{const actor=await auth.recheckCustomer(tx,req);const [p]=await tx.query("SELECT title FROM design_plans WHERE id=? AND state='normal'",[target]);if(!p)throw missing();const [grant]=actor.role==='customer'?await tx.query('SELECT account_id FROM customer_design_access WHERE account_id=? AND enabled=1',[actor.id]):[];return {scope:'all_plans',planId:target,title:p.title,accountCode:actor.account_code,authorized:actor.role!=='customer'||!!grant};});res.set({'Cache-Control':'private, no-store','Vary':'Authorization'});ok(res,data);
  });
  // 客户级授权覆盖全部正常方案（包括今后新增方案），与方案内容版本互不干扰。
  const accessStamp=(a,g)=>'"design-access-'+a.id+'-v'+(g?.version??0)+'"';
@@ -77,6 +78,7 @@ export function createDesigns(config,database,auth){
    if(req.get('if-match')!==accessStamp(a,g))throw failure(412,'VERSION_CONFLICT','客户授权状态已变化，请重新查找');
    let version=Number(g?.version??0);if(Boolean(g?.enabled)!==req.body.authorized){if(version===4294967295)throw conflict('授权版本已达上限');version++;
     await tx.query('INSERT INTO customer_design_access(account_id,enabled,version,granted_by) VALUES (?,?,?,?) ON DUPLICATE KEY UPDATE enabled=VALUES(enabled),version=VALUES(version),granted_by=VALUES(granted_by),granted_at=UTC_TIMESTAMP(3)',[a.id,req.body.authorized?1:0,version,actor.id]);
+    await tx.query('UPDATE accounts SET can_view_designs=? WHERE id=?',[req.body.authorized?1:0,a.id]);
     await audit(tx,req,actor,'designs.access.change','accounts',String(a.id),{scope:'all_plans',authorized:req.body.authorized});
    }return {accountId:String(a.id),data:{scope:'all_plans',accountCode:req.body.accountCode,authorized:req.body.authorized},etag:accessStamp(a,{version})};
   });auth.media?.revokeCustomer(result.accountId);res.set({'ETag':result.etag,'Cache-Control':'private, no-store'});ok(res,result.data);
@@ -92,6 +94,7 @@ export function createDesigns(config,database,auth){
   if(own(input,'tagNames'))value.tagNames=labelNames(input.tagNames);
   for(const field of ['sceneNames','styleNames'])if(own(input,field))value[field]=labelNames(input[field]);
   parseMediaBody(input,value);
+  if(type!=='plans'&&value.media)value.media=value.media.map(({id:mediaId,sortOrder})=>({id:mediaId,sortOrder}));
   if(own(input,'publicDescription'))value.publicDescription=text(input.publicDescription,1000,true);
   if(own(input,'materials'))value.materials=parseMaterials(input.materials);
   if(creating&&!value.title)throw invalid();return value;
@@ -125,12 +128,42 @@ export function createDesigns(config,database,auth){
   const rows=await database.query('SELECT id,kind,name FROM tags WHERE enabled=1 ORDER BY sort_order,id LIMIT 1001');
   if(rows.length>1000)throw failure(413,'CATALOG_TOO_LARGE','标签数量超出单次目录上限');
   const select=kind=>rows.filter(r=>r.kind===kind).map(r=>({id:String(r.id),kind:r.kind,name:r.name}));
-  ok(res,{tags:select('label'),scenes:select('scene'),styles:select('style')});
+  // 区域词条同步全部启用的区域标签，便于灵感页始终展示筛选入口；无图片使用时筛选结果为空。
+  const areas=req.query.scope==='plans'?select('area'):[];
+  ok(res,{tags:select('label'),scenes:select('scene'),styles:select('style'),areas});
+ });
+ // 灵感页图片流：按效果图输出公开方案图片，可按图片区域标签筛选；排序与方案总览一致。
+ router.get('/contents/plan-images',async(req,res)=>{
+  keys(req.query,['q','areaId','page','pageSize']);const {page,pageSize}=pagination(req.query);
+  const where=["f.kind='image'","f.state='ready'","f.purpose='business'",publicPlanSQL('p')],params=[];
+  if(own(req.query,'areaId')){
+   where.push("r.area_tag_id=? AND EXISTS(SELECT 1 FROM tags at WHERE at.id=r.area_tag_id AND at.kind='area' AND at.enabled=1)");params.push(id(req.query.areaId));
+  }
+  if(own(req.query,'q')){
+   const q=like(text(req.query.q,100)),parts=['p.title','p.public_description','p.address','p.area','p.designer_name'].map(field=>field+" LIKE ? ESCAPE '!'");for(let i=0;i<5;i++)params.push(q);
+   parts.push("EXISTS(SELECT 1 FROM content_tags sq JOIN tags st ON st.id=sq.tag_id WHERE sq.plan_id=p.id AND st.name LIKE ? ESCAPE '!' AND st.enabled=1)");
+   parts.push("EXISTS(SELECT 1 FROM plan_materials spm JOIN materials sm ON sm.id=spm.material_id WHERE spm.plan_id=p.id AND sm.title LIKE ? ESCAPE '!' AND sm.state='normal')");
+   parts.push("EXISTS(SELECT 1 FROM media_refs sr JOIN tags sat ON sat.id=sr.area_tag_id WHERE sr.plan_id=p.id AND sat.name LIKE ? ESCAPE '!' AND sat.enabled=1)");
+   params.push(q,q,q);where.push('('+parts.join(' OR ')+')');
+  }
+  const clause=where.join(' AND ');
+  const data=await database.transaction(async tx=>{
+   const [count]=await tx.query('SELECT COUNT(*) AS n FROM media_refs r JOIN design_plans p ON p.id=r.plan_id JOIN media_files f ON f.id=r.media_id WHERE '+clause,params);
+   const rows=await tx.query("SELECT p.id AS plan_id,p.title,p.area,p.address,p.designer_name,p.version,r.media_id,r.sort_order,r.area_tag_id,t.name AS area_name FROM media_refs r JOIN design_plans p ON p.id=r.plan_id JOIN media_files f ON f.id=r.media_id LEFT JOIN tags t ON t.id=r.area_tag_id AND t.kind='area' AND t.enabled=1 WHERE "+clause+' ORDER BY p.sort_order,p.id,r.sort_order,r.id LIMIT ? OFFSET ?',[...params,pageSize,(page-1)*pageSize]);
+   const planIds=[...new Set(rows.map(r=>String(r.plan_id)))],styles=new Map();
+   if(planIds.length){
+    const styleRows=await tx.query("SELECT ct.plan_id,t.id,t.kind,t.name FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.plan_id IN (?) AND t.kind='style' AND t.enabled=1 ORDER BY t.sort_order,t.id",[planIds]);
+    for(const s of styleRows){const key=String(s.plan_id);if(!styles.has(key))styles.set(key,[]);styles.get(key).push({id:String(s.id),kind:s.kind,name:s.name});}
+   }
+   const items=rows.map(r=>{const planId=String(r.plan_id),mediaId=String(r.media_id);return {mediaId,planId,planVersion:Number(r.version),version:Number(r.version),title:r.title,area:r.area??null,address:r.address??null,designerName:r.designer_name??null,sortOrder:r.sort_order,areaTag:r.area_tag_id!=null&&r.area_name?{id:String(r.area_tag_id),kind:'area',name:r.area_name}:null,styles:styles.get(planId)||[],url:'/api/v1/media/'+mediaId+'/content?ownerType=plan&ownerId='+planId};});
+   return {items,page,pageSize,total:Number(count.n)};
+  });
+  ok(res,data);
  });
  for(const type of ['plans','cases']){
   const {table,column}=contentType(type),publicPath='/contents/'+type,adminPath='/admin/contents/'+type;
   async function list(req,res,admin){
-   keys(req.query,['q','page','pageSize','tagIds','sceneId','styleId',...(admin?['state']:[])]);
+   keys(req.query,['q','page','pageSize','tagIds','sceneId','styleId',...(admin?['state']:[]),...(type==='plans'&&!admin?['areaId']:[])]);
    const {page,pageSize}=pagination(req.query),where=[],params=[];
    if(admin){if(own(req.query,'state')){if(!['normal','archived',...(type==='plans'?['deleted']:[])].includes(req.query.state))throw invalid();where.push('c.state=?');params.push(req.query.state);}else where.push("c.state IN ('normal','archived')");}else where.push(type==='plans'?publicPlanSQL('c'):"c.state='normal'");
    if(own(req.query,'q')){
@@ -145,6 +178,11 @@ export function createDesigns(config,database,auth){
    const filter=(tagId,kind)=>{where.push('EXISTS(SELECT 1 FROM content_tags ct JOIN tags t ON t.id=ct.tag_id WHERE ct.'+column+"=c.id AND t.id=? AND t.kind=? AND t.enabled=1)");params.push(tagId,kind);};
    if(own(req.query,'tagIds')){if(typeof req.query.tagIds!=='string')throw invalid();const chosen=ids(req.query.tagIds.split(','));if(!chosen.length)throw invalid();for(const tagId of chosen)filter(tagId,'label');}
    for(const [key,kind] of [['sceneId','scene'],['styleId','style']])if(own(req.query,key))filter(id(req.query[key]),kind);
+   // 灵感页按区域筛方案：方案下任一有效效果图标注了所选启用区域即命中（每张图仍可单独标注区域）。
+   if(type==='plans'&&!admin&&own(req.query,'areaId')){
+    where.push("EXISTS(SELECT 1 FROM media_refs mr JOIN media_files mf ON mf.id=mr.media_id JOIN tags ar ON ar.id=mr.area_tag_id WHERE mr.plan_id=c.id AND mr.area_tag_id=? AND mf.kind='image' AND mf.state='ready' AND mf.purpose='business' AND ar.kind='area' AND ar.enabled=1)");
+    params.push(id(req.query.areaId));
+   }
    const data=await database.transaction(async tx=>{if(admin){const actor=await auth.recheckWeb(tx,req,type==='plans'?[...W,'designer']:W);if(actor.role==='designer'&&config.designerWorkflowEnabled!==true)throw failure(503,'DESIGNER_WORKFLOW_DISABLED','设计师工作台暂未开放');if(req.query.state==='deleted'&&!M.includes(actor.role))throw failure(403,'FORBIDDEN','无权查看留档');}
     // 公开方案与后台统一按手动 sort_order 排序：后台「移到最前」调整后公开端即时跟随。
     // 新建方案默认 sort_order 最小置顶；历史数据已按原公开顺序对齐。

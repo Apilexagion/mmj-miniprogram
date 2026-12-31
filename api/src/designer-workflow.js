@@ -29,7 +29,7 @@ export function normalizeDesignPayload(input,{complete=false}={}){
  if(own(input,'tagIds')){if(!Array.isArray(input.tagIds)||new Set(input.tagIds).size!==input.tagIds.length)throw invalid();value.tagIds=ids(input.tagIds);}
  for(const [field,key]of [['media','id'],['materials','materialId']])if(own(input,field)){
   if(!Array.isArray(input[field])||input[field].length>100)throw invalid();const seen=new Set();
-  value[field]=input[field].map(item=>{keys(item,[key,'sortOrder']);const target=id(item[key]);if(seen.has(target))throw invalid();seen.add(target);return {[key]:target,sortOrder:integer(item.sortOrder)};}).sort((a,b)=>a.sortOrder-b.sortOrder||numeric(a[key],b[key]));
+  value[field]=input[field].map(item=>{keys(item,field==='media'?[key,'sortOrder','areaTagId']:[key,'sortOrder']);const target=id(item[key]);if(seen.has(target))throw invalid();seen.add(target);const areaTagId=field==='media'&&own(item,'areaTagId')&&item.areaTagId!==null&&item.areaTagId!==''?id(item.areaTagId):null;return {[key]:target,sortOrder:integer(item.sortOrder),...(field==='media'&&areaTagId?{areaTagId}:{})};}).sort((a,b)=>a.sortOrder-b.sortOrder||numeric(a[key],b[key]));
  }
  if(own(input,'coverMediaId'))value.coverMediaId=input.coverMediaId===null?null:id(input.coverMediaId);
  if(value.coverMediaId&&!value.media.some(item=>item.id===value.coverMediaId))throw failure(422,'INVALID_COVER','封面必须是当前图片集合中的一项');
@@ -61,7 +61,12 @@ export function createDesignerWorkflow(config,database,auth){
    if(!file||file.purpose!=='business'||file.state!=='ready'||!(file.kind==='image'?['image/jpeg','image/png','image/webp'].includes(file.mime_type):file.kind==='video'&&file.mime_type==='video/mp4'))throw failure(422,'INVALID_MEDIA','素材不存在或当前不可用');
    await assertDesignerMediaAccess(tx,actor,target);
    if(target===payload.coverMediaId&&file.kind!=='image')throw failure(422,'INVALID_COVER','封面必须为图片');
+   if(payload.media.find(x=>x.id===target)?.areaTagId&&file.kind!=='image')throw failure(422,'INVALID_AREA_TAG','仅图片可设置区域标签');
    if(complete&&(!auth.media?.businessAvailable||!await auth.media.businessAvailable(file)))throw failure(422,'INVALID_MEDIA_FILE','素材文件未通过可用性检查');
+  }
+  for(const target of [...new Set(payload.media.map(x=>x.areaTagId).filter(Boolean))].sort(numeric)){
+   const [row]=await tx.query('SELECT id,kind,enabled FROM tags WHERE id=? FOR UPDATE',[target]);
+   if(!row||row.kind!=='area'||!row.enabled&&(complete||!before.media.some(x=>x.areaTagId===target)))throw failure(422,'INVALID_AREA_TAG','只能选择当前有效的区域标签');
   }
   for(const target of [...new Set([...before.materials.map(x=>x.materialId),...payload.materials.map(x=>x.materialId)])].sort(numeric)){
    const [row]=await tx.query('SELECT id,state FROM materials WHERE id=? FOR UPDATE',[target]);if(payload.materials.some(x=>x.materialId===target)&&(!row||row.state!=='normal'&&(complete||!before.materials.some(x=>x.materialId===target))))throw failure(422,'INVALID_MATERIAL','只能选择当前正常材料');
@@ -82,8 +87,8 @@ export function createDesignerWorkflow(config,database,auth){
   const items=[];for(const item of payload.media){const [file]=await tx.query('SELECT id,purpose,kind,mime_type,size_bytes,watermark_enabled,state,original_name FROM media_files WHERE id=?',[item.id]);if(file)items.push({id:String(file.id),purpose:file.purpose,kind:file.kind,mimeType:file.mime_type,sizeBytes:Number(file.size_bytes),...(file.kind==='image'?{watermarkEnabled:mediaWatermarkEnabled(file)}:{}),state:file.state,originalName:file.original_name,url:'/api/v1/admin/designer/media/'+file.id+'/preview'+(kind==='plan'?'':'?'+(kind==='draft'?'draftId':'submissionId')+'='+target)});}return items;
  }
  async function planPayload(tx,plan){
-  const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[plan.id]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[plan.id]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[plan.id]);
-  return normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,area:plan.area,address:plan.address,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
+  const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover,area_tag_id AS areaTagId FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[plan.id]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[plan.id]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[plan.id]);
+  return normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,area:plan.area,address:plan.address,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder,...(x.areaTagId!=null?{areaTagId:String(x.areaTagId)}:{})})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
  }
  async function draftDTO(tx,row,actor,detail=true){const payload=normalizeDesignPayload(parseJSON(row.payload));const [latest]=await tx.query('SELECT id FROM design_plan_submissions WHERE draft_id=? ORDER BY id DESC LIMIT 1',[row.id]);let currentPlan=null;
   if(detail&&row.plan_id!==null){const [plan]=await tx.query('SELECT * FROM design_plans WHERE id=?',[row.plan_id]);if(plan&&sameOwner(row.owner_account_id,plan.owner_account_id)){const current=await planPayload(tx,plan);currentPlan={id:String(plan.id),title:plan.title,state:plan.state,version:Number(plan.version),payload:current,mediaAssets:await assets(tx,current,'plan',String(plan.id))};}}
@@ -91,6 +96,24 @@ export function createDesignerWorkflow(config,database,auth){
  async function reviewDTO(tx,row,detail=true){const payload=normalizeDesignPayload(parseJSON(row.snapshot));return {id:String(row.id),draftId:String(row.draft_id),ownerAccountId:row.owner_account_id===null?null:String(row.owner_account_id),ownerName:await ownerName(tx,row),title:payload.title,designerName:payload.designerName,state:row.state,version:Number(row.version),draftVersion:Number(row.draft_version),basePlanVersion:row.base_plan_version===null?null:Number(row.base_plan_version),snapshotHash:Buffer.from(row.snapshot_hash).toString('hex'),submittedAt:row.created_at,reviewedAt:row.reviewed_at,returnReason:row.return_reason,publishedPlanId:row.published_plan_id===null?null:String(row.published_plan_id),publishedPlanVersion:row.published_plan_version===null?null:Number(row.published_plan_version),...(detail?{payload,mediaAssets:await assets(tx,payload,'submission',String(row.id))}:{})};}
  router.get('/admin/designer/catalog',...guard(),async(req,res)=>{
   keys(req.query,[]);const data=await database.transaction(async tx=>{await actorRead(tx,req);const tags=await tx.query('SELECT id,kind,name FROM tags WHERE enabled=1 ORDER BY sort_order,id LIMIT 1001');if(tags.length>1000)throw failure(413,'CATALOG_TOO_LARGE','字典超过1000项，请联系管理员处理');const materials=await tx.query("SELECT id,title FROM materials WHERE state='normal' ORDER BY sort_order,id LIMIT 1001");const designers=await tx.query("SELECT id,display_name FROM accounts WHERE role='designer' AND status='active' ORDER BY display_name,id LIMIT 1001");if(designers.length>1000)throw failure(413,'CATALOG_TOO_LARGE','设计师数量超过1000项，请联系管理员处理');return {tags:tags.map(row=>({id:String(row.id),kind:row.kind,name:row.name})),materials:materials.slice(0,1000).map(row=>({id:String(row.id),title:row.title})),materialsTruncated:materials.length>1000,designers:designers.map(row=>({id:String(row.id),name:row.display_name}))};});ok(res,data);
+ });
+ // 设计师逐图标注区域时可直接输入自定义区域名称；同名启用的区域标签复用，不重复建档。
+ router.post('/admin/designer/area-tags',...guard(DESIGNER_ROLES,true),async(req,res)=>{
+  keys(req.query,[]);keys(req.body,['name']);const raw=req.body.name;
+  if(typeof raw!=='string')throw invalid();
+  const cleaned=raw.trim();
+  if(!cleaned||[...cleaned].length>20||/[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(cleaned))throw failure(422,'INVALID_AREA_TAG','区域名称须为1～20个字符');
+  const data=await change(req,DESIGNER_ROLES,async(tx,actor)=>{
+   const [existing]=await tx.query("SELECT id,kind,name,enabled FROM tags WHERE kind='area' AND name=? FOR UPDATE",[cleaned]);
+   if(existing){if(!existing.enabled)throw failure(409,'AREA_TAG_DISABLED','同名区域标签已停用，请联系管理员启用');return {id:String(existing.id),kind:'area',name:existing.name,created:false};}
+   const [order]=await tx.query("SELECT COALESCE(MAX(sort_order),0) AS max_order FROM tags WHERE kind='area'");
+   const sortOrder=Math.max(0,Number(order?.max_order||0))+10;
+   await tx.query("INSERT INTO tags(kind,name,enabled,sort_order) VALUES ('area',?,1,?)",[cleaned,sortOrder]);
+   const [inserted]=await tx.query('SELECT CAST(LAST_INSERT_ID() AS CHAR) AS id');
+   await audit(tx,req,actor,'design.area_tag.create','tags',inserted.id,{kind:'area',name:cleaned});
+   return {id:String(inserted.id),kind:'area',name:cleaned,created:true};
+  });
+  ok(res,data,data.created?201:200);
  });
  router.get('/admin/designer/materials',...guard(),async(req,res)=>{
   keys(req.query,['q','page','pageSize']);const {page,pageSize}=pagination(req.query),q=own(req.query,'q')?like(text(req.query.q,100)):null;
@@ -111,8 +134,8 @@ export function createDesignerWorkflow(config,database,auth){
    const [hint]=await tx.query('SELECT id FROM design_plan_drafts WHERE plan_id=?',[target]);
    if(hint){const draft=await draftLocked(tx,String(hint.id),actor),plan=await planLocked(tx,draft);if(!plan||plan.state!=='normal')throw conflict('正式方案当前不可编辑');checkVersion(plan,wanted);return draftDTO(tx,draft,actor);}
    const [plan]=await tx.query("SELECT * FROM design_plans WHERE id=? AND state='normal' FOR UPDATE",[target]);if(!plan)throw missing();belongs(actor,plan);checkVersion(plan,wanted);
-   const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[target]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[target]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[target]);
-   const payload=normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,area:plan.area,address:plan.address,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
+   const media=await tx.query('SELECT media_id AS id,sort_order AS sortOrder,is_cover,area_tag_id AS areaTagId FROM media_refs WHERE plan_id=? ORDER BY sort_order,media_id',[target]),materials=await tx.query('SELECT material_id AS materialId,sort_order AS sortOrder FROM plan_materials WHERE plan_id=? ORDER BY sort_order,material_id',[target]),tags=await tx.query('SELECT tag_id FROM content_tags WHERE plan_id=? ORDER BY tag_id',[target]);
+   const payload=normalizeDesignPayload({title:plan.title,description:plan.description,publicDescription:plan.public_description,designerName:plan.designer_name,area:plan.area,address:plan.address,sortOrder:plan.sort_order,tagIds:tags.map(x=>String(x.tag_id)),media:media.map(x=>({id:String(x.id),sortOrder:x.sortOrder,...(x.areaTagId!=null?{areaTagId:String(x.areaTagId)}:{})})),coverMediaId:media.find(x=>x.is_cover)?String(media.find(x=>x.is_cover).id):null,materials:materials.map(x=>({materialId:String(x.materialId),sortOrder:x.sortOrder}))});
    await resources(tx,payload,actor,payload);await tx.query('INSERT INTO design_plan_drafts(owner_account_id,plan_id,payload,base_plan_version,created_by,updated_by) VALUES (?,?,?,?,?,?)',[plan.owner_account_id,target,JSON.stringify(payload),plan.version,actor.id,actor.id]);const [draft]=await tx.query('SELECT * FROM design_plan_drafts WHERE id=LAST_INSERT_ID()');await workRefs(tx,'draft',String(draft.id),payload);await audit(tx,req,actor,'design.draft.from_plan','design_plan_drafts',draft.id,{planId:target});return draftDTO(tx,draft,actor);
   });res.set('ETag',etag(data,'drafts'));ok(res,data,201);
  });

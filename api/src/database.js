@@ -20,16 +20,17 @@ export function createDatabase(config) {
   };
   return {
     query,
-    async transaction(work,{retries=0,budgetMs=20000}={}) {
+    async transaction(work,{retries=0,budgetMs=20000,queryTimeoutMs=queryTimeout}={}) {
+     const deadline=Date.now()+budgetMs;
      for(let attempt=0;;attempt++){
       const connection = await pool.getConnection();
-      let committing=false;const deadline=Date.now()+budgetMs;
+      let committing=false;
       try {
         await connection.query("SET SESSION time_zone='+00:00'");
         await connection.beginTransaction();
         const result = await work({ query: async (sql, values = []) => {
           const remaining=deadline-Date.now();if(remaining<=0)throw Object.assign(Error('事务执行期限已到'),{code:'TRANSACTION_TIMEOUT'});
-          const [rows] = await connection.query({ sql, values, timeout: Math.min(queryTimeout??10000,remaining) });
+          const [rows] = await connection.query({ sql, values, timeout: Math.min(queryTimeoutMs??10000,remaining) });
           return rows;
         } });
         if(Date.now()>=deadline)throw Object.assign(Error('事务执行期限已到'),{code:'TRANSACTION_TIMEOUT'});

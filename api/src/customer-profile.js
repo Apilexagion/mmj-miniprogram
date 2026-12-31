@@ -9,7 +9,8 @@ import {contactRegion} from './contact-details.js';
 import {failure,keys,invalid,missing,createContentTools} from './content-common.js';
 // 沿用accounts.display_name、media_files与现有挂载，无新表或公开头像目录。
 export function createCustomerProfile(config,database,auth,{wechatRequest=fetch}={}){
- const router=Router(),{ok}=createContentTools(config,database,auth),guard=auth.requireIdentity({channel:'mini',roles:['customer']});
+ const router=Router(),{ok}=createContentTools(config,database,auth);
+ const guard=auth.requireMini||auth.requireIdentity({channel:'mini',roles:['customer']});
  let credential,credentialPending,active=0;
  const unavailable=()=>failure(503,'CONTENT_CHECK_UNAVAILABLE','微信内容安全检查暂不可用，未保存资料，请稍后重试');
  async function json(url,options={}){
