@@ -66,7 +66,8 @@ async function save(){
   if(!task.isCurrent(rev)||kind!==type.value)return;contentEtag(kind,result.data.id,result.etag);const value=designDraft(result.data);
   if(kind==='plans')validatePlanCollections(result.data);
   original.value=result.data;etag.value=result.etag;Object.assign(draft,value);initialDraft.value=JSON.stringify(draft);notice.value=kind==='plans'?'方案内容已保存':'案例文字、媒体与封面已一并保存并公开';{relationDirty.value=false;mediaDirty.value=false;relationKey.value++;mediaKey.value++;}
-  if(!editing.value){saving.value=false;await router.replace({name:kind+'-edit',params:{id:result.data.id}});}
+  // 保存成功后回到内容总览；replace 避免浏览器后退回到已保存的表单。
+  saving.value=false;await router.replace({name:kind});
  }catch(e){if(task.isCurrent(rev)&&kind===type.value){error.value=e.status===412?'其他人已修改该内容。未保存输入已保留，请确认放弃后重新读取最新数据。':e.message;requestId.value=e.requestId||'';conflicted.value=e.status===412||['TIMEOUT','NETWORK_ERROR','INVALID_RESPONSE','INVALID_CONTENT','INVALID_VERSION'].includes(e.code)||!e.code;}}
  finally{if(task.isCurrent(rev)&&kind===type.value)saving.value=false;}
 }

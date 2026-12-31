@@ -41,10 +41,10 @@ watch(()=>[props.account?.id,props.account?.accountCode,props.account?.status,se
 onBeforeUnmount(()=>{sequence++;controller?.abort();emit('busy',false);});
 </script>
 <template><section v-if="manage && account?.role === 'customer'" class="editor-panel">
-  <p class="muted small">正常设计方案已公开完整内容；此处仅维护历史兼容记录，不决定当前公开可见性。</p>
+  <p class="muted small">设计方案受隐私保护，仅加权账号可在小程序看到「首页」「灵感」；此处与用户「查看设计方案」权限同步。</p>
   <p v-if="authorized === null && !error" role="status">正在读取授权状态…</p>
-  <el-checkbox v-else-if="authorized !== null" :model-value="authorized" :disabled="busy || blocked || account.status !== 'active'" @change="change">历史兼容授权记录</el-checkbox>
-  <p class="muted small">保留旧记录以兼容历史流程；当前公开展示不依赖此开关。</p>
+  <el-checkbox v-else-if="authorized !== null" :model-value="authorized" :disabled="busy || blocked || account.status !== 'active'" @change="change">查看设计方案（小程序加权）</el-checkbox>
+  <p class="muted small">勾选后同步写入用户资料，作为小程序端显示「首页」「灵感」的加权标记。</p>
   <el-alert v-if="error" :title="error" type="error" :closable="false"/>
   <el-alert v-if="notice" :title="notice" type="success" :closable="false"/>
   <el-button v-if="error" :disabled="busy || blocked" @click="read">重新读取授权状态</el-button>

@@ -16,7 +16,7 @@ import {validId,queryPage,canManage,stateNames,materialImage} from '../../utils/
 import {usePageRequest} from '../../utils/page-request.js';
 const route=useRoute(),router=useRouter(),task=usePageRequest(),optionsTask=usePageRequest(),items=ref([]),total=ref(0),selection=ref([]),busy=ref(false),uncertain=ref(false),notice=ref(''),actionError=ref(''),actionRequestId=ref(''),batchResult=ref(null),failedImages=ref({});
 const initial=route.query;
-const filters=ref({q:typeof initial.q==='string'?initial.q:'',categoryId:validId(initial.categoryId)?initial.categoryId:null,brandId:validId(initial.brandId)?initial.brandId:null,state:['normal','archived'].includes(initial.state)?initial.state:'',filter1:typeof initial.filter1==='string'?initial.filter1:'',filter2:typeof initial.filter2==='string'?initial.filter2:'',tagIds:typeof initial.tagIds==='string'?initial.tagIds.split(',').filter(validId):[]});
+const filters=ref({q:typeof initial.q==='string'?initial.q:'',categoryId:validId(initial.categoryId)?initial.categoryId:null,brandId:validId(initial.brandId)?initial.brandId:null,state:['normal','archived'].includes(initial.state)?initial.state:'',filter1:typeof initial.filter1==='string'?initial.filter1:'',filter2:typeof initial.filter2==='string'?initial.filter2:'',filter3:typeof initial.filter3==='string'?initial.filter3:'',tagIds:typeof initial.tagIds==='string'?initial.tagIds.split(',').filter(validId):[]});
 const page=ref(queryPage(initial.page)),pageSize=ref([20,50,100].includes(Number(initial.pageSize))?Number(initial.pageSize):20),root=ref(null),child=ref(null);
 const managing=computed(()=>canManage(session.user)),table=ref(null);
 const allSelected=computed(()=>items.value.length>0&&selection.value.length===items.value.length);
@@ -35,8 +35,8 @@ async function load(){selection.value=[];items.value=[];const query=params();if(
  });
 }
 function search(reset=true){if(reset)page.value=1;const query=Object.fromEntries(Object.entries(params()).map(([key,value])=>[key,String(value)]));router.replace({name:'materials',query}).then(failure=>{if(failure)load();}).catch(()=>{});}
-function categoryChange(row,isChild=false){optionsTask.abort();if(isChild)child.value=row;else{root.value=row;child.value=null;}filters.value.categoryId=(child.value||root.value)?.id||null;filters.value.filter1='';filters.value.filter2='';search();}
-function clear(){filters.value={q:'',categoryId:null,brandId:null,state:'',filter1:'',filter2:'',tagIds:[]};root.value=null;child.value=null;search();}
+function categoryChange(row,isChild=false){optionsTask.abort();if(isChild)child.value=row;else{root.value=row;child.value=null;}filters.value.categoryId=(child.value||root.value)?.id||null;filters.value.filter1='';filters.value.filter2='';filters.value.filter3='';search();}
+function clear(){filters.value={q:'',categoryId:null,brandId:null,state:'',filter1:'',filter2:'',filter3:'',tagIds:[]};root.value=null;child.value=null;search();}
 function pagination(){selection.value=[];search(false);}
 function open(row,view=false){router.push({name:'material-edit',params:{id:row.id},...(view?{query:{view:'1'}}:{})});}
 async function stateAction(row,action){
@@ -62,7 +62,7 @@ async function batch(action){
  finally{if(task.isCurrent(rev))busy.value=false;}
 }
 watch(()=>route.query,query=>{
- const allowed=['q','categoryId','brandId','state','filter1','filter2','tagIds','page','pageSize'];
+ const allowed=['q','categoryId','brandId','state','filter1','filter2','filter3','tagIds','page','pageSize'];
  const invalid=Object.entries(query).some(([key,value])=>!allowed.includes(key)||typeof value!=='string')
   ||['categoryId','brandId'].some(key=>query[key]!==undefined&&!validId(query[key]))
   ||query.state!==undefined&&!['normal','archived'].includes(query.state)
@@ -71,7 +71,7 @@ watch(()=>route.query,query=>{
   ||query.pageSize!==undefined&&!['20','50','100'].includes(query.pageSize);
  if(invalid){task.abort();optionsTask.abort();items.value=[];selection.value=[];total.value=0;task.error.value='筛选地址含有非法参数，请清除筛选后重试';return;}
  const previousCategory=filters.value.categoryId;
- filters.value={q:typeof query.q==='string'?query.q:'',categoryId:validId(query.categoryId)?query.categoryId:null,brandId:validId(query.brandId)?query.brandId:null,state:['normal','archived'].includes(query.state)?query.state:'',filter1:typeof query.filter1==='string'?query.filter1:'',filter2:typeof query.filter2==='string'?query.filter2:'',tagIds:typeof query.tagIds==='string'?query.tagIds.split(',').filter(validId):[]};
+ filters.value={q:typeof query.q==='string'?query.q:'',categoryId:validId(query.categoryId)?query.categoryId:null,brandId:validId(query.brandId)?query.brandId:null,state:['normal','archived'].includes(query.state)?query.state:'',filter1:typeof query.filter1==='string'?query.filter1:'',filter2:typeof query.filter2==='string'?query.filter2:'',filter3:typeof query.filter3==='string'?query.filter3:'',tagIds:typeof query.tagIds==='string'?query.tagIds.split(',').filter(validId):[]};
  page.value=queryPage(query.page);pageSize.value=[20,50,100].includes(Number(query.pageSize))?Number(query.pageSize):20;
  if(previousCategory!==filters.value.categoryId){root.value=null;child.value=null;optionsTask.abort();}
  if(filters.value.categoryId&&!root.value){const selected=filters.value.categoryId;optionsTask.run(async signal=>{const cat=await findDictionary('categories',selected,undefined,{},signal);return{cat,parent:cat.parentId?await findDictionary('categories',cat.parentId,undefined,{parentId:'null'},signal):cat};},({cat,parent})=>{if(filters.value.categoryId===selected){root.value=parent;child.value=cat.parentId?cat:null;}});}
@@ -88,6 +88,7 @@ watch(()=>route.query,query=>{
  <el-form-item label="状态"><el-select v-model="filters.state" aria-label="材料状态筛选" placeholder="正常及归档"><el-option label="正常及归档" value=""/><el-option label="正常" value="normal"/><el-option label="已归档" value="archived"/></el-select></el-form-item>
  <el-form-item v-if="attributeCategory?.filter1Label" :label="attributeCategory.filter1Label"><MaterialOptionSelect v-if="attributeCategory?.filter1Controlled" v-model="filters.filter1" :category-id="attributeCategory.id" slot="filter1" :label="attributeCategory.filter1Label"/><el-input v-else v-model="filters.filter1" placeholder="行业属性精确筛选"/></el-form-item>
  <el-form-item v-if="attributeCategory?.filter2Label" :label="attributeCategory.filter2Label"><MaterialOptionSelect v-if="attributeCategory?.filter2Controlled" v-model="filters.filter2" :category-id="attributeCategory.id" slot="filter2" :label="attributeCategory.filter2Label"/><el-input v-else v-model="filters.filter2" placeholder="行业属性精确筛选"/></el-form-item>
+ <el-form-item v-if="attributeCategory?.filter3Label" :label="attributeCategory.filter3Label"><MaterialOptionSelect v-if="attributeCategory?.filter3Controlled" v-model="filters.filter3" :category-id="attributeCategory.id" slot="filter3" :label="attributeCategory.filter3Label"/><el-input v-else v-model="filters.filter3" placeholder="行业属性精确筛选"/></el-form-item>
  <div class="filter-actions"><el-button type="primary" native-type="submit" :loading="task.loading.value">查询材料</el-button><el-button @click="clear">清除筛选</el-button><el-button :loading="task.loading.value" @click="load">重新加载</el-button></div>
 </el-form><p class="muted small">一级分类包含直属二级。行业属性仅在明确选择二级分类后开放，避免不同槽位含义混用。刷新保留已提交的筛选参数。</p>
 <el-alert v-if="notice" :title="notice" type="success" :closable="false"/><el-alert v-if="task.error.value||actionError" :title="actionError||task.error.value" type="error" :closable="false"/><p v-if="actionRequestId||task.requestId.value" class="trace">请求编号：{{actionRequestId||task.requestId.value}}</p>
@@ -97,7 +98,7 @@ watch(()=>route.query,query=>{
 <div class="table-wrap" :aria-busy="task.loading.value"><p v-if="task.loading.value" role="status">正在加载材料…</p><el-table ref="table" :data="items" row-key="id" @selection-change="rows=>selection=rows" :empty-text="task.error.value?'读取失败，请重新加载':'暂无符合条件的材料'">
  <el-table-column v-if="managing" type="selection" width="48"/>
  <el-table-column label="封面" width="76"><template #default="{row}"><img loading="lazy" decoding="async" v-if="materialImage(row.cover,row.id)&&!failedImages[row.id]" class="table-cover" :src="materialImage(row.cover,row.id)" alt="材料封面" @error="failedImages[row.id]=true"/><span v-else class="muted small">无封面</span></template></el-table-column>
- <el-table-column label="材料名称" min-width="200"><template #default="{row}"><strong>{{row.title}}</strong><p class="muted small">ID {{row.id}} · 版本 {{row.version}}</p></template></el-table-column><el-table-column label="分类" min-width="120"><template #default="{row}">{{row.category?.name||'—'}}</template></el-table-column><el-table-column label="品牌" min-width="100"><template #default="{row}">{{row.brand?.name||'—'}}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{row}"><span class="status-pill" :class="row.state">{{stateNames[row.state]}}</span></template></el-table-column><el-table-column label="更新时间 · 北京" min-width="170"><template #default="{row}">{{beijingTime(row.updatedAt)}}</template></el-table-column>
+ <el-table-column label="材料名称" min-width="200"><template #default="{row}"><strong>{{row.title}}</strong><p class="muted small">ID {{row.id}} · 版本 {{row.version}}</p></template></el-table-column><el-table-column label="分类" min-width="120"><template #default="{row}">{{row.category?.name||'—'}}</template></el-table-column><el-table-column label="筛选属性" min-width="220"><template #default="{row}">{{[row.filter1Value,row.filter2Value,row.filter3Value].filter(Boolean).join(' / ')||'—'}}</template></el-table-column><el-table-column label="品牌" min-width="100"><template #default="{row}">{{row.brand?.name||'—'}}</template></el-table-column><el-table-column label="状态" width="90"><template #default="{row}"><span class="status-pill" :class="row.state">{{stateNames[row.state]}}</span></template></el-table-column><el-table-column label="更新时间 · 北京" min-width="170"><template #default="{row}">{{beijingTime(row.updatedAt)}}</template></el-table-column>
  <el-table-column label="操作" min-width="290"><template #default="{row}"><div class="row-actions"><el-button size="small" @click="open(row,true)">查看</el-button><el-button size="small" @click="open(row)">编辑</el-button><template v-if="managing"><el-button size="small" :disabled="busy||uncertain" @click="stateAction(row,row.state==='normal'?'archive':'restore')">{{row.state==='normal'?'归档':'恢复'}}</el-button><el-button size="small" type="danger" plain :disabled="busy||uncertain" @click="stateAction(row,'delete')">删除</el-button></template></div></template></el-table-column>
 </el-table></div><ListPagination v-model:page="page" v-model:page-size="pageSize" :total="total" :disabled="busy||task.loading.value" @change="pagination"/>
 </AdminLayout></template>

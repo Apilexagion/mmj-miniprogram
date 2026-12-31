@@ -9,7 +9,7 @@ import {usePageRequest} from '../../utils/page-request.js';
 import {beijingTime} from '../../utils/display-time.js';
 import {listDesigns} from '../../api/designs.js';
 import {getEsaSettings,saveEsaSettings,testEsaConnection,cancelEsaPublicMutation,listEsaResources,exportEsaResources,createEsaJob,listEsaJobs,getEsaJob,retryEsaJob,pauseEsaJob,resumeEsaJob} from '../../api/esa.js';
-import {defaultEsaForm,esaSettingsDTO,esaSettingsBody,esaCapabilities,esaPageDTO,esaResourceDTO,esaJobDTO,esaJobBody,esaOperationId,esaStateNames,esaScopeNames,esaVariantNames} from '../../utils/esa-values.js';
+import {defaultEsaForm,esaSettingsDTO,esaSettingsBody,esaCapabilities,esaPageDTO,esaResourceDTO,esaJobDTO,esaJobBody,esaOperationId,esaStateNames,esaScopeNames,esaVariantNames,esaLibraryOwnerNames} from '../../utils/esa-values.js';
 import {useFlash} from '../../utils/use-flash.js';
 
 const settingsRequest=usePageRequest(),resourceRequest=usePageRequest(),jobsRequest=usePageRequest(),detailRequest=usePageRequest(),planRequest=usePageRequest();
@@ -47,7 +47,7 @@ useFlash(requestError,notice);
 const requestTrace=computed(()=>trace.value||settingsRequest.requestId.value||resourceRequest.requestId.value||jobsRequest.requestId.value||planRequest.requestId.value);
 const stateName=state=>esaStateNames[state]||state||'未确认';
 const actionName=action=>action==='purge'?'刷新':'添加缓存（预热）';
-const resourceReason=reason=>({PUBLIC_CACHE_DISABLED:'公开共享缓存尚未开启',PUBLIC_CACHE_OUTSIDE_SCOPE:'尚未纳入已启用的公开缓存范围'}[reason]||reason);
+const resourceReason=reason=>({PUBLIC_CACHE_DISABLED:'公开共享缓存尚未开启',PUBLIC_CACHE_OUTSIDE_SCOPE:'尚未纳入已启用的公开缓存范围',MEDIA_WATERMARK_DISABLED:'历史排除项（自带水印方案图现已纳入公开缓存，重新同步后清除）',MEDIA_FILE_UNAVAILABLE:'源文件不可用或超过公开缓存大小上限',WATERMARK_UNAVAILABLE:'水印快照尚未就绪'}[reason]||reason);
 const tagType=state=>state==='succeeded'||state==='completed'?'success':state==='failed'?'danger':['unknown','partial','partial_failed','blocked'].includes(state)?'warning':'info';
 const uncertainWrite=error=>['TIMEOUT','NETWORK_ERROR','INVALID_RESPONSE','INVALID_ESA','ESA_WRITE_UNKNOWN'].includes(error.code);
 const quota=value=>value===null||value===undefined?'未确认':Number.isSafeInteger(value)?String(value):'未确认';
@@ -110,10 +110,10 @@ async function cancelPublicMutation(){
  }catch(e){if(current(revision)){error.value=e.message+'；未自动重试，请重新读取设置及任务核对。';trace.value=e.requestId||'';}}
  finally{if(current(revision)){busy.value='';startPolling();}}
 }
-function siteChanged(){form.domain='';form.autoPreload=false;form.publicCacheEnabled=false;}
-watch(()=>[form.accessKeyId,form.accessKeySecret],([id,secret])=>{if(id||secret){form.domain='';form.autoPreload=false;form.publicCacheEnabled=false;}},{flush:'sync'});
+function siteChanged(){form.domain='';form.autoPreload=true;form.publicCacheEnabled=true;}
+watch(()=>[form.accessKeyId,form.accessKeySecret],([id,secret])=>{if(id||secret){form.domain='';form.autoPreload=true;form.publicCacheEnabled=true;}},{flush:'sync'});
 async function loadResources(){
- if(!authorized.value)return;selectedResources.value=[];resources.value=[];resourceTotal.value=0;resourceSummary.value=null;
+ if(!authorized.value)return;selectedResources.value=[];
  await resourceRequest.run(signal=>listEsaResources({page:resourcePage.value,pageSize:resourcePageSize.value,...resourceFilters},signal),result=>{
   const value=esaPageDTO(result.data,esaResourceDTO),last=Math.max(1,Math.ceil(value.total/resourcePageSize.value));
   if(resourcePage.value>last){resourcePage.value=last;loadResources();return;}resources.value=value.items;resourceTotal.value=value.total;resourceSummary.value=value.summary||null;resourceWarnings.value=value.warnings;
@@ -240,15 +240,15 @@ if(authorized.value){loadSettings();loadResources();loadPlans();loadJobs();}
 
 <template><AdminLayout>
  <div class="page-title"><div><h1>ESA 缓存管理</h1><p class="page-subtitle">管理公开静态资源的添加缓存（预热）、刷新与实际任务进度。</p></div><el-tag type="info">仅超级管理员</el-tag></div>
- <el-alert title="公开可访问不等于允许共享缓存。当前源站禁止缓存的资源不会进入公开共享缓存；任务提交成功不代表已缓存或提速。本模块不会自动修改云端缓存规则。" type="warning" :closable="false" show-icon/>
+ <el-alert title="默认自动缓存设计方案的匿名公开内容（原图、缩略图与封面，含已有及新增；自带水印图片同样纳入），边缘缓存一年；材料、案例、首页图片不缓存。带身份、后台预览或无资格的资源始终私有。任务提交成功不代表已缓存或提速。" type="info" :closable="false" show-icon/>
  <section v-if="snapshot?.publicMutation" class="esa-uncertain" role="alert"><h2>公开缓存失效准备尚未结束</h2><p>相关业务修改尚未保存，公开图片暂不重新回源填充。请查看刷新任务；全部成功后，回原编辑页面用保留的草稿重新保存，系统会再次校验业务版本及权限，不会自动提交修改。</p><p class="trace">失效任务：{{snapshot.publicMutation.jobId}} · 建立于{{beijingTime(snapshot.publicMutation.createdAt)}}</p><div class="row-actions"><el-button :disabled="unavailable" @click="openDetail({id:snapshot.publicMutation.jobId})">查看失效任务</el-button><el-button :disabled="unavailable" :loading="busy==='cancel-mutation'" @click="cancelPublicMutation">取消失效准备</el-button></div></section>
  <section v-if="pendingOperation" class="esa-uncertain" role="alert"><h2>操作结果待核对</h2><p>{{beijingTime(pendingOperation.createdAt)}} 发起的{{esaScopeNames[pendingOperation.scope]}}{{actionName(pendingOperation.action)}}请求尚未确认，已暂停本页新提交。</p><p class="trace">操作标识：{{pendingOperation.operationId}}</p><div class="row-actions"><el-button :disabled="unavailable" @click="tab='jobs';loadJobs()">核对任务列表</el-button><el-button :disabled="unavailable||!pendingChecked" @click="acknowledgePending">已核对，允许新的操作</el-button></div></section>
  <el-tabs v-model="tab" class="esa-tabs">
   <el-tab-pane label="资源与操作" name="resources">
    <section class="editor-panel esa-summary-panel"><div class="section-heading"><h2>自动提取的资源</h2><el-button :disabled="unavailable" :loading="resourceRequest.loading.value" @click="loadResources">重新提取清单</el-button></div>
-    <p class="panel-description">仅根据服务端实际公开发布状态、媒体关系和当前站点域名生成URL；草稿、私有资源与鉴权接口不会作为合格资源提交。</p>
+    <p class="panel-description">仅根据公开设计方案的当前公开状态、媒体关系与站点域名生成方案公开内容URL；材料、案例、首页图片及视频不纳入。草稿、私有资源与鉴权接口不会作为合格资源提交。方案缩略图与封面URL不随内容版本变化，编辑方案内容不会令全部缩略图重新失效。</p>
     <div class="esa-stat-grid"><div><span>清单总数</span><strong>{{resourceSummary?.total??resourceTotal}}</strong></div><div><span>新增或变更</span><strong>{{resourceSummary?.changed??'未确认'}}</strong></div><div><span>本页合格资源</span><strong>{{eligibleResources.length}}</strong></div><div><span>本页已选</span><strong>{{selectedResources.length}}</strong></div></div>
-    <p class="muted small">当前站点：{{snapshot?.siteId||'未选择'}} · 域名：{{snapshot?.domain||'未选择'}} · 队列工作器：{{snapshot?(snapshot.workerEnabled?'开启':'暂停'):'未读取'}} · 发布后自动预热：{{snapshot?(snapshot.autoPreload?'开启':'关闭'):'未读取'}}</p>
+    <p class="muted small">当前站点：{{snapshot?.siteId||'未选择'}} · 域名：{{snapshot?.domain||'未选择'}} · 队列工作器：{{snapshot?(snapshot.workerEnabled?'开启':'暂停'):'未读取'}} · 自动预热（新增及变化资源）：{{snapshot?(snapshot.autoPreload?'开启':'关闭'):'未读取'}}</p>
     <div v-if="snapshot" class="esa-queue-controls"><span>预热队列：{{snapshot.preloadPaused?'已暂停新提交':'运行'}} · 每批1个URL · 同站点最多{{snapshot.preloadConcurrency}}项在途 · 间隔{{snapshot.preloadIntervalSeconds}}秒</span><el-button :disabled="settingsUnavailable||operationsDisabled" :loading="busy==='save'" @click="setPreloadPaused(!snapshot.preloadPaused)">{{snapshot.preloadPaused?'继续全部预热':'暂停全部预热'}}</el-button></div>
     <el-alert v-if="snapshot?.preloadPaused" title="预热已暂停新提交，排队任务已保留；在途任务继续查询和完整缓存验收，缓存刷新及权限撤回失效任务继续处理。" type="info" :closable="false"/>
     <el-alert v-if="!cacheConfigured" title="请先在接入配置中保存密钥、选择站点与加速域名并完成连接测试。" type="info" :closable="false"/>
@@ -270,7 +270,7 @@ if(authorized.value){loadSettings();loadResources();loadPlans();loadJobs();}
    <p v-if="resourceRequest.loading.value" role="status" class="muted small">正在从已发布方案提取并校验资源…</p>
    <div class="table-wrap"><el-table :data="resources" row-key="id" :empty-text="resourceRequest.error.value?'读取失败，请重新提取':'暂无匹配的公开资源'">
     <el-table-column label="选择" width="64"><template #default="{row}"><el-checkbox :model-value="selectedResources.includes(row.id)" :disabled="unavailable||!row.eligible" :aria-label="'选择资源 '+row.mediaId+' '+row.variant" @change="checked=>selectResource(row,checked)"/></template></el-table-column>
-    <el-table-column label="所属方案" min-width="170"><template #default="{row}"><strong>{{row.planTitle}}</strong><br/><span class="muted">方案{{row.planId}} · 媒体{{row.mediaId}}</span></template></el-table-column>
+    <el-table-column label="归属内容" min-width="190"><template #default="{row}"><strong>{{row.planTitle||(esaLibraryOwnerNames[row.ownerType]+row.ownerId)}}</strong><br/><span class="muted">{{esaLibraryOwnerNames[row.ownerType]||row.ownerType}}{{row.ownerId}} · 媒体{{row.mediaId}}</span></template></el-table-column>
     <el-table-column label="资源" min-width="150"><template #default="{row}">{{esaVariantNames[row.variant]||row.variant}}<br/><span class="muted">{{row.kind==='video'?'视频':'图片'}} · {{row.bytes==null?'大小未确认':(row.bytes/1024/1024).toFixed(2)+' MiB'}}</span></template></el-table-column>
     <el-table-column label="实际URL" min-width="350"><template #default="{row}"><span class="esa-url">{{row.url}}</span></template></el-table-column>
     <el-table-column label="资格与增量" min-width="180"><template #default="{row}"><el-tag :type="row.eligible?'success':'info'" size="small">{{row.eligible?'可提交':'已排除'}}</el-tag><el-tag v-if="row.changed" type="warning" size="small">新增或变更</el-tag><p v-if="row.reason" class="muted small">{{resourceReason(row.reason)}}</p></template></el-table-column>
@@ -299,16 +299,16 @@ if(authorized.value){loadSettings();loadResources();loadPlans();loadJobs();}
      <div class="esa-credential-status"><strong>{{snapshot.configured?'已保存服务端密钥':'尚未配置密钥'}}</strong><span v-if="snapshot.accessKeyIdMasked" class="muted small">{{snapshot.accessKeyIdMasked}}</span></div>
      <el-form-item label="AccessKey ID（留空保持不变）"><el-input v-model="form.accessKeyId" type="password" autocomplete="new-password" aria-label="新的阿里云AccessKey ID" maxlength="128" placeholder="更新时与Secret一起填写"/></el-form-item>
      <el-form-item label="AccessKey Secret（留空保持不变）"><el-input v-model="form.accessKeySecret" type="password" autocomplete="new-password" aria-label="新的阿里云AccessKey Secret" maxlength="256" placeholder="仅发送至服务端，保存尝试后立即清空"/></el-form-item>
-     <p class="muted small">页面不回显完整密钥，不写入浏览器持久化存储。连接测试使用已保存的密钥；更换时两项须同时填写。更换密钥或站点会清空所选域名并关闭自动预热，保存后须重新测试并确认。</p>
+     <p class="muted small">页面不回显完整密钥，不写入浏览器持久化存储。连接测试使用已保存的密钥；更换时两项须同时填写。更换密钥或站点会清空所选域名并恢复默认开启自动预热与公开缓存，保存后须重新测试并确认。</p>
      <el-form-item label="ESA站点"><el-select v-model="form.siteId" aria-label="ESA站点" placeholder="先测试连接以发现站点" clearable @change="siteChanged"><el-option v-for="site in siteOptions" :key="site.id" :value="site.id" :label="site.name+'（'+site.id+'）'"/></el-select></el-form-item>
      <el-form-item label="已加速域名"><el-select v-model="form.domain" aria-label="ESA加速域名" placeholder="选择站点并保存后，再次测试连接" clearable :disabled="settingsUnavailable||form.siteId!==snapshot.siteId"><el-option v-for="domain in domainOptions" :key="domain" :value="domain" :label="domain"/></el-select></el-form-item>
      <el-divider/>
-     <el-form-item label="公开水印图片共享缓存"><el-switch v-model="form.publicCacheEnabled" :disabled="settingsUnavailable||!canPurge||form.siteId!==snapshot.siteId||Boolean(form.accessKeyId||form.accessKeySecret)" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">仅处理当前符合公开资格的固定水印表示；Cookie不改变该表示。启用须有已核验的专用凭据、域名及刷新能力，最终由服务端校验。</p></el-form-item>
+     <el-form-item label="公开方案共享缓存"><el-switch v-model="form.publicCacheEnabled" :disabled="settingsUnavailable||!canPurge||form.siteId!==snapshot.siteId||Boolean(form.accessKeyId||form.accessKeySecret)" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">默认开启：仅设计方案匿名公开图片、缩略图及视频统一共享缓存一年；方案公开原图沿用带水印与版本的公开地址。材料图片等其他资源保持私有、不共享缓存；Cookie、Authorization、Range及后台预览不共享缓存；启用须有已核验凭据、域名及刷新能力，最终由服务端校验。</p></el-form-item>
      <el-form-item label="公开缓存媒体范围（可选）"><el-input v-model="publicCacheMediaIdsText" aria-label="公开缓存媒体范围" maxlength="22000" placeholder="留空覆盖全部合格公开媒体；试点时填写媒体编号"/><p class="muted small esa-full">留空表示所有符合公开缓存条件的资源；限制范围时最多填写1000个媒体编号，用逗号或空格分隔。保存前须确认源站与ESA规则覆盖相同范围，私有及身份相关资源始终排除。</p></el-form-item>
-     <el-form-item label="ESA边缘缓存有效期（秒）"><el-input-number v-model="form.edgeCacheTtlSeconds" aria-label="ESA边缘缓存有效期秒数" :min="60" :max="31536000" :precision="0"/><p class="muted small esa-full">默认2592000秒，即30天；当前折合{{edgeCacheTtlDays}}天。可设60至31536000秒，浏览器每次访问仍进行验证。</p></el-form-item>
+     <el-form-item label="ESA边缘缓存有效期（秒）"><el-input-number v-model="form.edgeCacheTtlSeconds" aria-label="ESA边缘缓存有效期秒数" :min="60" :max="31536000" :precision="0"/><p class="muted small esa-full">默认31536000秒，即365天（一年）；当前折合{{edgeCacheTtlDays}}天。可设60至31536000秒，浏览器每次访问仍进行验证。</p></el-form-item>
      <el-form-item label="公开图片失效保护"><el-switch v-model="form.publicMutationGuardEnabled" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">开启时，图片更新、资源删除、公开资格撤回及水印变更须先确认旧缓存失效才保存，任一失效门未确认会阻止新保存。关闭时业务保存不再被失效门拦截，旧缓存失效须由本页手动刷新任务自行处理；请先确认能接受短暂旧图可见。</p></el-form-item>
      <el-alert :title="form.publicMutationGuardEnabled?'公开图片失效保护已开启：更新/删除/撤回须先确认旧缓存失效，未确认的失效门会阻止新保存。':'公开图片失效保护已关闭：业务保存不再被失效门拦截，旧缓存需在本页手动刷新失效，请留意短暂旧图可见。'" :type="form.publicMutationGuardEnabled?'warning':'info'" :closable="false"/>
-     <el-form-item label="发布成功后自动预热"><el-switch v-model="form.autoPreload" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">独立异步提交，预热失败不会回滚或阻止设计方案正常发布。</p></el-form-item>
+     <el-form-item label="自动预热（方案新增与变化）"><el-switch v-model="form.autoPreload" active-text="开启" inactive-text="关闭"/><p class="muted small esa-full">默认开启：清单同步后自动为设计方案全部合格资源（原图、缩略图与封面，含已有与新增）建立预热任务，不依赖编辑动作；不缓存材料图片。独立异步提交，预热失败不会回滚或阻止设计方案正常发布。</p></el-form-item>
      <el-form-item label="暂停全部预热"><el-switch v-model="form.preloadPaused" active-text="已暂停" inactive-text="运行"/><p class="muted small esa-full">仅停止新预热提交；在途任务继续查询和完整缓存验收，缓存刷新及权限撤回失效任务继续处理。</p></el-form-item>
      <div class="form-grid"><el-form-item label="预热并发数（同一站点）"><el-input-number v-model="form.preloadConcurrency" aria-label="预热并发数" :min="1" :max="2" :precision="0"/></el-form-item><el-form-item label="预热任务间隔（秒）"><el-input-number v-model="form.preloadIntervalSeconds" aria-label="预热任务间隔秒数" :min="0" :max="3600" :precision="0"/></el-form-item><el-form-item label="最大尝试次数（含首次）"><el-input-number v-model="form.maxAttempts" aria-label="最大尝试次数含首次" :min="1" :max="10" :precision="0"/></el-form-item></div>
      <p class="muted small">3Mbps服务器建议并发1、间隔10秒、最多尝试3次。每批预热固定1个URL；上一项官方结束且完整缓存验收完成后才释放在途名额。临时失败按退避规则有限重试，提交结果未知的请求不会自动重发。</p>

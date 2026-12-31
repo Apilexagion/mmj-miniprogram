@@ -8,7 +8,7 @@ const contentLinks=[
  {name:'材料管理',to:{name:'materials'},description:'查找和维护装修材料。'},
 ];
 const operationLinks=[
- {name:'客户管理',to:{name:'accounts'},description:'查看客户及账号状态，维护方案查看权限。'},
+ {name:'用户管理',to:{name:'accounts'},description:'查看用户及账号状态，维护方案查看权限。'},
  {name:'首页轮播与推荐',to:{name:'home-management'},description:'维护小程序首页显示的内容。'},
  {name:'操作日志',to:{name:'audit-logs'},description:'核对后台操作记录。'},
 ];

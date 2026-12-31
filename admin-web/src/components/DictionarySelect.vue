@@ -6,7 +6,7 @@ const props=defineProps({kind:{type:String,required:true},modelValue:{default:nu
 const emit=defineEmits(['update:modelValue','select','selection','update:newNames']);
 const query=ref(''),page=ref(0),rows=ref([]),selectedRows=ref([]),total=ref(0),opened=ref(false),initialized=ref(false),selectionError=ref(''),task=usePageRequest();
 const composing=ref(false);
-const creating=computed(()=>props.allowCreate&&props.kind==='tags'&&['label','scene','style'].includes(props.filters.kind)&&props.multiple);
+const creating=computed(()=>props.allowCreate&&props.kind==='tags'&&['label','scene','style','area'].includes(props.filters.kind)&&props.multiple);
 const token=name=>'draft:'+name;
 const selectedIds=computed(()=>props.multiple?[...(props.modelValue||[]),...(creating.value?props.newNames.map(token):[])]:[props.modelValue]);
 const options=computed(()=>{const map=new Map([...props.historical,...selectedRows.value.filter(r=>!r.draft),...rows.value,...(creating.value?props.newNames.map(name=>({id:token(name),name,enabled:true,draft:true})):[])].map(r=>[r.id,r]));return [...map.values()].filter(r=>!props.exclude.includes(r.id));});
